@@ -45,9 +45,16 @@ jobs:
           workspaces: |
             jcode-desktop
             jcode
+          cache-on-failure: true
       - name: Install Linux build dependencies
         if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev weston xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dri \
+            mesa-vulkan-drivers openbox wayland-utils weston x11-utils xvfb
       - name: Build and package Linux
         if: matrix.platform == 'linux'
         env:
@@ -60,6 +67,19 @@ jobs:
           python3 jcode-desktop/scripts/verify-release-package.py jcode-desktop/dist/linux/*.tar.gz
           dpkg-deb --info jcode-desktop/dist/linux/*.deb
           dpkg-deb --contents jcode-desktop/dist/linux/*.deb | grep -E 'jcode-desktop|jcode-harness-api-bridge|jcode.desktop|jcode.png'
+          (cd jcode-desktop/dist/linux && sha256sum -c SHA256SUMS-linux)
+      # Keep the hour-long Linux build recoverable if smoke infrastructure
+      # fails. The publish job remains gated on this entire matrix job.
+      - name: Preserve packaged Linux artifacts before smoke
+        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-linux-x86_64
+          if-no-files-found: error
+          path: |
+            jcode-desktop/dist/linux/Jcode-*.tar.gz
+            jcode-desktop/dist/linux/Jcode-*.deb
+            jcode-desktop/dist/linux/SHA256SUMS-linux
       - name: Smoke-test Linux package on X11
         if: matrix.platform == 'linux'
         shell: bash
@@ -68,54 +88,108 @@ jobs:
           app=$(find jcode-desktop/dist/linux -type f -name jcode-desktop | head -1)
           cli=$(dirname "$app")/jcode
           "$cli" --version
-          runtime="$RUNNER_TEMP/jcode-x11-runtime"
-          home="$RUNNER_TEMP/jcode-x11-home"
+          smoke="$RUNNER_TEMP/jcode-linux-smoke/x11"
+          runtime="$smoke/runtime"
+          home="$smoke/home"
           mkdir -p "$runtime" "$home"
           chmod 700 "$runtime"
-          timeout 20s xvfb-run -a sh -c '
-            unset WAYLAND_DISPLAY
-            XDG_RUNTIME_DIR="$2" HOME="$3" "$1" >"$RUNNER_TEMP/jcode-desktop-x11.log" 2>&1 &
+          timeout 25s xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            set -euo pipefail
+            app=$1; runtime=$2; home=$3; smoke=$4
+            openbox >"$smoke/openbox.log" 2>&1 &
+            openbox_pid=$!
+            trap '\''kill "$openbox_pid" 2>/dev/null || true'\'' EXIT
+            for _ in {1..50}; do
+              xprop -root _NET_SUPPORTING_WM_CHECK >/dev/null 2>&1 && break
+              sleep 0.1
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK >/dev/null
+            env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$runtime" HOME="$home" \
+              LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan \
+              "$app" >"$smoke/app.log" 2>&1 &
             pid=$!
             sleep 8
-            kill -0 "$pid"
+            if ! kill -0 "$pid" 2>/dev/null; then
+              wait "$pid" || status=$?
+              echo "X11 app exited before smoke completed (status ${status:-0})" >&2
+              exit 1
+            fi
             kill "$pid"
             wait "$pid" || true
-          ' sh "$app" "$runtime" "$home"
-      - name: Smoke-test Linux package on Wayland
+          ' bash "$app" "$runtime" "$home" "$smoke"
+      - name: Smoke-test Linux package on native Wayland
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
           app=$(find jcode-desktop/dist/linux -type f -name jcode-desktop | head -1)
-          runtime="$RUNNER_TEMP/jcode-wayland-runtime"
-          home="$RUNNER_TEMP/jcode-wayland-home"
+          smoke="$RUNNER_TEMP/jcode-linux-smoke/wayland"
+          runtime="$smoke/runtime"
+          home="$smoke/home"
           mkdir -p "$runtime" "$home"
           chmod 700 "$runtime"
-          XDG_RUNTIME_DIR="$runtime" weston --backend=headless-backend.so --socket=jcode-ci-wayland --idle-time=0 >"$RUNNER_TEMP/weston.log" 2>&1 &
-          weston_pid=$!
-          trap 'kill "$weston_pid" 2>/dev/null || true' EXIT
-          for _ in {1..50}; do
-            [[ -S "$runtime/jcode-ci-wayland" ]] && break
-            sleep 0.1
+          # Weston's headless backend has no wl_seat, which GPUI requires.
+          # Nest Weston in Xvfb to expose a virtual seat, then remove DISPLAY
+          # from the app so the tested client path is still native Wayland.
+          timeout 30s xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            set -euo pipefail
+            app=$1; runtime=$2; home=$3; smoke=$4
+            openbox >"$smoke/openbox.log" 2>&1 &
+            openbox_pid=$!
+            XDG_RUNTIME_DIR="$runtime" LIBGL_ALWAYS_SOFTWARE=1 \
+              weston --backend=x11-backend.so --use-pixman \
+                --socket=jcode-ci-wayland --idle-time=0 >"$smoke/weston.log" 2>&1 &
+            weston_pid=$!
+            trap '\''kill "$weston_pid" "$openbox_pid" 2>/dev/null || true'\'' EXIT
+            ready=0
+            for _ in {1..100}; do
+              if [[ -S "$runtime/jcode-ci-wayland" ]] && \
+                 XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=jcode-ci-wayland \
+                   timeout 2s wayland-info >"$smoke/registry.log" 2>&1 && \
+                 grep -q wl_seat "$smoke/registry.log"; then
+                ready=1
+                break
+              fi
+              kill -0 "$weston_pid" 2>/dev/null || break
+              sleep 0.1
+            done
+            [[ "$ready" == 1 ]]
+            env -u DISPLAY XDG_RUNTIME_DIR="$runtime" HOME="$home" \
+              WAYLAND_DISPLAY=jcode-ci-wayland LIBGL_ALWAYS_SOFTWARE=1 \
+              WGPU_BACKEND=vulkan "$app" >"$smoke/app.log" 2>&1 &
+            pid=$!
+            sleep 8
+            if ! kill -0 "$pid" 2>/dev/null; then
+              wait "$pid" || status=$?
+              echo "Wayland app exited before smoke completed (status ${status:-0})" >&2
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          ' bash "$app" "$runtime" "$home" "$smoke"
+      - name: Print Linux smoke diagnostics
+        if: always() && matrix.platform == 'linux'
+        shell: bash
+        run: |
+          shopt -s nullglob globstar
+          for file in "$RUNNER_TEMP"/jcode-linux-smoke/**/*.log; do
+            echo "===== $file ====="
+            cat "$file"
           done
-          [[ -S "$runtime/jcode-ci-wayland" ]]
-          # Weston creates its socket before all registry globals are available.
-          # Starting GPUI in that window can fail with `NoCompositor`, so require
-          # the compositor process to remain alive and give registry setup a
-          # brief grace period before connecting the packaged application.
-          kill -0 "$weston_pid"
-          sleep 2
-          XDG_RUNTIME_DIR="$runtime" HOME="$home" WAYLAND_DISPLAY=jcode-ci-wayland DISPLAY= \
-            "$app" >"$RUNNER_TEMP/jcode-desktop-wayland.log" 2>&1 &
-          pid=$!
-          sleep 8
-          if ! kill -0 "$pid" 2>/dev/null; then
-            cat "$RUNNER_TEMP/weston.log" || true
-            cat "$RUNNER_TEMP/jcode-desktop-wayland.log" || true
-            wait "$pid"
-          fi
-          kill "$pid"
-          wait "$pid" || true
+          for file in "$RUNNER_TEMP"/jcode-linux-smoke/*/home/.local/state/jcode-desktop/*.log; do
+            echo "===== $file ====="
+            cat "$file"
+          done
+      - name: Upload Linux smoke diagnostics
+        if: always() && matrix.platform == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          # The publish job downloads desktop-* as release assets.
+          name: linux-smoke-diagnostics
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+          path: ${{ runner.temp }}/jcode-linux-smoke
       - name: Build and package Windows
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -146,6 +220,7 @@ jobs:
           Stop-Process -Id $process.Id
           $process.WaitForExit()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.platform == 'windows'
         with:
           name: desktop-${{ matrix.platform }}-x86_64
           if-no-files-found: error
