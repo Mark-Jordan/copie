@@ -4762,7 +4762,11 @@ impl Workspace {
                         .debug_selector(|| "empty-strip-shortcut".into())
                         .child(crate::i18n::tr("Press Super+Enter to start a new session here")),
                 )
-                .child(div().text_size(px(12.0)).child(self.status.clone()))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .child(crate::i18n::tr_dyn(&self.status).to_owned()),
+                )
                 .into_any_element()
         }
     }
@@ -8874,7 +8878,7 @@ impl Workspace {
                     .label
                     .clone()
                     .filter(|label| !label.trim().is_empty());
-                let kind = drive.kind.label();
+                let kind = crate::i18n::tr(drive.kind.label());
                 list = list.child(
                     div()
                         .id(("folder-picker-drive", index))

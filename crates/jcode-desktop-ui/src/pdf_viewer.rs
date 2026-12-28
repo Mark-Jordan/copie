@@ -325,7 +325,7 @@ impl Render for PdfViewer {
                     .gap_3()
                     .text_color(Theme::global().TEXT)
                     .child(crate::i18n::tr("Cannot display this PDF"))
-                    .child(error.clone())
+                    .child(crate::i18n::tr_dyn(error).to_string())
                     .child(
                         div()
                             .id("pdf-retry")
