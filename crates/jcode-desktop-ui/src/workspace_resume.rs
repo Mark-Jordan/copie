@@ -411,7 +411,9 @@ impl Workspace {
         let search = cx.new(|cx| {
             PromptInput::new(
                 cx,
-                "Search sessions by title, folder, ID, or conversation…",
+                crate::i18n::tr(
+                    "Search sessions by title, folder, ID, or conversation…",
+                ),
                 move |_, _, window, app| {
                     let _ = submit.update(app, |this, cx| this.resume_selected(window, cx));
                 },
@@ -676,15 +678,16 @@ impl Workspace {
             };
             let live = liveness(session);
             let status = match live {
-                Liveness::Working => "working".to_string(),
-                Liveness::Open => "open".to_string(),
+                Liveness::Working => crate::i18n::tr("working").to_string(),
+                Liveness::Open => crate::i18n::tr("open").to_string(),
                 Liveness::Crashed | Liveness::Inactive => session.status.clone(),
             };
             let metadata = format!(
                 "{}{} · {}",
                 saved_marker,
                 status,
-                sidebar_session_meta(session).unwrap_or_else(|| "Session history".into())
+                sidebar_session_meta(session)
+                    .unwrap_or_else(|| crate::i18n::tr("Session history").into())
             );
             let badge =
                 resume_liveness_badge(live, open_spinners.get(&session.session_id).cloned(), index);
@@ -729,7 +732,9 @@ impl Workspace {
                                     .working_dir
                                     .as_deref()
                                     .map(compact_working_dir)
-                                    .unwrap_or_else(|| "No working directory".into()),
+                                    .unwrap_or_else(|| {
+                                        crate::i18n::tr("No working directory").into()
+                                    }),
                             ),
                     )
                     .child(
@@ -751,11 +756,13 @@ impl Workspace {
         if matches.is_empty() {
             rows = rows.child(div().p_4().text_color(theme.TEXT_DIM).child(
                 if self.sessions.is_empty() {
-                    "No sessions available yet."
+                    crate::i18n::tr("No sessions available yet.")
                 } else if content_pending {
-                    "Searching conversations…"
+                    crate::i18n::tr("Searching conversations…")
                 } else {
-                    "No matching sessions. Try another search or filter."
+                    crate::i18n::tr(
+                        "No matching sessions. Try another search or filter.",
+                    )
                 },
             ));
         }
@@ -783,16 +790,20 @@ impl Workspace {
                         .working_dir
                         .as_deref()
                         .map(compact_working_dir)
-                        .unwrap_or_else(|| "No working directory".into()),
+                        .unwrap_or_else(|| crate::i18n::tr("No working directory").into()),
                 ),
                 Some(format!(
                     "{}{}",
                     match liveness(session) {
-                        Liveness::Working => "working now".to_string(),
-                        Liveness::Open => "open in Desktop".to_string(),
+                        Liveness::Working => crate::i18n::tr("working now").to_string(),
+                        Liveness::Open => crate::i18n::tr("open in Desktop").to_string(),
                         Liveness::Crashed | Liveness::Inactive => session.status.clone(),
                     },
-                    if session.saved { " · saved" } else { "" }
+                    if session.saved {
+                        crate::i18n::tr(" · saved")
+                    } else {
+                        ""
+                    }
                 )),
                 sidebar_session_meta(session),
             ]
@@ -821,10 +832,12 @@ impl Workspace {
                 .as_ref()
                 .and_then(|state| state.preview.as_ref())
             {
-                None => resume_preview_notice("Loading conversation…"),
+                None => resume_preview_notice(crate::i18n::tr("Loading conversation…")),
                 Some(Err(error)) => resume_preview_notice(error.clone()),
                 Some(Ok(panel)) if panel.read(cx).items.is_empty() => {
-                    resume_preview_notice("No conversation messages yet.")
+                    resume_preview_notice(crate::i18n::tr(
+                        "No conversation messages yet.",
+                    ))
                 }
                 Some(Ok(panel)) => panel.clone().into_any_element(),
             };
@@ -927,15 +940,27 @@ impl Workspace {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_resume_filter(value, cx)
                                 }))
-                                .child(label)
+                                .child(crate::i18n::tr(label))
                         }),
                     )
                     .child(div().text_color(theme.TEXT_DIM).child(if content_pending {
-                        format!("{} sessions · searching conversations…", matches.len())
+                        crate::i18n::tr_fmt(
+                            "{} sessions · searching conversations…",
+                            &[&matches.len().to_string()],
+                        )
                     } else if working_count > 0 {
-                        format!("{} sessions · {working_count} working", matches.len())
+                        crate::i18n::tr_fmt(
+                            "{} sessions · {} working",
+                            &[
+                                &matches.len().to_string(),
+                                &working_count.to_string(),
+                            ],
+                        )
                     } else {
-                        format!("{} sessions", matches.len())
+                        crate::i18n::tr_fmt(
+                            "{} sessions",
+                            &[&matches.len().to_string()],
+                        )
                     })),
             )
             .child(
@@ -955,7 +980,9 @@ impl Workspace {
                     .child(preview),
             )
             .child(div().text_size(px(11.0)).text_color(theme.TEXT_DIM).child(
-                "↑ ↓ Navigate   Page Up / Down   Enter Resume   Esc Back   Ctrl+1/2/3/4 Filters",
+                crate::i18n::tr(
+                    "↑ ↓ Navigate   Page Up / Down   Enter Resume   Esc Back   Ctrl+1/2/3/4 Filters",
+                ),
             ))
     }
 
@@ -1060,7 +1087,7 @@ fn resume_liveness_badge(
                 Some(spinner) => el.child(div().flex_none().child(spinner)),
                 None => el.child(div().flex_none().size(px(7.0)).rounded_full().bg(ink)),
             })
-            .child(label)
+            .child(crate::i18n::tr(label))
             .into_any_element(),
     )
 }
@@ -1130,7 +1157,10 @@ fn load_preview_history(id: &str) -> Result<PreviewHistory, String> {
     // Reject path components and remote IDs rather than reading outside local storage.
     if id.is_empty() || id.contains(['/', '\\']) || id == "." || id == ".." {
         return Err(
-            "Preview unavailable for this session. Resume to load its conversation.".into(),
+            crate::i18n::tr(
+                "Preview unavailable for this session. Resume to load its conversation.",
+            )
+            .into(),
         );
     }
     crate::persisted_history::load(id)

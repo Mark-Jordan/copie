@@ -27,14 +27,14 @@ pub(crate) type Grants = BTreeMap<String, BTreeSet<Capability>>;
 /// Human wording for a capability in consent prompts and settings.
 pub(crate) fn capability_label(capability: Capability) -> &'static str {
     match capability {
-        Capability::OpenUrl => "open links",
-        Capability::Clipboard => "copy to the clipboard",
-        Capability::StartChat => "start new chats",
-        Capability::SendPrompt => "send prompts to sessions",
-        Capability::ReadFiles => "read local files",
-        Capability::RemoteImages => "load remote images",
-        Capability::Notifications => "show notifications",
-        Capability::Html => "run sandboxed web content",
+        Capability::OpenUrl => crate::i18n::tr("open links"),
+        Capability::Clipboard => crate::i18n::tr("copy to the clipboard"),
+        Capability::StartChat => crate::i18n::tr("start new chats"),
+        Capability::SendPrompt => crate::i18n::tr("send prompts to sessions"),
+        Capability::ReadFiles => crate::i18n::tr("read local files"),
+        Capability::RemoteImages => crate::i18n::tr("load remote images"),
+        Capability::Notifications => crate::i18n::tr("show notifications"),
+        Capability::Html => crate::i18n::tr("run sandboxed web content"),
     }
 }
 

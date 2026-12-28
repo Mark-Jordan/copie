@@ -538,7 +538,7 @@ impl Workspace {
         if os_pill_wanted(self.global_voice.window_active, true, false)
             && !self.show_global_voice_overlay(
                 Snapshot {
-                    title: "Connecting…".into(),
+                    title: crate::i18n::tr("Connecting…").into(),
                     levels: None,
                     decided: false,
                 },

@@ -249,15 +249,17 @@ pub(super) fn render(
                 .find(|subject| !subject.is_empty())
                 .unwrap_or_default()
                 .to_owned(),
-            format!(
+            crate::i18n::tr_fmt(
                 "{} message{}",
-                messages.len(),
-                if messages.len() == 1 { "" } else { "s" }
+                &[
+                    &messages.len().to_string(),
+                    if messages.len() == 1 { "" } else { "s" },
+                ],
             ),
         ),
     };
     let subject = if subject.is_empty() {
-        "(no subject)".to_owned()
+        crate::i18n::tr("(no subject)").to_owned()
     } else {
         subject
     };
@@ -411,13 +413,13 @@ pub(super) fn render(
                     )
                 })
                 .when(hidden > 0, |el| {
-                    el.child(toggle(format!(
-                        "Show {hidden} more line{}",
-                        if hidden == 1 { "" } else { "s" }
+                    el.child(toggle(crate::i18n::tr_fmt(
+                        "Show {} more line{}",
+                        &[&hidden.to_string(), if hidden == 1 { "" } else { "s" }],
                     )))
                 })
                 .when(expanded && expandable(view), |el| {
-                    el.child(toggle("Show less".into()))
+                    el.child(toggle(crate::i18n::tr("Show less").into()))
                 })
                 .into_any_element()
         }
@@ -488,9 +490,9 @@ pub(super) fn render(
             if hidden > 0 {
                 rows.push(row(0, &messages[0]));
                 rows.push(
-                    toggle(format!(
-                        "Show {hidden} earlier message{}",
-                        if hidden == 1 { "" } else { "s" }
+                    toggle(crate::i18n::tr_fmt(
+                        "Show {} earlier message{}",
+                        &[&hidden.to_string(), if hidden == 1 { "" } else { "s" }],
                     ))
                     .mx_4()
                     .my_1()
@@ -513,7 +515,7 @@ pub(super) fn render(
                 .py_2()
                 .children(rows)
                 .when(expanded && expandable(view), |el| {
-                    el.child(toggle("Show fewer".into()).mt_1().mb_0())
+                    el.child(toggle(crate::i18n::tr("Show fewer").into()).mt_1().mb_0())
                 })
                 .into_any_element()
         }

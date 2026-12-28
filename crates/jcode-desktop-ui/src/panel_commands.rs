@@ -182,8 +182,11 @@ impl Panel {
                 let keymap = keymap.borrow();
                 let rows = keymap.bindings().map(|binding| {
                     let keys = binding.keystrokes().iter().map(|key| key.to_string()).collect::<Vec<_>>().join(" ");
-                    let context = binding.predicate().map(|predicate| predicate.to_string()).unwrap_or_else(|| "Global".into());
-                    format!("- `{keys}` → `{}` ({context})", binding.action().name())
+                    let context = binding.predicate().map(|predicate| predicate.to_string()).unwrap_or_else(|| crate::i18n::tr("Global").to_owned());
+                    crate::i18n::tr_fmt(
+                        "- `{}` → `{}` ({})",
+                        &[&keys, binding.action().name(), &context],
+                    )
                 }).collect::<Vec<_>>();
                 self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                     "## Desktop keybindings\n\nRegistered bindings in declaration order. Context determines availability, and later bindings take precedence. `/keys refresh` reads this live keymap again. Desktop uses GPUI rather than terminal key protocols. OS-reserved shortcuts may intercept a binding and are not detectable from this keymap.\n\n{}",

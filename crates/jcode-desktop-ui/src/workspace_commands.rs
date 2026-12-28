@@ -51,9 +51,9 @@ impl Workspace {
                         && matches!(args[0].to_ascii_lowercase().as_str(), "cloud" | "setup"))
                 {
                     cx.open_url("https://jcode.sh/account");
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Opened Jcode Cloud account management in your browser. Existing sessions were preserved. `/ssh` opens native machine selection; `/remote status` shows this session server's gateway state.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Opened Jcode Cloud account management in your browser. Existing sessions were preserved. `/ssh` opens native machine selection; `/remote status` shows this session server's gateway state."), cx));
                 } else if source.read(cx).is_pending_session() {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Gateway controls require a connected session so they run on the correct server. Start or resume a session first.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Gateway controls require a connected session so they run on the correct server. Start or resume a session first."), cx));
                 } else {
                     self.bridge.send(Command::RuntimeCommand {
                         session_id: source.read(cx).session_id.clone(),
@@ -64,7 +64,7 @@ impl Workspace {
             }
             WorkspaceCommand::ServerReload => {
                 if source.read(cx).is_pending_session() {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Server reload requires a connected session. No server or Desktop host was restarted.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Server reload requires a connected session. No server or Desktop host was restarted."), cx));
                 } else {
                     self.bridge.send(Command::RuntimeCommand {
                         session_id: source.read(cx).session_id.clone(),
@@ -105,7 +105,7 @@ impl Workspace {
                 }
             }
             WorkspaceCommand::Catchup(next) => {
-                source.update(cx, |panel, cx| panel.workspace_command_notice("Catch Up uses Desktop's session browser. The runtime does not expose an unread-attention queue, so this does not mark sessions read or claim an attention brief.", cx));
+                source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Catch Up uses Desktop's session browser. The runtime does not expose an unread-attention queue, so this does not mark sessions read or claim an attention brief."), cx));
                 if next {
                     let source_id = &source.read(cx).session_id;
                     let target = self
@@ -145,7 +145,7 @@ impl Workspace {
             }
             WorkspaceCommand::Workspace => {
                 if self.single_panel {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("This is a standalone chat window. Open Desktop in workspace mode to use the spatial session overview. This session has not been replaced.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("This is a standalone chat window. Open Desktop in workspace mode to use the spatial session overview. This session has not been replaced."), cx));
                 } else {
                     self.toggle_overview(&ToggleOverview, window, cx);
                 }
@@ -154,13 +154,13 @@ impl Workspace {
             WorkspaceCommand::Reload => {
                 match cx.build_action("jcode_desktop_host::RebuildAndReloadUi", None) {
                     Ok(action) if !std::env::args_os().any(|arg| arg == "--no-hot-reload") => window.dispatch_action(action, cx),
-                    _ => source.update(cx, |panel, cx| panel.workspace_command_notice("UI rebuild/reload is unavailable or explicitly disabled in this host. No host or server was restarted.", cx)),
+                    _ => source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("UI rebuild/reload is unavailable or explicitly disabled in this host. No host or server was restarted."), cx)),
                 }
             }
             WorkspaceCommand::Restart => {
                 let message = match crate::restart_spawn::spawn_worker(false) {
-                    Ok(()) => "Restarting Desktop using its state-preserving restart worker. The shared server is not restarted.".into(),
-                    Err(error) => format!("Could not restart Desktop: {error}"),
+                    Ok(()) => crate::i18n::tr("Restarting Desktop using its state-preserving restart worker. The shared server is not restarted.").into(),
+                    Err(error) => format!("{}: {error}", crate::i18n::tr("Could not restart Desktop")),
                 };
                 source.update(cx, |panel, cx| panel.workspace_command_notice(message, cx));
             }
@@ -169,7 +169,7 @@ impl Workspace {
                 if source.read(cx).is_pending_session() || harness::remote_host(&id).is_some() {
                     source.update(cx, |panel, cx| {
                         panel.workspace_command_notice(
-                            "The swarm graph needs a local session. Start or resume one first.",
+                            crate::i18n::tr("The swarm graph needs a local session. Start or resume one first."),
                             cx,
                         )
                     });
@@ -194,7 +194,7 @@ impl Workspace {
                         session_id: source.read(cx).session_id.clone(),
                     });
                 } else {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Fork requires a connected conversation with history. The original session is unchanged.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Fork requires a connected conversation with history. The original session is unchanged."), cx));
                 }
             }
             WorkspaceCommand::Fork(Some(prompt)) => {
@@ -204,7 +204,7 @@ impl Workspace {
                         prompt,
                     });
                 } else {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("A side question requires a connected conversation with history. The original session is unchanged.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("A side question requires a connected conversation with history. The original session is unchanged."), cx));
                 }
             }
             WorkspaceCommand::Transfer => {
@@ -213,27 +213,27 @@ impl Workspace {
                         session_id: source.read(cx).session_id.clone(),
                     });
                 } else {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Transfer requires a connected conversation. The source session is unchanged.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Transfer requires a connected conversation. The source session is unchanged."), cx));
                 }
             }
             WorkspaceCommand::Selfdev(argument) => {
                 let checkout = source.read(cx).publish_checkout();
                 if argument == "status" {
-                    let message = checkout.map_or_else(|| "This session is not in a Desktop self-development checkout.".into(), |path| format!("Desktop self-development checkout: {}. /rebuild uses the host's state-preserving UI rebuild action.", path.display()));
+                    let message = checkout.map_or_else(|| crate::i18n::tr("This session is not in a Desktop self-development checkout.").into(), |path| format!("{}: {}. {}", crate::i18n::tr("Desktop self-development checkout"), path.display(), crate::i18n::tr("/rebuild uses the host's state-preserving UI rebuild action.")));
                     source.update(cx, |panel, cx| panel.workspace_command_notice(message, cx));
                 } else if argument.is_empty() || argument == "enter" {
                     if let Some(path) = checkout {
                         self.open_local_draft(Some(path.to_string_lossy().into_owned()), cx);
                     } else {
-                        source.update(cx, |panel, cx| panel.workspace_command_notice("/selfdev requires a local Desktop self-development checkout. No session was replaced.", cx));
+                        source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("/selfdev requires a local Desktop self-development checkout. No session was replaced."), cx));
                     }
                 } else {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Usage: /selfdev [enter|status]. Prompt arguments are not supported in Desktop.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Usage: /selfdev [enter|status]. Prompt arguments are not supported in Desktop."), cx));
                 }
             }
             WorkspaceCommand::Publish => {
                 if source.read(cx).publish_checkout().is_some() {
-                    source.update(cx, |panel, cx| panel.workspace_command_notice("Desktop release aliases use the standard publish tracker, not the TUI's platform-specific fast-release pipeline.", cx));
+                    source.update(cx, |panel, cx| panel.workspace_command_notice(crate::i18n::tr("Desktop release aliases use the standard publish tracker, not the TUI's platform-specific fast-release pipeline."), cx));
                     self.publish_desktop(
                         &PublishDesktop {
                             source: action.source,
@@ -244,7 +244,7 @@ impl Workspace {
                 } else {
                     source.update(cx, |panel, cx| {
                         panel.workspace_command_notice(
-                            "Release aliases require a local Desktop self-development checkout.",
+                            crate::i18n::tr("Release aliases require a local Desktop self-development checkout."),
                             cx,
                         )
                     });
@@ -301,7 +301,7 @@ impl Workspace {
         if !matches!(argument, "" | "on" | "off" | "status") {
             source.update(cx, |panel, cx| {
                 panel.workspace_command_notice(
-                    "Usage: /observe [on|off|status] or /splitview [on|off|status]",
+                    crate::i18n::tr("Usage: /observe [on|off|status] or /splitview [on|off|status]"),
                     cx,
                 )
             });
@@ -328,10 +328,12 @@ impl Workspace {
         if argument == "status" {
             source.update(cx, |panel, cx| {
                 panel.workspace_command_notice(
-                    format!(
+                    crate::i18n::tr_fmt(
                         "{} is {}. Live Markdown projections have independent scroll positions.",
-                        if observe { "Observe" } else { "Chat mirror" },
-                        if enabled { "on" } else { "off" }
+                        &[
+                            crate::i18n::tr(if observe { "Observe" } else { "Chat mirror" }),
+                            crate::i18n::tr(if enabled { "on" } else { "off" }),
+                        ],
                     ),
                     cx,
                 )
@@ -368,7 +370,7 @@ impl Workspace {
             {
                 source.update(cx, |panel, cx| {
                     panel.workspace_command_notice(
-                        format!("Could not open live document: {error}"),
+                        format!("{}: {error}", crate::i18n::tr("Could not open live document")),
                         cx,
                     )
                 });

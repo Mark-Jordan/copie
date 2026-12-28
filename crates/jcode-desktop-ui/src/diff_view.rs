@@ -253,11 +253,11 @@ impl DiffView {
 
     fn status(&self) -> &'static str {
         if self.failed {
-            "Apply failed · proposed changes"
+            crate::i18n::tr("Apply failed · proposed changes")
         } else if self.done {
-            "Completed · requested changes"
+            crate::i18n::tr("Completed · requested changes")
         } else {
-            "Proposed changes"
+            crate::i18n::tr("Proposed changes")
         }
     }
 
@@ -328,7 +328,7 @@ impl DiffView {
         let id = id.into();
         let selector = id.clone();
         let label = if self.copied.as_ref() == Some(&id) {
-            "Copied!".to_owned()
+            crate::i18n::tr("Copied!").to_owned()
         } else {
             label.into()
         };
@@ -513,9 +513,9 @@ impl DiffView {
                             .child(self.control(
                                 format!("diff-collapse-{index}"),
                                 if state.collapsed {
-                                    "▸ Expand"
+                                    crate::i18n::tr("▸ Expand")
                                 } else {
-                                    "▾ Collapse"
+                                    crate::i18n::tr("▾ Collapse")
                                 },
                                 false,
                                 Control::Collapse(index),
@@ -537,7 +537,7 @@ impl DiffView {
                             div()
                                 .px_2()
                                 .text_color(theme.TEXT_DIM)
-                                .child(format!("From {old}")),
+                                .child(crate::i18n::tr_fmt("From {}", &[old])),
                         )
                     })
                     .child(
@@ -549,7 +549,7 @@ impl DiffView {
                             .when(self.files.len() > 1, |el| {
                                 el.child(self.control(
                                     format!("diff-copy-file-{index}"),
-                                    "Copy diff",
+                                    crate::i18n::tr("Copy diff"),
                                     false,
                                     Control::CopyDiff(Some(index)),
                                     cx,
@@ -557,7 +557,7 @@ impl DiffView {
                             })
                             .child(self.control(
                                 format!("diff-copy-path-{index}"),
-                                "Copy path",
+                                crate::i18n::tr("Copy path"),
                                 false,
                                 Control::CopyPath(index),
                                 cx,
@@ -591,7 +591,7 @@ impl DiffView {
                     .when(state.page > 0, |el| {
                         el.child(self.control(
                             format!("diff-prev-{index}"),
-                            "Previous 80 lines",
+                            crate::i18n::tr("Previous 80 lines"),
                             false,
                             Control::Page {
                                 file: index,
@@ -600,16 +600,20 @@ impl DiffView {
                             cx,
                         ))
                     })
-                    .child(div().px_2().text_color(theme.TEXT_DIM).child(format!(
-                        "Rows {}–{} of {}",
-                        start + 1,
-                        end,
-                        state.rows.len()
-                    )))
+                    .child(div().px_2().text_color(theme.TEXT_DIM).child(
+                        crate::i18n::tr_fmt(
+                            "Rows {}–{} of {}",
+                            &[
+                                &(start + 1).to_string(),
+                                &end.to_string(),
+                                &state.rows.len().to_string(),
+                            ],
+                        ),
+                    ))
                     .when(end < state.rows.len(), |el| {
                         el.child(self.control(
                             format!("diff-more-{index}"),
-                            "Show next 80 lines",
+                            crate::i18n::tr("Show next 80 lines"),
                             false,
                             Control::Page {
                                 file: index,
@@ -675,7 +679,10 @@ impl DiffView {
                         .into_any_element(),
                     Row::Fold { hunk, start, end } => self.control(
                         format!("diff-reveal-{index}-{hunk}-{start}"),
-                        format!("↕ Show {} unchanged lines", end - start - CONTEXT_EDGE * 2),
+                        crate::i18n::tr_fmt(
+                            "↕ Show {} unchanged lines",
+                            &[&(end - start - CONTEXT_EDGE * 2).to_string()],
+                        ),
                         false,
                         Control::Reveal {
                             file: index,
@@ -827,10 +834,12 @@ impl Render for DiffView {
                             })
                             .child(self.status()),
                     )
-                    .child(format!(
+                    .child(crate::i18n::tr_fmt(
                         "{} file{}",
-                        self.files.len(),
-                        if self.files.len() == 1 { "" } else { "s" }
+                        &[
+                            &self.files.len().to_string(),
+                            if self.files.len() == 1 { "" } else { "s" },
+                        ],
                     ))
                     .child(stats(self.counts)),
             )
@@ -842,18 +851,24 @@ impl Render for DiffView {
                     .gap_1()
                     .child(self.control(
                         "diff-unified",
-                        "Unified",
+                        crate::i18n::tr("Unified"),
                         !self.split,
                         Control::Unified,
                         cx,
                     ))
-                    .child(self.control("diff-split", "Split", self.split, Control::Split, cx))
+                    .child(self.control(
+                        "diff-split",
+                        crate::i18n::tr("Split"),
+                        self.split,
+                        Control::Split,
+                        cx,
+                    ))
                     .child(self.control(
                         "diff-wrap",
                         if self.wrap {
-                            "Wrap: on"
+                            crate::i18n::tr("Wrap: on")
                         } else {
-                            "Wrap: off ↔"
+                            crate::i18n::tr("Wrap: off ↔")
                         },
                         self.wrap,
                         Control::Wrap,
@@ -861,7 +876,7 @@ impl Render for DiffView {
                     ))
                     .child(self.control(
                         "diff-copy",
-                        "Copy diff",
+                        crate::i18n::tr("Copy diff"),
                         false,
                         Control::CopyDiff(None),
                         cx,
@@ -879,22 +894,24 @@ impl Render for DiffView {
                     .when(start > 0, |el| {
                         el.child(self.control(
                             "diff-files-prev",
-                            "Previous files",
+                            crate::i18n::tr("Previous files"),
                             false,
                             Control::Files(false),
                             cx,
                         ))
                     })
-                    .child(format!(
+                    .child(crate::i18n::tr_fmt(
                         "Files {}–{} of {}",
-                        start + 1,
-                        end,
-                        self.files.len()
+                        &[
+                            &(start + 1).to_string(),
+                            &end.to_string(),
+                            &self.files.len().to_string(),
+                        ],
                     ))
                     .when(end < self.files.len(), |el| {
                         el.child(self.control(
                             "diff-files-next",
-                            "Show next files",
+                            crate::i18n::tr("Show next files"),
                             false,
                             Control::Files(true),
                             cx,

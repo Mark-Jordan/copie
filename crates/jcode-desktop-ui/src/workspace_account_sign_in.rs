@@ -450,7 +450,7 @@ impl Workspace {
                     };
                     let showcase = samples
                         .into_iter()
-                        .map(|sample| (Some(format!("From {}", sample.source)), sample.turns))
+                        .map(|sample| (Some(crate::i18n::tr_fmt("From {}", &[&sample.source])), sample.turns))
                         .collect();
                     demo._replay =
                         crate::panel::demo_replay::run_showcase(demo.panel.clone(), showcase, cx);
@@ -1052,7 +1052,7 @@ impl Workspace {
                     div().w_full().max_w(px(LEFT_CONTENT_WIDTH)).flex().child(
                         account_button(
                             "account-sign-in-finish",
-                            "Finish onboarding",
+                            crate::i18n::tr("Finish onboarding"),
                             true,
                             self.account_sign_in.focused(Choice::Finish),
                         )
@@ -1254,7 +1254,7 @@ impl Workspace {
             _ => None,
         };
         let mut section =
-            section("Jcode account").debug_selector(|| "account-sign-in-email".into());
+            section(crate::i18n::tr("Jcode account")).debug_selector(|| "account-sign-in-email".into());
         if let Some(status) = signed_in {
             return section.child(
                 div()
@@ -1271,12 +1271,14 @@ impl Workspace {
         }
         let code = state.stage.code_step().map(|(email, _)| email.to_owned());
         section = section.child(match &code {
-            Some(_) => subheading("Enter the 6-digit code from the email."),
+            Some(_) => subheading(crate::i18n::tr("Enter the 6-digit code from the email.")),
             None if state.emails.is_empty() => {
-                subheading("Optional. Sign in to sync sessions and settings.")
+                subheading(crate::i18n::tr("Optional. Sign in to sync sessions and settings."))
             }
             None => {
-                subheading("Found in your coding agent logins. Pick one and we'll email it a code.")
+                subheading(crate::i18n::tr(
+                    "Found in your coding agent logins. Pick one and we'll email it a code.",
+                ))
             }
         });
         let state_shows_field = state.shows_field();
@@ -1304,7 +1306,7 @@ impl Workspace {
                         .child(
                             account_button(
                                 "account-sign-in-gmail",
-                                "Open Gmail",
+                                crate::i18n::tr("Open Gmail"),
                                 false,
                                 state.focused(Choice::OpenGmail),
                             )
@@ -1316,7 +1318,7 @@ impl Workspace {
                         .child(
                             account_button(
                                 "account-sign-in-back",
-                                "Use another email",
+                                crate::i18n::tr("Use another email"),
                                 false,
                                 state.focused(Choice::StartOver),
                             )
@@ -1442,7 +1444,7 @@ impl Workspace {
                     div().pt_1().flex().child(
                         account_button(
                             "account-sign-in-other",
-                            "Use another email",
+                            crate::i18n::tr("Use another email"),
                             false,
                             state.focused(Choice::OtherEmail),
                         )
@@ -1533,11 +1535,11 @@ impl Workspace {
             .filter(|account| account.available() && account.id != "jcode")
             .collect();
         let importable = state.importable();
-        let mut section = section("AI provider logins");
+        let mut section = section(crate::i18n::tr("AI provider logins"));
 
-        section = section.child(subheading("In Jcode"));
+        section = section.child(subheading(crate::i18n::tr("In Jcode")));
         if in_jcode.is_empty() {
-            section = section.child(empty_note("account-logins-in-jcode-empty", "None yet"));
+            section = section.child(empty_note("account-logins-in-jcode-empty", crate::i18n::tr("None yet")));
         } else {
             let mut list = div()
                 .debug_selector(|| "account-logins-in-jcode".into())
@@ -1562,14 +1564,14 @@ impl Workspace {
             section = section.child(list);
         }
 
-        section = section.child(subheading("Can import"));
+        section = section.child(subheading(crate::i18n::tr("Can import")));
         if importable.is_empty() {
             let note = if state.detecting {
-                "Looking in other tools…"
+                crate::i18n::tr("Looking in other tools…")
             } else if state.candidates.is_empty() {
-                "Nothing found in other tools"
+                crate::i18n::tr("Nothing found in other tools")
             } else {
-                "Nothing new. Jcode already has these."
+                crate::i18n::tr("Nothing new. Jcode already has these.")
             };
             return section.child(empty_note("account-logins-import-empty", note));
         }

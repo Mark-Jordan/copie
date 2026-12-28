@@ -319,9 +319,9 @@ impl Workspace {
             .child(div().pt_2().text_color(theme.TEXT_DIM).child(crate::i18n::tr("Applets")));
         for (id, title, granted, decided) in rows {
             let summary = if !decided {
-                "Not asked yet".to_owned()
+                crate::i18n::tr("Not asked yet").to_owned()
             } else if granted.is_empty() {
-                "Denied".to_owned()
+                crate::i18n::tr("Denied").to_owned()
             } else {
                 granted
                     .iter()

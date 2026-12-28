@@ -8,21 +8,38 @@ fn status_label(
     source: bool,
 ) -> (String, Option<&'static str>) {
     match update {
-        UpdateState::Checking => ("Updating…".into(), None),
-        UpdateState::Available { version } => (format!("Downloading {version}…"), None),
-        UpdateState::ReadyToRestart { .. } => ("Update ready".into(), Some("Restart")),
-        UpdateState::Finished { .. } => ("Update result".into(), None),
-        UpdateState::Failed { .. } => ("Update failed".into(), Some("Retry")),
+        UpdateState::Checking => (crate::i18n::tr("Updating…").into(), None),
+        UpdateState::Available { version } => (
+            crate::i18n::tr_fmt("Downloading {}…", &[&version]),
+            None,
+        ),
+        UpdateState::ReadyToRestart { .. } => (
+            crate::i18n::tr("Update ready").into(),
+            Some(crate::i18n::tr("Restart")),
+        ),
+        UpdateState::Finished { .. } => (crate::i18n::tr("Update result").into(), None),
+        UpdateState::Failed { .. } => (
+            crate::i18n::tr("Update failed").into(),
+            Some(crate::i18n::tr("Retry")),
+        ),
         UpdateState::Idle => match release {
-            ReleaseStatus::Unknown | ReleaseStatus::Checking => {
-                ("Checking for updates…".into(), None)
+            ReleaseStatus::Unknown | ReleaseStatus::Checking => (
+                crate::i18n::tr("Checking for updates…").into(),
+                None,
+            ),
+            ReleaseStatus::Current { .. } => {
+                (crate::i18n::tr("No channel update").into(), None)
             }
-            ReleaseStatus::Current { .. } => ("No channel update".into(), None),
             // A source checkout cannot install a release in place.
-            ReleaseStatus::Newer { version } if source => (format!("{version} released"), None),
-            ReleaseStatus::Newer { version } => (format!("{version} available"), Some("Update")),
-            ReleaseStatus::Error { .. } => ("Unable to check".into(), None),
-            ReleaseStatus::Source => ("Development build".into(), None),
+            ReleaseStatus::Newer { version } if source => {
+                (crate::i18n::tr_fmt("{} released", &[&version]), None)
+            }
+            ReleaseStatus::Newer { version } => (
+                crate::i18n::tr_fmt("{} available", &[&version]),
+                Some(crate::i18n::tr("Update")),
+            ),
+            ReleaseStatus::Error { .. } => (crate::i18n::tr("Unable to check").into(), None),
+            ReleaseStatus::Source => (crate::i18n::tr("Development build").into(), None),
         },
     }
 }
@@ -39,15 +56,26 @@ enum Tone {
 /// `None` when the Restart or Update action already says it.
 fn check_feedback(release: &ReleaseStatus, update: &UpdateState) -> Option<(String, Tone)> {
     Some(match update {
-        UpdateState::Checking => ("Checking…".into(), Tone::Busy),
-        UpdateState::Available { version } => (format!("Downloading {version}…"), Tone::Busy),
+        UpdateState::Checking => (crate::i18n::tr("Checking…").into(), Tone::Busy),
+        UpdateState::Available { version } => (
+            crate::i18n::tr_fmt("Downloading {}…", &[&version]),
+            Tone::Busy,
+        ),
         UpdateState::ReadyToRestart { .. } => return None,
-        UpdateState::Failed { .. } => ("Update failed".into(), Tone::Bad),
+        UpdateState::Failed { .. } => (crate::i18n::tr("Update failed").into(), Tone::Bad),
         UpdateState::Finished { .. } | UpdateState::Idle => match release {
-            ReleaseStatus::Unknown | ReleaseStatus::Checking => ("Checking…".into(), Tone::Busy),
-            ReleaseStatus::Current { .. } => ("No channel update".into(), Tone::Good),
-            ReleaseStatus::Newer { version } => (format!("v{version} out"), Tone::News),
-            ReleaseStatus::Error { .. } => ("Couldn't check".into(), Tone::Bad),
+            ReleaseStatus::Unknown | ReleaseStatus::Checking => {
+                (crate::i18n::tr("Checking…").into(), Tone::Busy)
+            }
+            ReleaseStatus::Current { .. } => {
+                (crate::i18n::tr("No channel update").into(), Tone::Good)
+            }
+            ReleaseStatus::Newer { version } => {
+                (crate::i18n::tr_fmt("v{} out", &[&version]), Tone::News)
+            }
+            ReleaseStatus::Error { .. } => {
+                (crate::i18n::tr("Couldn't check").into(), Tone::Bad)
+            }
             ReleaseStatus::Source => return None,
         },
     })
@@ -90,7 +118,10 @@ impl Workspace {
         }
         if updates::request_now() == updates::UpdateRequest::Unavailable {
             updates::set(UpdateState::Failed {
-                message: "Automatic updates are unavailable in this build. Install the latest Desktop release manually.".into(),
+                message: crate::i18n::tr(
+                    "Automatic updates are unavailable in this build. Install the latest Desktop release manually.",
+                )
+                .into(),
             });
         }
     }
@@ -139,13 +170,25 @@ impl Workspace {
             self.version_pulse.retain(|_| false);
         }
         let detail = match &update {
-            UpdateState::Finished { message } if matches!(&release, ReleaseStatus::Current { .. }) => format!("{message} Betas published separately are not offered by this check."),
+            UpdateState::Finished { message } if matches!(&release, ReleaseStatus::Current { .. }) => crate::i18n::tr_fmt(
+                "{} Betas published separately are not offered by this check.",
+                &[&message],
+            ),
             UpdateState::Finished { message } | UpdateState::Failed { message } => message.clone(),
             _ => match &release {
                 ReleaseStatus::Error { message } => message.clone(),
-                ReleaseStatus::Source => "Local source build. Release status cannot establish whether this checkout is current. Use Ctrl+R to rebuild local changes.".into(),
-                ReleaseStatus::Current { latest } => format!("Update channel: v{latest}. Betas published separately are not offered by this check."),
-                ReleaseStatus::Newer { version } if updates::is_source_build() => format!("v{version} is released. This source build updates through Git and Ctrl+R."),
+                ReleaseStatus::Source => crate::i18n::tr(
+                    "Local source build. Release status cannot establish whether this checkout is current. Use Ctrl+R to rebuild local changes.",
+                )
+                .into(),
+                ReleaseStatus::Current { latest } => crate::i18n::tr_fmt(
+                    "Update channel: v{}. Betas published separately are not offered by this check.",
+                    &[&latest],
+                ),
+                ReleaseStatus::Newer { version } if updates::is_source_build() => crate::i18n::tr_fmt(
+                    "v{} is released. This source build updates through Git and Ctrl+R.",
+                    &[&version],
+                ),
                 _ => label.clone(),
             },
         };
@@ -175,13 +218,13 @@ impl Workspace {
             .tooltip(move |_, cx| {
                 cx.new(|_| {
                     live_tabs::TabTooltip(
-                        format!(
+                        crate::i18n::tr_fmt(
                             "{}\nClick to check for updates",
-                            if detail == label {
+                            &[&if detail == label {
                                 label.clone()
                             } else {
                                 format!("{label}\n{detail}")
-                            }
+                            }],
                         )
                         .into(),
                     )

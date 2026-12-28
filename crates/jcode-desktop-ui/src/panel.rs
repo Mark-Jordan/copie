@@ -5683,7 +5683,7 @@ fn short_id(session_id: &str) -> String {
         .into_iter()
         .rev()
         .collect();
-    format!("session {tail}")
+    crate::i18n::tr_fmt("session {}", &[&tail])
 }
 
 /// Which speaker a row belongs to, or None for rows that carry no caption.
@@ -5816,7 +5816,7 @@ pub(crate) use crate::accounts::pretty_provider_name;
 fn pretty_auth_method(method: &str) -> String {
     match method.to_ascii_lowercase().as_str() {
         "oauth" => "OAuth".into(),
-        "api key" | "api-key" | "api_key" => "API key".into(),
+        "api key" | "api-key" | "api_key" => crate::i18n::tr("API key").into(),
         other => other.to_string(),
     }
 }
@@ -5848,7 +5848,7 @@ fn context_usage_label(model: Option<&str>, context_tokens: Option<u64>) -> Opti
 /// Shorten a home-relative path for the footer.
 fn compact_dir(path: &str) -> String {
     match crate::platform_dirs::tilde(path) {
-        home if home == "~" => "~ (home)".to_string(),
+        home if home == "~" => crate::i18n::tr("~ (home)").to_string(),
         shortened => shortened,
     }
 }
@@ -6565,15 +6565,14 @@ fn tool_detail(name: &str, input: &str, output: &str) -> String {
         .ok()
         .and_then(|value| serde_json::to_string_pretty(&value).ok())
         .unwrap_or_else(|| arguments.to_string());
-    let mut parts = vec![format!(
+    let mut parts = vec![crate::i18n::tr_fmt(
         "Tool call\n{}\n{}",
-        name.trim(),
-        clip_lines(&pretty, 40)
+        &[name.trim(), &clip_lines(&pretty, 40)],
     )];
     if !output.trim().is_empty() {
-        parts.push(format!(
+        parts.push(crate::i18n::tr_fmt(
             "Output\n{}",
-            clip_lines(strip_ansi(output).trim(), 40)
+            &[&clip_lines(strip_ansi(output).trim(), 40)],
         ));
     }
     parts.join("\n\n")

@@ -363,7 +363,7 @@ impl Panel {
                     .when(
                         matches!(kind, RecoveryKind::Auth | RecoveryKind::Quota),
                         |el| {
-                            el.child(action_pill("recovery-login", index, "Log in").on_click(
+                            el.child(action_pill("recovery-login", index, crate::i18n::tr("Log in")).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.open_login_picker(cx);
                                     cx.stop_propagation();
