@@ -373,13 +373,18 @@ impl Runtime {
         // Unit tests and offline fixtures never touch ~/.jcode or spawn
         // providers. They only queue, so a registering fake can satisfy it.
         if !cfg!(test) && !crate::harness::screenshot_mode() {
-            let dir = applets_dir().ok_or("no Jcode home directory")?;
-            crate::bundled_applets::ensure(&dir, applet)
-                .map_err(|error| format!("could not install applet {applet}: {error}"))?;
+            let dir = applets_dir()
+                .ok_or_else(|| crate::i18n::tr("no Jcode home directory").to_owned())?;
+            crate::bundled_applets::ensure(&dir, applet).map_err(|error| {
+                crate::i18n::tr_fmt(
+                    "could not install applet {}: {}",
+                    &[applet, &error.to_string()],
+                )
+            })?;
             let local = discover(&dir)
                 .into_iter()
                 .find(|a| a.id == applet)
-                .ok_or_else(|| format!("applet {applet} is not installed"))?;
+                .ok_or_else(|| crate::i18n::tr_fmt("applet {} is not installed", &[applet]))?;
             self.start(&local)?;
         }
         let mut queue = self.pending_launches.borrow_mut();
@@ -541,7 +546,9 @@ impl Runtime {
         let (program, args) = applet
             .command
             .split_first()
-            .ok_or_else(|| format!("applet {} has an empty command", applet.id))?;
+            .ok_or_else(|| {
+                crate::i18n::tr_fmt("applet {} has an empty command", &[&applet.id])
+            })?;
         let mut child = crate::platform::no_console_window(&mut Command::new(program))
             .args(args)
             .current_dir(&applet.dir)
@@ -552,9 +559,20 @@ impl Runtime {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|error| format!("could not start applet {}: {error}", applet.id))?;
-        let stdin = child.stdin.take().ok_or("applet stdin unavailable")?;
-        let stdout = child.stdout.take().ok_or("applet stdout unavailable")?;
+            .map_err(|error| {
+                crate::i18n::tr_fmt(
+                    "could not start applet {}: {}",
+                    &[&applet.id, &error.to_string()],
+                )
+            })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| crate::i18n::tr("applet stdin unavailable").to_owned())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| crate::i18n::tr("applet stdout unavailable").to_owned())?;
         let tx = self.inbound_tx.clone();
         let id = applet.id.clone();
         std::thread::Builder::new()
@@ -583,7 +601,10 @@ fn read_provider(applet: String, stdout: std::process::ChildStdout, tx: mpsc::Se
                 return;
             }
             Ok(_) if line.len() > MAX_LINE_BYTES => {
-                let _ = tx.send(Inbound::Invalid(applet.clone(), "message too large".into()));
+                let _ = tx.send(Inbound::Invalid(
+                    applet.clone(),
+                    crate::i18n::tr("message too large").to_owned(),
+                ));
                 // Discard the rest of the oversized line without buffering it.
                 loop {
                     let (done, used) = match reader.fill_buf() {
