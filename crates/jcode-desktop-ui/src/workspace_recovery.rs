@@ -216,6 +216,16 @@ impl Writer {
 /// Install at the plugin boundary so Ctrl+R enables recovery in existing hosts.
 /// The loop retains only a weak workspace, never an old generation's panels.
 pub(crate) fn install(workspace: &Entity<Workspace>, window: &Window, app: &mut App) {
+    // The on-device voice engine is a helper process owned by this app. Warm it
+    // so the first recording streams immediately, and always stop it on quit.
+    // Both are independent of crash recovery, which stays unavailable while
+    // another instance owns the checkpoint.
+    crate::voice_local::warm_engine();
+    app.on_app_quit(|_| {
+        crate::voice_local::shutdown_engine();
+        std::future::ready(())
+    })
+    .detach();
     let Some(path) = path() else { return };
     let writer = workspace
         .read(app)
@@ -234,13 +244,9 @@ pub(crate) fn install(workspace: &Entity<Workspace>, window: &Window, app: &mut 
         if let Err(error) = quit_writer.clean_quit() {
             eprintln!("failed to disarm desktop crash recovery: {error:#}");
         }
-        // The on-device voice engine is a helper process owned by this app.
-        crate::voice_local::shutdown_engine();
         std::future::ready(())
     })
     .detach();
-    // Load the speech model now so the first recording streams immediately.
-    crate::voice_local::warm_engine();
     let workspace = workspace.downgrade();
     let window = window.window_handle();
     app.spawn(async move |cx| {

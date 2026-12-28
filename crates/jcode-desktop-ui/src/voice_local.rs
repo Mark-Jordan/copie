@@ -21,7 +21,8 @@ const MODEL_BASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/dow
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// Streaming zipformer2 CTC model. Runs through `sherpa-onnx.exe`.
+    /// Streaming zipformer2 CTC model. Runs through the warm
+    /// `sherpa-onnx-online-websocket-server` process so text streams live.
     StreamingCtc,
     Paraformer,
     SenseVoice,
@@ -906,6 +907,7 @@ fn run_worker(
     let mut samples: Vec<i16> = Vec::new();
     let mut transcript = Transcript::default();
     let mut draining = false;
+    let mut drain_deadline: Option<Instant> = None;
     loop {
         let mut captured = false;
         while let Ok(chunk) = rx.try_recv() {
@@ -939,6 +941,9 @@ fn run_worker(
         }
         if stop.load(Ordering::SeqCst) && !draining {
             draining = true;
+            // A microphone that never releases its sender must not leave the
+            // composer stuck on "Transcribing…".
+            drain_deadline = Some(Instant::now() + Duration::from_secs(3));
             // Releasing the microphone drops the sender, so the next pass
             // drains the last buffered chunks and then reports disconnection.
             if let Some(pcm) = pcm.take() {
@@ -947,10 +952,10 @@ fn run_worker(
             continue;
         }
         if draining
-            && matches!(
+            && (matches!(
                 rx.try_recv(),
                 Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
-            )
+            ) || drain_deadline.is_some_and(|deadline| Instant::now() >= deadline))
         {
             break;
         }

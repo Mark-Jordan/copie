@@ -844,11 +844,15 @@ mod tests {
                 );
                 assert!(card.size.width <= px(196.));
                 assert!(card.size.height <= px(48.));
-                assert_eq!(
-                    vcx.debug_bounds("panel-meta").unwrap(),
-                    footer,
-                    "overlay must not reflow the composer"
-                );
+                // Listening grows the composer with the live transcript pill,
+                // so only the phases without it must keep the footer still.
+                if phase != Phase::Recording {
+                    assert_eq!(
+                        vcx.debug_bounds("panel-meta").unwrap(),
+                        footer,
+                        "overlay must not reflow the composer"
+                    );
+                }
                 // While listening, the overlay's single control stops and
                 // sends. Other phases keep the dismiss button.
                 let recording = phase == Phase::Recording;
