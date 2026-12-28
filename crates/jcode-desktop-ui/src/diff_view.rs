@@ -47,7 +47,9 @@ fn line_highlights(
     if line.kind != LineKind::Meta {
         highlight_code(visible, lang)
     } else {
-        (visible.to_owned(), Vec::new())
+        // Diff annotations are model text, so they are translated by exact
+        // match at paint time. Copied text keeps the original English.
+        (crate::i18n::tr_dyn(visible).to_owned(), Vec::new())
     }
 }
 
