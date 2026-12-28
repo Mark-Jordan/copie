@@ -387,7 +387,9 @@ impl Panel {
                                         prompt.images.iter().map(|(mime, _)| mime.as_str()),
                                     ) {
                                         None => visible.into_owned(),
-                                        Some(count) => format!("{visible} · {count}"),
+                                        Some(count) => {
+                                            format!("{visible} · {}", crate::i18n::tr_dyn(&count))
+                                        }
                                     };
                                 let text = gpui::StyledText::new(label);
                                 let layout = text.layout().clone();

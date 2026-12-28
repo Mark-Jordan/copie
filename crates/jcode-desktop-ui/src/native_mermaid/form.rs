@@ -129,7 +129,7 @@ pub(crate) fn viewport_element(
         .id("md-mermaid-native")
         .debug_selector(|| "md-mermaid-native".into())
         .role(Role::Group)
-        .aria_label("Mermaid flowchart")
+        .aria_label(crate::i18n::tr("Mermaid flowchart"))
         .tab_group()
         .absolute()
         .size_full()

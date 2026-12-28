@@ -1608,7 +1608,7 @@ impl Workspace {
         let label = if expanded {
             crate::i18n::tr("Hide themes").to_string()
         } else {
-            crate::i18n::tr_fmt("Theme: {}", &[active.label()])
+            crate::i18n::tr_fmt("Theme: {}", &[crate::i18n::tr(active.label())])
         };
         let toggle = div()
             .id("account-theme-toggle")
@@ -1678,7 +1678,7 @@ impl Workspace {
                             } else {
                                 theme.TEXT_DIM
                             })
-                            .child(preset.label()),
+                            .child(crate::i18n::tr(preset.label())),
                     ),
             );
         }

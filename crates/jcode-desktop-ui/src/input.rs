@@ -466,7 +466,9 @@ impl PromptInput {
                 .iter()
                 .map(|attachment| attachment.media_type.as_str()),
         )
-        .map(|count| format!("{count} attached").into());
+        .map(|count| {
+            crate::i18n::tr_fmt("{} attached", &[crate::i18n::tr_dyn(&count)]).into()
+        });
     }
 
     /// A history entry or model picker can temporarily hide the real draft.

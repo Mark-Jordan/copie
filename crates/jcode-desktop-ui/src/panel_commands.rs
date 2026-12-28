@@ -196,7 +196,7 @@ impl Panel {
             "/colors" | "/color" => {
                 use crate::theme::{Theme, ThemePreset};
                 if args.is_empty() || args == "list" {
-                    let choices = ThemePreset::ALL.iter().map(|preset| format!("- `{}`: {}", preset.id(), preset.label())).collect::<Vec<_>>().join("\n");
+                    let choices = ThemePreset::ALL.iter().map(|preset| format!("- `{}`: {}", preset.id(), crate::i18n::tr(preset.label()))).collect::<Vec<_>>().join("\n");
                     self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                         "Current Desktop theme: `{}`.\n\nUse `/colors <theme-id>` to apply and save a theme.\n\n{}",
                         &[Theme::active_preset().id(), &choices],
@@ -207,7 +207,7 @@ impl Panel {
                             Theme::select(preset);
                             self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                                 "Desktop theme set to **{}**.",
-                                &[preset.label()],
+                                &[crate::i18n::tr(preset.label())],
                             )));
                             cx.refresh_windows();
                         }

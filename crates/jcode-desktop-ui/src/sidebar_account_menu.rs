@@ -198,10 +198,7 @@ fn short_date(timestamp: &str) -> Option<String> {
     let day: u32 = timestamp.get(8..10)?.parse().ok()?;
     let month = month.checked_sub(1)?;
     if crate::i18n::language() == crate::i18n::Language::ZhHans {
-        return Some(crate::i18n::tr_fmt(
-            "{}月{}日",
-            &[&(month + 1).to_string(), &day.to_string()],
-        ));
+        return Some(format!("{}月{}日", month + 1, day));
     }
     Some(format!("{} {day}", MONTHS.get(month)?))
 }

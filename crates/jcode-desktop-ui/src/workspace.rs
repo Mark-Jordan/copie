@@ -7866,9 +7866,9 @@ impl Workspace {
                         cx.listener(move |this, _, _, cx| this.select_theme(preset, cx)),
                     )
                     .child(if preset == active {
-                        format!("{}  ✓", preset.label())
+                        format!("{}  ✓", crate::i18n::tr(preset.label()))
                     } else {
-                        preset.label().to_owned()
+                        crate::i18n::tr(preset.label()).to_owned()
                     }),
             );
         }
@@ -8750,7 +8750,11 @@ impl Workspace {
                                     .text_size(px(12.0))
                                     .child(next.keys),
                             )
-                            .child(div().text_size(px(12.0)).child(next.label)),
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .child(crate::i18n::tr_dyn(next.label).to_owned()),
+                            ),
                     ),
             );
         }
@@ -8771,7 +8775,7 @@ impl Workspace {
                     .mt_1()
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_DIM)
-                    .child(area.label()),
+                    .child(crate::i18n::tr_dyn(area.label()).to_owned()),
             );
             for (skill, mastery) in rows {
                 card = card.child(self.render_skill_row(skill, mastery));

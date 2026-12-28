@@ -74,7 +74,9 @@ impl PromptInput {
                         bounds: Default::default(),
                     });
                 }
-                PromptFile::RejectedVideo(reason) => error = Some(reason),
+                PromptFile::RejectedVideo(reason) => {
+                    error = Some(crate::i18n::tr(reason))
+                }
                 PromptFile::Image { media_type, bytes } => {
                     match crate::clipboard_image::from_bytes(media_type.into(), bytes) {
                         Ok(image) => self.attach_image(image, cx),
