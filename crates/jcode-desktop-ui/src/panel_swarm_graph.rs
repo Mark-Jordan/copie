@@ -854,7 +854,11 @@ fn worker(
                 .tooltip(move |_, cx| cx.new(|_| MeterTooltip(hint.clone())).into()),
         );
     }
-    let status = if n.session.running { "Running" } else { "Idle" };
+    let status = if n.session.running {
+        crate::i18n::tr("Running")
+    } else {
+        crate::i18n::tr("Idle")
+    };
     node.child(
         div()
             .absolute()

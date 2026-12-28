@@ -1428,6 +1428,23 @@ zh_hans_table! {
     "Set reasoning effort" => "设置推理强度",
     "Previous" => "上一页",
     "Next" => "下一页",
+    "Unread" => "未读",
+    "Important" => "重要",
+    "Starred" => "已加星标",
+    "Draft" => "草稿",
+    "Read" => "已读",
+    "Running" => "运行中",
+    "Idle" => "空闲",
+    "Past" => "过往",
+    "Editing…" => "正在编辑…",
+    "Edit file" => "编辑文件",
+    "FPS · idle" => "帧率 · 空闲",
+    "{} FPS" => "{} 帧/秒",
+    "Starting fresh session…" => "正在启动全新会话…",
+    "Runtime commands require a live session." => "运行时命令需要活动的会话。",
+    "Sidebar sections · {}. Click to open or scroll to switch sections." => "侧边栏分区 · {}。点击可打开，滚动可切换分区。",
+    "[process exited]" => "[进程已退出]",
+    "{} session" => "{} 个会话",
 }
 
 #[cfg(test)]

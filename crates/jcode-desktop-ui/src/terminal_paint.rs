@@ -288,7 +288,7 @@ impl TerminalPanel {
         }
         if !self.status.is_empty() || self.exited {
             let text = if self.exited {
-                "[process exited]".to_string()
+                crate::i18n::tr("[process exited]").to_string()
             } else {
                 self.status.clone()
             };

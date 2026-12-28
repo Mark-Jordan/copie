@@ -6294,7 +6294,7 @@ impl Workspace {
                 // row.open continues to mean navigation to a local panel.
                 // Open sessions need no caption; only Past is labeled.
                 if !collapsed && !row.live && previous.is_none_or(|(live, _)| live) {
-                    row.section = Some("Past");
+                    row.section = Some(crate::i18n::tr("Past"));
                 }
                 row.divider = !row.live
                     && previous.is_some_and(|(live, saved)| !live && saved && !row.session.saved);

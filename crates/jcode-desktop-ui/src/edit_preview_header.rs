@@ -102,7 +102,7 @@ impl TimedPreview {
         let status = if self.header.review.failed {
             "Failed".to_owned()
         } else if !self.done {
-            "Editing…".to_owned()
+            crate::i18n::tr("Editing…").to_owned()
         } else if countdown {
             format!("{}s", (self.timer.remaining_fraction() * 5.).ceil() as u32)
         } else {
@@ -176,7 +176,7 @@ impl TimedPreview {
                                     self.header
                                         .intent
                                         .clone()
-                                        .unwrap_or_else(|| "Edit file".into()),
+                                        .unwrap_or_else(|| crate::i18n::tr("Edit file").into()),
                                     window,
                                     cx,
                                 ),

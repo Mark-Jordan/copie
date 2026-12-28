@@ -42,7 +42,10 @@ impl FpsCounter {
             self.baseline = Some((now, current));
         }
         self.fps
-            .map_or_else(|| "FPS · idle".into(), |fps| format!("{fps} FPS"))
+            .map_or_else(
+                || crate::i18n::tr("FPS · idle").into(),
+                |fps| crate::i18n::tr_fmt("{} FPS", &[&fps.to_string()]),
+            )
     }
 }
 

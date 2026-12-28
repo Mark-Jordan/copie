@@ -172,11 +172,11 @@ fn visible_labels(labels: &[String]) -> Vec<String> {
     labels
         .iter()
         .filter_map(|label| match label.as_str() {
-            "UNREAD" => Some("Unread".into()),
-            "IMPORTANT" => Some("Important".into()),
-            "STARRED" => Some("Starred".into()),
-            "SENT" => Some("Sent".into()),
-            "DRAFT" => Some("Draft".into()),
+            "UNREAD" => Some(crate::i18n::tr("Unread").into()),
+            "IMPORTANT" => Some(crate::i18n::tr("Important").into()),
+            "STARRED" => Some(crate::i18n::tr("Starred").into()),
+            "SENT" => Some(crate::i18n::tr("Sent").into()),
+            "DRAFT" => Some(crate::i18n::tr("Draft").into()),
             label if label.starts_with("CATEGORY_") || label == "INBOX" => None,
             label if label.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_') => None,
             label if label.starts_with("Label_") => None,
@@ -241,7 +241,10 @@ pub(super) fn render(
         |key: String, text: String| text_selection::plain(selection.clone(), key, text, window, cx);
     let url = gmail_url(view);
     let (subject, status) = match view {
-        View::Read(message) => (message.subject.clone(), "Read".to_owned()),
+        View::Read(message) => (
+            message.subject.clone(),
+            crate::i18n::tr("Read").to_owned(),
+        ),
         View::Thread { messages, .. } => (
             messages
                 .iter()

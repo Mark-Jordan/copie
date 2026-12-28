@@ -14,7 +14,7 @@ impl Panel {
         };
         if self.is_side_document() || self.preview_state.is_some() {
             self.items.push(Item::Error(
-                "Runtime commands require a live session.".into(),
+                crate::i18n::tr("Runtime commands require a live session.").into(),
             ));
         } else {
             self.bridge.send(Command::RuntimeCommand {

@@ -178,8 +178,9 @@ impl Workspace {
             .tooltip(move |_, cx| {
                 cx.new(|_| {
                     remotes::HeaderTooltip(
-                        format!(
-                            "Sidebar sections · {label}. Click to open or scroll to switch sections."
+                        crate::i18n::tr_fmt(
+                            "Sidebar sections · {}. Click to open or scroll to switch sections.",
+                            &[label],
                         )
                         .into(),
                     )

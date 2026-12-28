@@ -252,12 +252,22 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = Theme::global();
-        let tooltip = format!(
-            "{} {} · {} session{}",
-            if collapsed { "Expand" } else { "Collapse" },
-            project.location.as_deref().unwrap_or(&project.label),
-            count,
-            if count == 1 { "" } else { "s" },
+        let sessions = if count == 1 {
+            crate::i18n::tr_fmt("{} session", &[&count.to_string()])
+        } else {
+            crate::i18n::tr_fmt("{} sessions", &[&count.to_string()])
+        };
+        let tooltip = crate::i18n::tr_fmt(
+            "{} {} · {}",
+            &[
+                if collapsed {
+                    crate::i18n::tr("Expand")
+                } else {
+                    crate::i18n::tr("Collapse")
+                },
+                project.location.as_deref().unwrap_or(&project.label),
+                &sessions,
+            ],
         );
         let key = project.key.clone();
         // Only local directories can host a new thread or worktree from here.

@@ -120,7 +120,7 @@ impl Panel {
             self.working_dir = Some(dir);
         }
         self.finish_response();
-        self.status = "Starting fresh session…".into();
+        self.status = crate::i18n::tr("Starting fresh session…").into();
         self.history_loaded = false;
         self.reconnect_response = None;
         self.restored_transcript = false;
