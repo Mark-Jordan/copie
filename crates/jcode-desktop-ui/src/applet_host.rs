@@ -266,7 +266,9 @@ impl AppletHost {
         let manifest = self
             .manifests
             .get(&instance.applet)
-            .ok_or_else(|| format!("applet {} is not registered", instance.applet))?;
+            .ok_or_else(|| {
+                crate::i18n::tr_fmt("applet {} is not registered", &[&instance.applet])
+            })?;
         validate_document(&instance.document, manifest, &self.limits)
             .map_err(|error| error.to_string())?;
         let busy = self
@@ -372,9 +374,9 @@ impl AppletHost {
                     return self.reject(
                         applet,
                         None,
-                        format!(
-                            "manifest id {} does not match provider {applet}",
-                            manifest.id
+                        crate::i18n::tr_fmt(
+                            "manifest id {} does not match provider {}",
+                            &[&manifest.id, applet],
                         ),
                     );
                 }
@@ -395,7 +397,7 @@ impl AppletHost {
                     return self.reject(
                         applet,
                         Some(&instance),
-                        format!("applet {applet} is not registered"),
+                        crate::i18n::tr_fmt("applet {} is not registered", &[applet]),
                     );
                 };
                 if let Some(existing) = self.instances.get(&instance)
@@ -404,7 +406,10 @@ impl AppletHost {
                     return self.reject(
                         applet,
                         None,
-                        format!("instance {instance} belongs to another applet"),
+                        crate::i18n::tr_fmt(
+                            "instance {} belongs to another applet",
+                            &[&instance],
+                        ),
                     );
                 }
                 if let Err(error) = validate_document(&document, manifest, &self.limits) {
@@ -503,14 +508,17 @@ impl AppletHost {
         let mounted = self
             .instances
             .get(instance)
-            .ok_or_else(|| format!("unknown instance {instance}"))?;
+            .ok_or_else(|| crate::i18n::tr_fmt("unknown instance {}", &[&instance]))?;
         if mounted.instance.applet != applet {
-            return Err(format!("instance {instance} belongs to another applet"));
+            return Err(crate::i18n::tr_fmt(
+                "instance {} belongs to another applet",
+                &[&instance],
+            ));
         }
         let manifest = self
             .manifests
             .get(applet)
-            .ok_or_else(|| format!("applet {applet} is not registered"))?;
+            .ok_or_else(|| crate::i18n::tr_fmt("applet {} is not registered", &[applet]))?;
         Ok((manifest, mounted))
     }
 
