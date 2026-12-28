@@ -84,8 +84,13 @@ fn append_limits(text: &mut String, limits: &[crate::accounts::UsageLimit]) {
         let reset = limit
             .reset_in
             .as_deref()
-            .map(|value| crate::i18n::tr_fmt(", resets in {}", &[value]))
+            .map(|value| {
+                crate::i18n::tr_fmt(", resets in {}", &[&crate::i18n::tr_duration(value)])
+            })
             .unwrap_or_default();
-        text.push_str(&format!("- {}: {used}{reset}\n", limit.name));
+        text.push_str(&format!(
+            "- {}: {used}{reset}\n",
+            crate::i18n::tr_dyn(&limit.name)
+        ));
     }
 }

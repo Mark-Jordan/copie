@@ -130,7 +130,10 @@ fn limit_row(index: usize, limit: &UsageLimit, theme: &Theme) -> gpui::AnyElemen
             div()
                 .text_size(px(10.))
                 .text_color(theme.TEXT_FAINT)
-                .child(crate::i18n::tr_fmt("Resets in {}", &[reset]))
+                .child(crate::i18n::tr_fmt(
+                    "Resets in {}",
+                    &[&crate::i18n::tr_duration(reset)],
+                ))
         }))
         .into_any_element()
 }

@@ -174,6 +174,17 @@ fn dollars(text: &str) -> Option<String> {
     Some(format!("${value:.2}"))
 }
 
+/// "$3.10 today · $41.20 this month" from the runtime, with localized labels.
+fn localize_spend(text: &str) -> String {
+    let Some((today, month)) = text.split_once(" today · ") else {
+        return text.to_owned();
+    };
+    let Some(month) = month.strip_suffix(" this month") else {
+        return text.to_owned();
+    };
+    crate::i18n::tr_fmt("{} today · {} this month", &[today, month])
+}
+
 fn usage_summary(report: &UsageReport) -> (Option<String>, Option<String>) {
     let value = |key: &str| {
         report
@@ -184,7 +195,7 @@ fn usage_summary(report: &UsageReport) -> (Option<String>, Option<String>) {
     };
     let plan = value("Plan").map(str::to_owned);
     if let Some(spend) = value("Local spend (this machine)") {
-        return (Some(spend.to_owned()), plan);
+        return (Some(localize_spend(spend)), plan);
     }
     let period = |key: &'static str| {
         value(key).map(|text| {
@@ -511,7 +522,8 @@ fn short_limit_name(name: &str) -> String {
     } else if lower.starts_with("7-day") || lower.starts_with("7 day") || lower.contains("week") {
         crate::i18n::tr("7d").into()
     } else {
-        name.split_whitespace().next().unwrap_or(name).to_owned()
+        let first = name.split_whitespace().next().unwrap_or(name);
+        crate::i18n::tr_dyn(first).to_owned()
     }
 }
 
@@ -525,9 +537,10 @@ fn limit_meter(limit: &UsageLimit) -> gpui::AnyElement {
     } else {
         theme.ACCENT
     };
+    let name = short_limit_name(&limit.name);
     let caption = match &limit.reset_in {
-        Some(reset) => format!("{} {used:.0}% · {reset}", short_limit_name(&limit.name)),
-        None => format!("{} {used:.0}%", short_limit_name(&limit.name)),
+        Some(reset) => format!("{name} {used:.0}% · {}", crate::i18n::tr_duration(reset)),
+        None => format!("{name} {used:.0}%"),
     };
     div()
         .flex()
@@ -585,7 +598,9 @@ pub(super) fn banked_reset_label(reset: &BankedReset) -> String {
         _ => match reset.next_available_at.as_deref() {
             Some(at) => crate::i18n::tr_fmt(
                 "0 banked resets · next in {}",
-                &[&jcode_base::usage::format_reset_time(at)],
+                &[&crate::i18n::tr_duration(&jcode_base::usage::format_reset_time(
+                    at,
+                ))],
             ),
             None => crate::i18n::tr("0 banked resets").into(),
         },

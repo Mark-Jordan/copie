@@ -7491,9 +7491,13 @@ impl Workspace {
                     for (column_index, limit) in row.iter().enumerate() {
                         let limit_index = row_index * 2 + column_index;
                         let used = limit.usage_percent.clamp(0.0, 100.0);
+                        let name = crate::i18n::tr_dyn(&limit.name);
                         let label = match &limit.reset_in {
-                            Some(reset) => format!("{} · {:.0}% · {reset}", limit.name, used),
-                            None => format!("{} · {:.0}%", limit.name, used),
+                            Some(reset) => format!(
+                                "{name} · {used:.0}% · {}",
+                                crate::i18n::tr_duration(reset)
+                            ),
+                            None => format!("{name} · {used:.0}%"),
                         };
                         limit_row = limit_row.child(
                             div()
@@ -8234,9 +8238,9 @@ impl Workspace {
                                 .justify_between()
                                 .gap_2()
                                 .child(if is_selected {
-                                    format!("● {}", model.name)
+                                    format!("● {}", crate::i18n::tr(model.name))
                                 } else {
-                                    format!("○ {}", model.name)
+                                    format!("○ {}", crate::i18n::tr(model.name))
                                 })
                                 .child(
                                     div()
@@ -8245,7 +8249,11 @@ impl Workspace {
                                         .child(
                                             div()
                                                 .text_color(Theme::global().TEXT_DIM)
-                                                .child(format!("{} · {}", model.languages, model.size)),
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    crate::i18n::tr(model.languages),
+                                                    model.size
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -8293,7 +8301,7 @@ impl Workspace {
                         .child(
                             div()
                                 .text_color(Theme::global().TEXT_DIM)
-                                .child(model.detail),
+                                .child(crate::i18n::tr(model.detail)),
                         ),
                 );
             }

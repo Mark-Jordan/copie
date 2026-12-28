@@ -139,6 +139,35 @@ pub fn tr_dyn(text: &str) -> &str {
     }
 }
 
+/// Localize a short provider duration such as "41m", "3h 20m" or "5d".
+/// Anything else is returned unchanged, so provider wording still shows.
+pub fn tr_duration(text: &str) -> String {
+    if language() == Language::En {
+        return text.to_owned();
+    }
+    let mut parts = Vec::new();
+    for token in text.split_whitespace() {
+        let digits = token.chars().take_while(char::is_ascii_digit).count();
+        let (number, unit) = token.split_at(digits);
+        if number.is_empty() {
+            return text.to_owned();
+        }
+        let unit = match unit {
+            "w" => "周",
+            "d" => "天",
+            "h" => "小时",
+            "m" => "分钟",
+            "s" => "秒",
+            _ => return text.to_owned(),
+        };
+        parts.push(format!("{number} {unit}"));
+    }
+    if parts.is_empty() {
+        return text.to_owned();
+    }
+    parts.join(" ")
+}
+
 macro_rules! zh_hans_table {
     ($($en:literal => $zh:literal),* $(,)?) => {
         /// Every translated string, for tests and for tooling.
@@ -1578,6 +1607,46 @@ zh_hans_table! {
     "{}m {}s" => "{} 分 {} 秒",
     "{}h {}m" => "{} 小时 {} 分",
     "OK" => "确定",
+    "{} today · {} this month" => "{} 今天 · {} 本月",
+    "Zipformer Small CTC (Chinese)" => "Zipformer Small CTC (中文)",
+    "Chinese only" => "仅中文",
+    "Newest tiny Chinese model from 2025: starts fastest, uses the least memory, recognizes Mandarin only. Good for everyday Chinese dictation." => "2025 年最新的超小中文模型：启动最快、占用最低，只识别普通话，适合日常中文听写。",
+    "Paraformer Small (Chinese)" => "Paraformer Small (中文)",
+    "Non-streaming small Chinese model with punctuation. More accurate than the tiny model, a little slower." => "非流式中文小模型，带标点、准确率比超小模型更高，速度稍慢。",
+    "SenseVoice Small (zh/en/yue/ja/ko)" => "SenseVoice Small (中英粤日韩)",
+    "Chinese and English (plus Cantonese, Japanese, Korean)" => "中英双语（含粤语/日语/韩语）",
+    "Multilingual model, most stable for mixed Chinese and English, with punctuation and inverse text normalization, and still fast." => "多语种模型，中英混说最稳，自带标点与逆文本归一化，速度也快。",
+    "Whisper Tiny (multilingual)" => "Whisper Tiny (多语种)",
+    "Chinese, English and other languages" => "中英双语及多语种",
+    "Multilingual version of OpenAI Whisper tiny. Detects the language automatically, but Chinese accuracy is lower than the three Chinese models." => "OpenAI Whisper tiny 的多语种版本，语种自动识别，中文准确率不如前三个中文模型。",
+    "Download failed: {}" => "下载失败：{}",
+    "Download failed: HTTP {}" => "下载失败：HTTP {}",
+    "Write failed: {}" => "写入失败：{}",
+    "Could not run tar: {}" => "无法运行 tar：{}",
+    "Extraction failed: {}" => "解压失败：{}",
+    "The speech engine is missing its executable after extraction" => "语音引擎解压后缺少可执行文件",
+    "The speech model is missing its files after extraction" => "语音模型解压后缺少模型文件",
+    "Model file missing: {}" => "模型文件缺失：{}",
+    "Speech engine is not installed" => "语音引擎未安装",
+    "Could not run the speech engine: {}" => "无法运行语音引擎：{}",
+    "Transcription failed: the engine returned no text (exit code {})" => "转写失败：引擎没有返回文本（退出码 {}）",
+    "Could not start the speech engine: {}" => "无法启动语音引擎：{}",
+    "The speech engine did not start" => "语音引擎未能启动",
+    "Could not connect to the speech engine: {}" => "无法连接语音引擎：{}",
+    "Speech engine connection failed: {}" => "语音引擎连接失败：{}",
+    "Speech engine handshake failed: {}" => "语音引擎握手失败：{}",
+    "The speech engine connection was closed" => "语音引擎连接被关闭",
+    "Speech engine handshake response is too long" => "语音引擎握手响应过长",
+    "Speech engine send failed: {}" => "语音引擎发送失败：{}",
+    "Speech engine read failed: {}" => "语音引擎读取失败：{}",
+    "Weekly" => "每周",
+    "Daily" => "每日",
+    "Monthly" => "每月",
+    "Copied" => "已复制",
+    "Copy source" => "复制源码",
+    "Zoom" => "放大",
+    "Select a node" => "选择一个节点",
+    "Select a node or line" => "选择一个节点或连线",
 }
 
 #[cfg(test)]
@@ -1638,5 +1707,19 @@ mod tests {
             tr_fmt("Could not save language setting: {}", &["denied"]),
             "Could not save language setting: denied"
         );
+    }
+
+    #[test]
+    fn tr_duration_localizes_provider_countdowns() {
+        set_language(Language::En);
+        assert_eq!(tr_duration("3d 20h"), "3d 20h");
+        set_language(Language::ZhHans);
+        assert_eq!(tr_duration("41m"), "41 分钟");
+        assert_eq!(tr_duration("3d 20h"), "3 天 20 小时");
+        assert_eq!(tr_duration("3h 1m"), "3 小时 1 分钟");
+        // Provider wording that is not a countdown stays untouched.
+        assert_eq!(tr_duration("soon"), "soon");
+        assert_eq!(tr_duration("2 hours"), "2 hours");
+        set_language(Language::En);
     }
 }

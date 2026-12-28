@@ -48,40 +48,40 @@ pub(crate) struct VoiceModel {
 pub(crate) const MODELS: &[VoiceModel] = &[
     VoiceModel {
         id: "zipformer-small-ctc-zh",
-        name: "Zipformer Small CTC (中文)",
-        languages: "仅中文",
+        name: "Zipformer Small CTC (Chinese)",
+        languages: "Chinese only",
         size: "25 MB",
-        detail: "2025 年最新的超小中文模型：启动最快、占用最低，只识别普通话，适合日常中文听写。",
+        detail: "Newest tiny Chinese model from 2025: starts fastest, uses the least memory, recognizes Mandarin only. Good for everyday Chinese dictation.",
         archive: "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2",
         kind: Kind::StreamingCtc,
         files: &["model.int8.onnx", "tokens.txt"],
     },
     VoiceModel {
         id: "paraformer-zh-small",
-        name: "Paraformer Small (中文)",
-        languages: "仅中文",
+        name: "Paraformer Small (Chinese)",
+        languages: "Chinese only",
         size: "74 MB",
-        detail: "非流式中文小模型，带标点、准确率比超小模型更高，速度稍慢。",
+        detail: "Non-streaming small Chinese model with punctuation. More accurate than the tiny model, a little slower.",
         archive: "sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2",
         kind: Kind::Paraformer,
         files: &["model.int8.onnx", "tokens.txt"],
     },
     VoiceModel {
         id: "sensevoice-zh-en",
-        name: "SenseVoice Small (中英粤日韩)",
-        languages: "中英双语（含粤语/日语/韩语）",
+        name: "SenseVoice Small (zh/en/yue/ja/ko)",
+        languages: "Chinese and English (plus Cantonese, Japanese, Korean)",
         size: "155 MB",
-        detail: "多语种模型，中英混说最稳，自带标点与逆文本归一化，速度也快。",
+        detail: "Multilingual model, most stable for mixed Chinese and English, with punctuation and inverse text normalization, and still fast.",
         archive: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
         kind: Kind::SenseVoice,
         files: &["model.int8.onnx", "tokens.txt"],
     },
     VoiceModel {
         id: "whisper-tiny-multi",
-        name: "Whisper Tiny (多语种)",
-        languages: "中英双语及多语种",
+        name: "Whisper Tiny (multilingual)",
+        languages: "Chinese, English and other languages",
         size: "111 MB",
-        detail: "OpenAI Whisper tiny 的多语种版本，语种自动识别，中文准确率不如前三个中文模型。",
+        detail: "Multilingual version of OpenAI Whisper tiny. Detects the language automatically, but Chinese accuracy is lower than the three Chinese models.",
         archive: "sherpa-onnx-whisper-tiny.tar.bz2",
         kind: Kind::Whisper,
         files: &["tiny-encoder.onnx", "tiny-decoder.onnx", "tiny-tokens.txt"],
@@ -163,13 +163,16 @@ fn download(url: &str, target: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .get(url)
         .send()
-        .map_err(|error| format!("下载失败：{error}"))?;
+        .map_err(|error| crate::i18n::tr_fmt("Download failed: {}", &[&error.to_string()]))?;
     if !response.status().is_success() {
-        return Err(format!("下载失败：HTTP {}", response.status()));
+        return Err(crate::i18n::tr_fmt(
+            "Download failed: HTTP {}",
+            &[&response.status().to_string()],
+        ));
     }
     let mut file = std::fs::File::create(target).map_err(|error| error.to_string())?;
     let mut reader = response;
-    std::io::copy(&mut reader, &mut file).map_err(|error| format!("写入失败：{error}"))?;
+    std::io::copy(&mut reader, &mut file).map_err(|error| crate::i18n::tr_fmt("Write failed: {}", &[&error.to_string()]))?;
     Ok(())
 }
 
@@ -182,9 +185,12 @@ fn extract(archive: &Path, destination: &Path) -> Result<(), String> {
         .arg("-C")
         .arg(destination)
         .status()
-        .map_err(|error| format!("无法运行 tar：{error}"))?;
+        .map_err(|error| crate::i18n::tr_fmt("Could not run tar: {}", &[&error.to_string()]))?;
     if !status.success() {
-        return Err(format!("解压失败：{}", archive.display()));
+        return Err(crate::i18n::tr_fmt(
+            "Extraction failed: {}",
+            &[&archive.display().to_string()],
+        ));
     }
     Ok(())
 }
@@ -200,7 +206,9 @@ pub(crate) fn ensure_installed(model: &VoiceModel) -> Result<(), String> {
         extract(&archive, &engine_dir())?;
         let _ = std::fs::remove_file(&archive);
         if !engine_installed() {
-            return Err("语音引擎解压后缺少可执行文件".into());
+            return Err(
+            crate::i18n::tr("The speech engine is missing its executable after extraction").into(),
+        );
         }
     }
     if !model_installed(model) {
@@ -210,7 +218,9 @@ pub(crate) fn ensure_installed(model: &VoiceModel) -> Result<(), String> {
         extract(&archive, &model_dir(model))?;
         let _ = std::fs::remove_file(&archive);
         if !model_installed(model) {
-            return Err("语音模型解压后缺少模型文件".into());
+            return Err(
+            crate::i18n::tr("The speech model is missing its files after extraction").into(),
+        );
         }
     }
     Ok(())
@@ -298,13 +308,19 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
     let file = |name: &str| -> Result<String, String> {
         find_file(&dir, name)
             .map(|path| path.to_string_lossy().into_owned())
-            .ok_or_else(|| format!("模型文件缺失：{name}"))
+            .ok_or_else(|| {
+                crate::i18n::tr_fmt("Model file missing: {}", &[name])
+            })
     };
     let tokens = file("tokens.txt")?;
     let mut command = if model.kind == Kind::StreamingCtc {
-        Command::new(engine_exe(true).ok_or("语音引擎未安装")?)
+        Command::new(engine_exe(true).ok_or_else(|| {
+            crate::i18n::tr("Speech engine is not installed").to_string()
+        })?)
     } else {
-        Command::new(engine_exe(false).ok_or("语音引擎未安装")?)
+        Command::new(engine_exe(false).ok_or_else(|| {
+            crate::i18n::tr("Speech engine is not installed").to_string()
+        })?)
     };
     command.arg(format!("--tokens={tokens}"));
     match model.kind {
@@ -327,11 +343,18 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
     std::fs::create_dir_all(root_dir()).map_err(|error| error.to_string())?;
     std::fs::write(&wav_path, wav).map_err(|error| error.to_string())?;
     command.arg(&wav_path);
-    let output = command.output().map_err(|error| format!("无法运行语音引擎：{error}"))?;
+    let output = command
+        .output()
+        .map_err(|error| crate::i18n::tr_fmt("Could not run the speech engine: {}", &[&error.to_string()]))?;
     let _ = std::fs::remove_file(&wav_path);
     let stderr = String::from_utf8_lossy(&output.stderr);
     parse_transcript(&stderr)
-        .ok_or_else(|| format!("转写失败：引擎没有返回文本（退出码 {:?}）", output.status.code()))
+        .ok_or_else(|| {
+            crate::i18n::tr_fmt(
+                "Transcription failed: the engine returned no text (exit code {})",
+                &[&format!("{:?}", output.status.code())],
+            )
+        })
 }
 
 
@@ -405,7 +428,7 @@ fn free_port() -> u16 {
 fn model_file(model: &VoiceModel, name: &str) -> Result<String, String> {
     find_file(&model_dir(model), name)
         .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| format!("模型文件缺失：{name}"))
+        .ok_or_else(|| crate::i18n::tr_fmt("Model file missing: {}", &[name]))
 }
 
 /// Start the streaming engine for `model` unless it is already running, and
@@ -424,7 +447,7 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     }
     ensure_installed(model)?;
     let exe = find_file(&engine_dir(), "sherpa-onnx-online-websocket-server.exe")
-        .ok_or_else(|| "语音引擎未安装".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("Speech engine is not installed").to_string())?;
     let port = free_port();
     let threads = std::thread::available_parallelism()
         .map(|count| count.get().clamp(2, 4))
@@ -441,7 +464,7 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|error| format!("无法启动语音引擎：{error}"))?;
+        .map_err(|error| crate::i18n::tr_fmt("Could not start the speech engine: {}", &[&error.to_string()]))?;
     // The server loads the model before it accepts connections.
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -459,7 +482,7 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     if !ready {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("语音引擎未能启动".into());
+        return Err(crate::i18n::tr("The speech engine did not start").into());
     }
     *slot = Some(EngineServer {
         child,
@@ -558,7 +581,7 @@ impl LocalSocket {
     fn connect(port: u16) -> Result<Self, String> {
         let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))
-            .map_err(|error| format!("无法连接语音引擎：{error}"))?;
+            .map_err(|error| crate::i18n::tr_fmt("Could not connect to the speech engine: {}", &[&error.to_string()]))?;
         let _ = stream.set_nodelay(true);
         let mut socket = Self {
             stream,
@@ -568,7 +591,7 @@ impl LocalSocket {
         socket
             .stream
             .set_nonblocking(true)
-            .map_err(|error| format!("语音引擎连接失败：{error}"))?;
+            .map_err(|error| crate::i18n::tr_fmt("Speech engine connection failed: {}", &[&error.to_string()]))?;
         Ok(socket)
     }
 
@@ -586,30 +609,30 @@ impl LocalSocket {
             .map_err(|error| error.to_string())?;
         self.stream
             .write_all(request.as_bytes())
-            .map_err(|error| format!("语音引擎握手失败：{error}"))?;
+            .map_err(|error| crate::i18n::tr_fmt("Speech engine handshake failed: {}", &[&error.to_string()]))?;
         let mut response = Vec::new();
         let mut byte = [0u8; 1];
         while !response.ends_with(b"\r\n\r\n") {
             let read = self
                 .stream
                 .read(&mut byte)
-                .map_err(|error| format!("语音引擎握手失败：{error}"))?;
+                .map_err(|error| crate::i18n::tr_fmt("Speech engine handshake failed: {}", &[&error.to_string()]))?;
             if read == 0 {
-                return Err("语音引擎连接被关闭".into());
+                return Err(crate::i18n::tr("The speech engine connection was closed").into());
             }
             response.push(byte[0]);
             if response.len() > 8192 {
-                return Err("语音引擎握手响应过长".into());
+                return Err(crate::i18n::tr("Speech engine handshake response is too long").into());
             }
         }
         let _ = self.stream.set_read_timeout(None);
         if !response.starts_with(b"HTTP/1.1 101") {
-            return Err(format!(
-                "语音引擎握手失败：{}",
-                String::from_utf8_lossy(&response)
+            return Err(crate::i18n::tr_fmt(
+                "Speech engine handshake failed: {}",
+                &[String::from_utf8_lossy(&response)
                     .lines()
                     .next()
-                    .unwrap_or_default()
+                    .unwrap_or_default()],
             ));
         }
         Ok(())
@@ -641,7 +664,7 @@ impl LocalSocket {
         let result = self
             .stream
             .write_all(&frame)
-            .map_err(|error| format!("语音引擎发送失败：{error}"));
+            .map_err(|error| crate::i18n::tr_fmt("Speech engine send failed: {}", &[&error.to_string()]));
         let _ = self.stream.set_nonblocking(true);
         result
     }
@@ -667,7 +690,12 @@ impl LocalSocket {
                 Ok(0) => break,
                 Ok(read) => self.inbox.extend_from_slice(&chunk[..read]),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) => return Err(format!("语音引擎读取失败：{error}")),
+                Err(error) => {
+                    return Err(crate::i18n::tr_fmt(
+                        "Speech engine read failed: {}",
+                        &[&error.to_string()],
+                    ));
+                }
             }
         }
         let mut texts = Vec::new();

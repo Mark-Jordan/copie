@@ -1,7 +1,7 @@
 //! Per-occurrence Form interaction. The image viewport owns the camera, scroll
 //! capture and draft-preserving gesture callbacks, just as for attachments.
 use super::{ImageView, InlineImage, Media};
-use crate::{native_mermaid::form, theme::Theme};
+use crate::{i18n::tr, native_mermaid::form, theme::Theme};
 use gpui::{ClipboardItem, Context, Div, Pixels, Point, Role, SharedString, div, prelude::*, px};
 use jcode_desktop_model::mermaid::{BODY, Fit, Target};
 use std::{rc::Rc, sync::Arc};
@@ -124,8 +124,8 @@ impl ImageView {
         let theme = Theme::global();
         let caption = match chart.selected {
             Some(target) => target.describe(&chart.fit.scene),
-            None if chart.fit.scene.edges.is_empty() => "Select a node".to_owned(),
-            None => "Select a node or line".to_owned(),
+            None if chart.fit.scene.edges.is_empty() => tr("Select a node").to_owned(),
+            None => tr("Select a node or line").to_owned(),
         };
         let button = |id: &'static str, label: &'static str| {
             div()
@@ -149,17 +149,17 @@ impl ImageView {
                 .child(label)
         };
         let copy = if chart.copied {
-            "Copied"
+            tr("Copied")
         } else if chart.selected.is_some() {
-            "Copy"
+            tr("Copy")
         } else {
-            "Copy source"
+            tr("Copy source")
         };
         let zoomed = self.zoom > 1. || self.expanded;
         let (zoom_id, action) = if zoomed {
-            ("inline-image-fit", "Fit")
+            ("inline-image-fit", tr("Fit"))
         } else {
-            ("md-mermaid-zoom", "Zoom")
+            ("md-mermaid-zoom", tr("Zoom"))
         };
         Some(
             div()
