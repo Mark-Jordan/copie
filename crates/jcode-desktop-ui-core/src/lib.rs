@@ -15,7 +15,9 @@
 
 pub mod animation_clock;
 pub mod config;
-pub mod i18n;
+// The translation table lives in its own GPUI-free crate so the runtime crates
+// (harness, model, updater) can translate the diagnostics they produce too.
+pub use jcode_desktop_i18n as i18n;
 pub mod image_cache;
 pub mod prompt_background;
 pub mod pulse_text;

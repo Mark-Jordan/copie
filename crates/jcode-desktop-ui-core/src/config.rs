@@ -457,7 +457,11 @@ pub fn set_display(key: &str, value: &str) -> Result<DisplayConfig, String> {
 }
 
 pub fn get() -> &'static DesktopConfig {
-    CONFIG.get_or_init(load)
+    let config = CONFIG.get_or_init(load);
+    // Publish the persisted preference as the fallback for every translation,
+    // including the runtime crates that cannot read the config themselves.
+    crate::i18n::set_default_language(config.appearance.language);
+    config
 }
 
 /// Read the latest choice, including changes made by another window.

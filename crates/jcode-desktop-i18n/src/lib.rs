@@ -4,9 +4,12 @@
 //! or unwrapped string simply renders in English instead of breaking. The
 //! table is a single macro invocation: it generates both the compile-time
 //! `match` used by [`tr`] and the `ZH_HANS` slice the tests validate.
+//!
+//! This crate has no GPUI or config dependency, so the runtime crates (harness,
+//! model, updater) translate the diagnostics they produce too. `jcode-desktop-ui-core`
+//! re-exports it as `i18n`, which keeps every UI path unchanged.
 
 use serde::{Deserialize, Serialize};
-#[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Interface language. English is the default; Chinese is opt-in in Settings.
@@ -68,6 +71,10 @@ const UNSET: u8 = u8::MAX;
 #[cfg(not(any(test, feature = "test-support")))]
 static ACTIVE: AtomicU8 = AtomicU8::new(UNSET);
 
+/// Persisted `appearance.language`, published by whoever reads the config.
+/// Nothing here reads files, so runtime crates stay free of config plumbing.
+static DEFAULT: AtomicU8 = AtomicU8::new(Language::En as u8);
+
 // UI tests run many windows in one process and assert on English text, so the
 // override is per thread there: switching language in one test can never leak
 // into another. Production shares one process-wide choice.
@@ -77,22 +84,35 @@ thread_local! {
 }
 
 /// The language every view renders in. Until something calls [`set_language`]
-/// the persisted `appearance.language` preference decides.
+/// the preference published through [`set_default_language`] decides.
 pub fn language() -> Language {
     #[cfg(any(test, feature = "test-support"))]
     {
         ACTIVE
             .with(|cell| cell.get())
-            .unwrap_or_else(|| crate::config::get().appearance.language)
+            .unwrap_or_else(default_language)
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {
         match ACTIVE.load(Ordering::Relaxed) {
             value if value == Language::En as u8 => Language::En,
             value if value == Language::ZhHans as u8 => Language::ZhHans,
-            _ => crate::config::get().appearance.language,
+            _ => default_language(),
         }
     }
+}
+
+fn default_language() -> Language {
+    match DEFAULT.load(Ordering::Relaxed) {
+        value if value == Language::ZhHans as u8 => Language::ZhHans,
+        _ => Language::En,
+    }
+}
+
+/// Publish the persisted `appearance.language` preference. It applies until
+/// something calls [`set_language`], which the Settings pills do.
+pub fn set_default_language(language: Language) {
+    DEFAULT.store(language as u8, Ordering::Relaxed);
 }
 
 /// Switch the live interface language. Callers persist the preference and

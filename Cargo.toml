@@ -4,6 +4,7 @@ members = [
     "crates/jcode-desktop-accounts-ui",
     "crates/jcode-desktop-api",
     "crates/jcode-desktop-harness",
+    "crates/jcode-desktop-i18n",
     "crates/jcode-desktop-model",
     "crates/jcode-desktop-motion",
     "crates/jcode-desktop-sys",
@@ -34,6 +35,7 @@ gpui_platform = { git = "https://github.com/1jehuang/gpui", rev = "2257af1a5628d
 jcode-desktop-accounts-ui = { path = "crates/jcode-desktop-accounts-ui" }
 jcode-desktop-api = { path = "crates/jcode-desktop-api" }
 jcode-desktop-harness = { path = "crates/jcode-desktop-harness" }
+jcode-desktop-i18n = { path = "crates/jcode-desktop-i18n" }
 jcode-desktop-model = { path = "crates/jcode-desktop-model" }
 jcode-desktop-motion = { path = "crates/jcode-desktop-motion" }
 jcode-desktop-sys = { path = "crates/jcode-desktop-sys" }

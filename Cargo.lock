@@ -4227,6 +4227,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "jcode-desktop-i18n"
+version = "0.9.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "jcode-desktop-model"
 version = "0.9.0"
 dependencies = [
@@ -4320,6 +4327,7 @@ dependencies = [
  "image",
  "jcode-desktop-api",
  "jcode-desktop-harness",
+ "jcode-desktop-i18n",
  "jcode-desktop-model",
  "jcode-desktop-motion",
  "serde",
