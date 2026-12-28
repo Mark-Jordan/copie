@@ -219,7 +219,7 @@ impl ResponseStats {
             .px_1()
             .py_1()
             .font_family(Theme::global().FONT_MONO)
-            .text_size(px(10.))
+            .text_size(markdown::scaled_px(10.))
             .text_color(Theme::global().TEXT_DIM)
             .tooltip(move |_, cx| cx.new(|_| StatsTooltip(detail.clone())).into())
             .children(self.labels().into_iter().enumerate().map(|(index, label)| {

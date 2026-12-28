@@ -15,6 +15,30 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::text_selection::{self, TextSelection};
 use crate::theme::{Theme, to_hsla};
 
+thread_local! {
+    /// Active transcript font size for the markdown being rendered. Non-chat
+    /// markdown (applets, changelog, side documents) keeps the default.
+    static FONT_SIZE: std::cell::Cell<f32> =
+        const { std::cell::Cell::new(crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT) };
+}
+
+/// Render `f` with markdown sizes scaled from the transcript's font size.
+pub(crate) fn with_font_size<R>(font_size: f32, f: impl FnOnce() -> R) -> R {
+    let previous = FONT_SIZE.with(|size| size.replace(font_size));
+    let result = f();
+    FONT_SIZE.with(|size| size.set(previous));
+    result
+}
+
+fn font_scale() -> f32 {
+    FONT_SIZE.with(|size| size.get()) / crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT
+}
+
+/// Scale a markdown element size from the default transcript body size.
+pub(crate) fn scaled_px(size: f32) -> gpui::Pixels {
+    px(size * font_scale())
+}
+
 #[derive(Debug, PartialEq)]
 enum Block {
     Heading(u8, String),
@@ -1071,7 +1095,7 @@ fn assistant_avatar() -> impl IntoElement {
     gpui::svg()
         .debug_selector(|| "assistant-avatar".into())
         .data(crate::accounts::logo("jcode").expect("vendored Jcode logo"))
-        .size(px(20.0))
+        .size(scaled_px(20.0))
         .text_color(Theme::global().TEXT)
 }
 
@@ -1372,15 +1396,15 @@ fn math_block(
             .child(
                 gpui::svg()
                     .data(rendered.svg.as_ref())
-                    .w(px(rendered.width))
-                    .h(px(rendered.height))
+                    .w(scaled_px(rendered.width))
+                    .h(scaled_px(rendered.height))
                     .max_w_full()
                     .text_color(Theme::global().TEXT),
             )
             .into_any_element(),
         Err(_) => shell
             .text_center()
-            .text_size(px(16.0))
+            .text_size(scaled_px(16.0))
             .child(text_selection::plain(
                 selection.clone(),
                 key,
@@ -1422,7 +1446,7 @@ fn code_block_with_selection(
         .join("\n");
     let mut style = window.text_style();
     style.font_family = Theme::global().FONT_MONO.into();
-    style.font_size = px(12.5).into();
+    style.font_size = scaled_px(12.5).into();
     style.color = to_hsla(Theme::global().CODE_TEXT);
     let mut highlights = highlights;
     if let Some((model, key, cx)) = &selection {
@@ -1466,7 +1490,7 @@ fn code_block_with_selection(
                     .bg(Theme::global().CODE_HEADER_BG)
                     .border_b_1()
                     .border_color(Theme::global().CODE_BORDER)
-                    .text_size(px(10.5))
+                    .text_size(scaled_px(10.5))
                     .text_color(Theme::global().TEXT_DIM)
                     .font_family(Theme::global().FONT_MONO)
                     .child(if lang.is_empty() {
@@ -1520,7 +1544,7 @@ fn code_block_with_selection(
                         div()
                             .flex_none()
                             .font_family(Theme::global().FONT_MONO)
-                            .text_size(px(12.5))
+                            .text_size(scaled_px(12.5))
                             .line_height(relative(1.5))
                             .text_color(Theme::global().CODE_GUTTER)
                             .text_right()
@@ -1846,7 +1870,7 @@ fn render_document_with_prompt_background(
         if first_line_avatar && !inline_avatar {
             children.push(
                 div()
-                    .h(px(22.0))
+                    .h(scaled_px(22.0))
                     .child(assistant_avatar())
                     .into_any_element(),
             );
@@ -1854,11 +1878,11 @@ fn render_document_with_prompt_background(
         let element = match block {
             Block::Heading(level, text) => {
                 let (size, weight) = match level {
-                    _ if reasoning => (px(16.5), FontWeight::SEMIBOLD),
-                    1 => (px(19.0), FontWeight::BOLD),
-                    2 => (px(16.5), FontWeight::BOLD),
-                    3 => (px(14.5), FontWeight::SEMIBOLD),
-                    _ => (px(13.5), FontWeight::SEMIBOLD),
+                    _ if reasoning => (scaled_px(16.5), FontWeight::SEMIBOLD),
+                    1 => (scaled_px(19.0), FontWeight::BOLD),
+                    2 => (scaled_px(16.5), FontWeight::BOLD),
+                    3 => (scaled_px(14.5), FontWeight::SEMIBOLD),
+                    _ => (scaled_px(13.5), FontWeight::SEMIBOLD),
                 };
                 div()
                     .flex()
@@ -1885,7 +1909,7 @@ fn render_document_with_prompt_background(
             }
             Block::Reasoning(text) => div()
                 .debug_selector(|| "restored-reasoning".into())
-                .text_size(px(12.0))
+                .text_size(scaled_px(12.0))
                 .text_color(Theme::global().REASONING)
                 .line_height(relative(1.55))
                 .child(render_document_with_prompt_background(
@@ -2095,7 +2119,7 @@ fn list_row(
                 .flex_none()
                 .min_w(px(14.0))
                 .text_color(marker_color)
-                .text_size(px(12.5))
+                .text_size(scaled_px(12.5))
                 .line_height(relative(1.55))
                 .child(marker),
         )
@@ -2149,7 +2173,7 @@ fn table(
         .rounded_md()
         .border_1()
         .border_color(Theme::global().PANEL_BORDER)
-        .text_size(px(12.5))
+        .text_size(scaled_px(12.5))
         .child(
             div()
                 .flex()

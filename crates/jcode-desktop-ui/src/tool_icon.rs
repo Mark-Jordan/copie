@@ -2,7 +2,7 @@
 //! No asset loader registration or filesystem access is required.
 
 use crate::theme::Theme;
-use gpui::{Div, Rgba, div, prelude::*, px};
+use gpui::{Div, Rgba, div, prelude::*};
 
 /// A stable-sized icon that never compresses the tool-call label.
 pub(crate) fn render(name: &str) -> Div {
@@ -20,7 +20,7 @@ pub(crate) fn render_status(name: &str, done: bool, failed: bool) -> Div {
     };
     let icon = render_colored(name, color);
     div()
-        .size(px(14.0))
+        .size(crate::markdown::scaled_px(14.0))
         .flex_shrink_0()
         .debug_selector(move || state.selector().into())
         .child(icon)
@@ -45,9 +45,9 @@ pub(crate) fn render_badge_with_label(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.0))
-        .px(px(6.0))
-        .py(px(2.0))
+        .gap(crate::markdown::scaled_px(4.0))
+        .px(crate::markdown::scaled_px(6.0))
+        .py(crate::markdown::scaled_px(2.0))
         .rounded_full()
         .bg(theme.INLINE_CODE_BG)
         .child(render_status(name, done, failed))
@@ -56,8 +56,8 @@ pub(crate) fn render_badge_with_label(
                 .debug_selector(|| "tool-name".into())
                 .font_family(theme.FONT_MONO)
                 .font_weight(gpui::FontWeight::NORMAL)
-                .text_size(px(11.0))
-                .line_height(px(14.0))
+                .text_size(crate::markdown::scaled_px(11.0))
+                .line_height(crate::markdown::scaled_px(14.0))
                 .text_color(theme.TEXT_DIM)
                 .child(label),
         )
@@ -127,14 +127,15 @@ fn pulse_opacity(phase: f32) -> f32 {
 }
 
 fn render_colored(name: &str, color: Rgba) -> Div {
+    let size = crate::markdown::scaled_px(14.0);
     div()
         .debug_selector(|| "tool-type-icon".into())
-        .size(px(14.0))
+        .size(size)
         .flex_shrink_0()
         .child(
             gpui::svg()
                 .data(icon_data(name))
-                .size(px(14.0))
+                .size(size)
                 .text_color(color),
         )
 }

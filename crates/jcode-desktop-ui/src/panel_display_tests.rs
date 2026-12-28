@@ -101,3 +101,83 @@ fn every_display_preference_participates_in_derived_cache_key() {
         assert!(base != next, "{setting} must invalidate derived rows");
     }
 }
+
+#[gpui::test]
+fn transcript_font_size_steps_only_its_session(cx: &mut gpui::TestAppContext) {
+    let session = format!("panel-font-size-{}-{}", std::process::id(), line!());
+    let other = format!("panel-font-size-other-{}-{}", std::process::id(), line!());
+    let _ = crate::config::clear_session_transcript_font_size(&session);
+    let _ = crate::config::clear_session_transcript_font_size(&other);
+    let global = crate::config::transcript_font_size();
+    let panel = cx.new(|cx| {
+        Panel::new(
+            session.clone(),
+            None,
+            None,
+            crate::harness::spawn_inert(),
+            cx,
+        )
+    });
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.transcript_font_size()),
+        global
+    );
+
+    panel.update(cx, |panel, cx| {
+        panel.transcript_measurements.dirty = false;
+        panel.step_transcript_font_size(1, cx);
+    });
+    let expected = crate::config::normalize_transcript_font_size(
+        global + crate::config::TRANSCRIPT_FONT_SIZE_STEP,
+    );
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.transcript_font_size()),
+        expected
+    );
+    assert!(panel.read_with(cx, |panel, _| panel.transcript_measurements.dirty));
+    assert!(panel.read_with(cx, |panel, _| panel.font_size_notice.is_some()));
+    if (expected - global).abs() > 0.01 {
+        assert_eq!(
+            crate::config::session_transcript_font_size(&session),
+            Some(expected)
+        );
+    }
+    assert_eq!(crate::config::session_transcript_font_size(&other), None);
+
+    panel.update(cx, |panel, cx| panel.step_transcript_font_size(-1, cx));
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.transcript_font_size()),
+        global
+    );
+    assert_eq!(crate::config::session_transcript_font_size(&session), None);
+
+    crate::config::set_session_transcript_font_size(
+        &session,
+        crate::config::TRANSCRIPT_FONT_SIZE_MAX,
+    )
+    .unwrap();
+    panel.update(cx, |panel, cx| panel.step_transcript_font_size(1, cx));
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.transcript_font_size()),
+        crate::config::TRANSCRIPT_FONT_SIZE_MAX
+    );
+    crate::config::set_session_transcript_font_size(
+        &session,
+        crate::config::TRANSCRIPT_FONT_SIZE_MIN,
+    )
+    .unwrap();
+    panel.update(cx, |panel, cx| panel.step_transcript_font_size(-1, cx));
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.transcript_font_size()),
+        crate::config::TRANSCRIPT_FONT_SIZE_MIN
+    );
+
+    crate::config::set_session_transcript_font_size(&other, 15.0).unwrap();
+    panel.update(cx, |panel, cx| panel.step_transcript_font_size(1, cx));
+    assert_eq!(
+        crate::config::session_transcript_font_size(&other),
+        Some(15.0)
+    );
+    crate::config::clear_session_transcript_font_size(&session).unwrap();
+    crate::config::clear_session_transcript_font_size(&other).unwrap();
+}

@@ -585,6 +585,8 @@ pub struct Panel {
     /// A detached reload offset cannot be applied until asynchronous history
     /// has rebuilt the scroll region. Painting the empty panel clamps it to 0.
     pending_history_scroll: Option<(f32, f32)>,
+    /// Short-lived Ctrl+wheel feedback showing the new transcript font size.
+    font_size_notice: Option<FontSizeNotice>,
     bridge: Bridge,
     history_loaded: bool,
     /// A hot-reload cache can contain history from a different bridge. It is
@@ -677,7 +679,7 @@ struct TranscriptMeasurements {
     item_count: usize,
     row_count: usize,
     streaming_lengths: (usize, usize),
-    fonts: Option<(&'static str, &'static str, &'static str)>,
+    fonts: Option<(&'static str, &'static str, &'static str, u32)>,
     #[cfg(test)]
     remeasured_rows: usize,
 }
@@ -688,7 +690,7 @@ impl TranscriptMeasurements {
         item_count: usize,
         row_count: usize,
         streaming_lengths: (usize, usize),
-        fonts: (&'static str, &'static str, &'static str),
+        fonts: (&'static str, &'static str, &'static str, u32),
     ) -> Option<std::ops::Range<usize>> {
         let dirty_from = self.dirty_from.take();
         let range = if self.dirty
@@ -716,6 +718,12 @@ impl TranscriptMeasurements {
         }
         range
     }
+}
+
+#[derive(Clone, Copy)]
+struct FontSizeNotice {
+    size: f32,
+    shown_at: Instant,
 }
 
 #[cfg(test)]
@@ -1061,6 +1069,7 @@ impl Panel {
             steady_activity: Default::default(),
             transcript_end_pad: 0.0,
             pending_history_scroll: None,
+            font_size_notice: None,
             bridge,
             preview_state: None,
             demo: false,
@@ -1108,6 +1117,84 @@ impl Panel {
             login: None,
             available_models: Vec::new(),
         }
+    }
+
+    pub(crate) fn transcript_font_size(&self) -> f32 {
+        crate::config::session_transcript_font_size(&self.session_id)
+            .unwrap_or_else(crate::config::transcript_font_size)
+    }
+
+    pub(crate) fn transcript_font_size_changed(&mut self, cx: &mut Context<Self>) {
+        self.transcript_measurements.dirty = true;
+        cx.notify();
+    }
+
+    fn step_transcript_font_size(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let current = self.transcript_font_size();
+        let next = crate::config::normalize_transcript_font_size(
+            current + direction as f32 * crate::config::TRANSCRIPT_FONT_SIZE_STEP,
+        );
+        let global = crate::config::transcript_font_size();
+        if (next - current).abs() > 0.01 {
+            let result = if (next - global).abs() < 0.01 {
+                crate::config::clear_session_transcript_font_size(&self.session_id)
+                    .map(|()| next)
+            } else {
+                crate::config::set_session_transcript_font_size(&self.session_id, next)
+            };
+            if let Err(error) = result {
+                eprintln!("failed to persist transcript font size: {error}");
+            }
+        }
+        self.font_size_notice = Some(FontSizeNotice {
+            size: next,
+            shown_at: Instant::now(),
+        });
+        self.transcript_measurements.dirty = true;
+        cx.notify();
+    }
+
+    fn render_transcript_font_notice(&mut self, window: &Window) -> Option<gpui::AnyElement> {
+        const DURATION: Duration = Duration::from_secs(1);
+        const FADE: Duration = Duration::from_millis(300);
+        let (size, shown_at) = self
+            .font_size_notice
+            .as_ref()
+            .map(|notice| (notice.size, notice.shown_at))?;
+        let elapsed = shown_at.elapsed();
+        if elapsed >= DURATION {
+            self.font_size_notice = None;
+            return None;
+        }
+        let opacity = if elapsed <= DURATION.saturating_sub(FADE) {
+            1.0
+        } else {
+            (DURATION.saturating_sub(elapsed).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0)
+        };
+        window.request_animation_frame();
+        let theme = Theme::global();
+        Some(
+            div()
+                .debug_selector(|| "transcript-font-size-toast".into())
+                .absolute()
+                .top(px(12.0))
+                .right(px(12.0))
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .bg(theme.popover_background())
+                .border_1()
+                .border_color(theme.PANEL_BORDER)
+                .shadow_lg()
+                .text_size(px(12.0))
+                .text_color(theme.TEXT)
+                .opacity(opacity)
+                .child(crate::i18n::tr_fmt(
+                    "Font size {}",
+                    &[&crate::config::format_transcript_font_size(size)],
+                ))
+                .into_any_element(),
+        )
     }
 
     fn glide_transcript_wheel(&mut self, pixels: f32, cx: &mut Context<Self>) {
@@ -3507,7 +3594,14 @@ impl Panel {
             applet_rows_version: self.applet_rows_version,
             streaming,
             expansions,
-            display: crate::config::display(),
+            display: {
+                // Rows do not depend on text size. Font changes invalidate
+                // measurements through their fingerprint instead of rebuilding
+                // every settled row.
+                let mut display = crate::config::display();
+                display.transcript_font_size = crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT;
+                display
+            },
         };
         if self
             .transcript_derived
@@ -3719,7 +3813,7 @@ impl Panel {
         let clock = div()
             .debug_selector(|| "tool-elapsed".into())
             .flex_none()
-            .text_size(px(11.0))
+            .text_size(markdown::scaled_px(11.0))
             .text_color(Theme::global().TEXT_FAINT);
         if finished {
             let duration = self.tool_durations.get(call_id)?;
@@ -3755,11 +3849,32 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        markdown::with_font_size(self.transcript_font_size(), || {
+            self.render_item_styled(
+                index,
+                item,
+                _show_avatar,
+                response_viewport_height,
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn render_item_styled(
+        &self,
+        index: usize,
+        item: &Item,
+        _show_avatar: bool,
+        response_viewport_height: gpui::Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let display = crate::config::display();
         if display.screenshot_mode && matches!(item, Item::Error(_) | Item::BackgroundTask { .. }) {
             return div()
                 .px_1()
-                .text_size(px(11.))
+                .text_size(markdown::scaled_px(11.))
                 .text_color(Theme::global().TEXT_DIM)
                 .child(if matches!(item, Item::Error(_)) {
                     crate::i18n::tr("Error details hidden")
@@ -3779,7 +3894,7 @@ impl Panel {
             return div()
                 .px_2()
                 .py_1()
-                .text_size(px(11.))
+                .text_size(markdown::scaled_px(11.))
                 .text_color(Theme::global().TEXT_DIM)
                 .child(title.to_owned())
                 .into_any_element();
@@ -3802,7 +3917,7 @@ impl Panel {
                 .px_3()
                 .py_1()
                 .rounded_full()
-                .text_size(px(11.))
+                .text_size(markdown::scaled_px(11.))
                 .text_color(Theme::global().TEXT_DIM)
                 .bg(Theme::global().USER_BG)
                 .child(crate::i18n::tr_fmt(
@@ -3863,7 +3978,7 @@ impl Panel {
                     .when(image.preview.is_none(), |el| {
                         el.child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(markdown::scaled_px(11.0))
                                 .text_color(Theme::global().TEXT_DIM)
                                 .child(crate::i18n::tr_fmt(
                                     "{} (could not display {})",
@@ -3906,7 +4021,7 @@ impl Panel {
                 .font_family(Theme::global().FONT_AI)
                 .flex_none()
                 .px_1()
-                .text_size(px(12.0))
+                .text_size(markdown::scaled_px(12.0))
                 .text_color(Theme::global().REASONING)
                 .child(markdown::with_stream_fade(
                     if index == usize::MAX - 1 {
@@ -3979,7 +4094,7 @@ impl Panel {
                 if display.screenshot_mode {
                     return div()
                         .px_1()
-                        .text_size(px(12.))
+                        .text_size(markdown::scaled_px(12.))
                         .text_color(Theme::global().TEXT_DIM)
                         .child(crate::i18n::tr_fmt(
                             "{} · {}",
@@ -4220,9 +4335,9 @@ impl Panel {
                             .items_center()
                             .px_1()
                             .py(px(2.0))
-                            .text_size(px(14.0))
+                            .text_size(markdown::scaled_px(14.0))
                             // Match the token pill's 14px line plus 2px padding per side.
-                            .line_height(px(18.0))
+                            .line_height(markdown::scaled_px(18.0))
                             .child(crate::tool_icon::render_badge_with_label(
                                 name,
                                 *done,
@@ -4272,8 +4387,8 @@ impl Panel {
                                         .bg(Theme::global().INLINE_CODE_BG)
                                         .hover(|style| style.bg(Theme::global().TOOL_BORDER))
                                         .cursor_pointer()
-                                        .text_size(px(10.0))
-                                        .line_height(px(14.0))
+                                        .text_size(markdown::scaled_px(10.0))
+                                        .line_height(markdown::scaled_px(14.0))
                                         .text_color(Theme::global().TEXT_FAINT)
                                         .on_click(cx.listener(|this, _event, _window, cx| {
                                             cx.stop_propagation();
@@ -4297,8 +4412,8 @@ impl Panel {
                                         .bg(Theme::global().INLINE_CODE_BG)
                                         .hover(|style| style.bg(Theme::global().TOOL_BORDER))
                                         .cursor_pointer()
-                                        .text_size(px(10.0))
-                                        .line_height(px(14.0))
+                                        .text_size(markdown::scaled_px(10.0))
+                                        .line_height(markdown::scaled_px(14.0))
                                         .text_color(token_color)
                                         .on_click(cx.listener(move |this, _event, _window, cx| {
                                             cx.stop_propagation();
@@ -4352,7 +4467,7 @@ impl Panel {
                                 .rounded_lg()
                                 .bg(Theme::global().CODE_BG)
                                 .font_family(Theme::global().FONT_MONO)
-                                .text_size(px(11.5))
+                                .text_size(markdown::scaled_px(11.5))
                                 .line_height(relative(1.45))
                                 .text_color(Theme::global().CODE_TEXT)
                                 .child(text_selection::plain(
@@ -4370,7 +4485,7 @@ impl Panel {
                             .ml(px(24.0))
                             .pr_1()
                             .py_1()
-                            .text_size(px(11.5))
+                            .text_size(markdown::scaled_px(11.5))
                             .font_family(Theme::global().FONT_MONO)
                             .text_color(Theme::global().ERROR)
                             .child(text_selection::plain(
@@ -4819,6 +4934,7 @@ impl Render for Panel {
                 .into_any_element();
         }
         let streaming = !self.streaming_text.is_empty();
+        let transcript_font_size = self.transcript_font_size();
         let transcript_selection = self.transcript_selection.clone();
         let transcript_selection_focus = transcript_selection.read(cx).focus_handle();
         let transcript_shell = div()
@@ -4850,7 +4966,7 @@ impl Render for Panel {
                 });
             })
             .size_full()
-            .text_size(px(13.5))
+            .text_size(px(transcript_font_size))
             .overflow_hidden()
             // Clear and collect only this frame's painted leaf geometry before
             // the virtual list paints. Logical text is maintained independently.
@@ -4976,7 +5092,12 @@ impl Render for Panel {
                 self.text_reveal.visible(&self.streaming_text).len()
                     + self.text_reveal.fading(&self.streaming_text),
             ),
-            (theme.FONT_UI, theme.FONT_AI, theme.FONT_MONO),
+            (
+                theme.FONT_UI,
+                theme.FONT_AI,
+                theme.FONT_MONO,
+                transcript_font_size.to_bits(),
+            ),
         ) {
             self.transcript_list.remeasure_items(range);
         }
@@ -5180,7 +5301,7 @@ impl Render for Panel {
                                                 el.child(
                                                     div()
                                                         .px_1()
-                                                        .text_size(px(10.))
+                                                        .text_size(markdown::scaled_px(10.))
                                                         .text_color(Theme::global().TEXT_FAINT)
                                                         .child(crate::i18n::tr_fmt(
                                                             "call {} · {} · {}",
@@ -5266,6 +5387,7 @@ impl Render for Panel {
         };
 
         let theme = Theme::global();
+        let transcript_font_notice = self.render_transcript_font_notice(window);
         // The tail may sit a few pixels below the fold mid-glide. While the
         // welcome layout is still growing, the end is only clipped for the
         // frame before the composer moves down.
@@ -5435,6 +5557,17 @@ impl Render for Panel {
                                         {
                                             return;
                                         }
+                                        if event.modifiers.control {
+                                            if panel.image_preview.is_some() {
+                                                return;
+                                            }
+                                            let direction = if y > 0.0 { 1 } else { -1 };
+                                            let _ = wheel_panel.update(cx, |panel, cx| {
+                                                panel.step_transcript_font_size(direction, cx);
+                                            });
+                                            cx.stop_propagation();
+                                            return;
+                                        }
                                         let precise = event.delta.precise();
                                         let _ = wheel_panel.update(cx, |panel, cx| {
                                             if precise {
@@ -5584,6 +5717,7 @@ impl Render for Panel {
                 cx.entity().entity_id(),
             ))
             .child(self.input.read(cx).paste_preview_panel_marker())
+            .when_some(transcript_font_notice, |el, notice| el.child(notice))
             .children(self.render_image_preview(window, cx))
             .children(self.render_diff_review(cx))
             .children(self.render_login_picker(window, cx))
@@ -5921,8 +6055,8 @@ pub(crate) fn tool_card_token_pill(output: &str) -> Option<gpui::Div> {
             .py(px(2.0))
             .rounded_full()
             .bg(Theme::global().INLINE_CODE_BG)
-            .text_size(px(10.0))
-            .line_height(px(14.0))
+            .text_size(markdown::scaled_px(10.0))
+            .line_height(markdown::scaled_px(14.0))
             .text_color(color)
             .child(label),
     )
@@ -6327,7 +6461,7 @@ fn render_todo_gate_row(goal: &jcode_base::todo::TodoGoal) -> impl IntoElement {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_size(px(11.0))
+        .text_size(markdown::scaled_px(11.0))
         .child(gpui::StyledText::new(text).with_highlights(highlights))
 }
 
@@ -6379,13 +6513,13 @@ fn render_transcript_todo(
         .flex_col()
         .w_full()
         .gap_0p5()
-        .max_h(px(132.0))
+        .max_h(markdown::scaled_px(132.0))
         .overflow_y_scroll();
     if payload.todos.is_empty() {
         body = body.child(
             div()
                 .py_1()
-                .text_size(px(12.0))
+                .text_size(markdown::scaled_px(12.0))
                 .text_color(Theme::global().TEXT_DIM)
                 .child(crate::i18n::tr("No tasks yet. Jcode will populate them as work is planned.")),
         );
@@ -6406,7 +6540,7 @@ fn render_transcript_todo(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_size(px(10.0))
+                        .text_size(markdown::scaled_px(10.0))
                         .pt_0p5()
                         .child(
                             div()
@@ -6454,7 +6588,7 @@ fn render_transcript_todo(
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(12.5))
+                                .text_size(markdown::scaled_px(12.5))
                                 .text_color(if todo.status == "completed" {
                                     Theme::global().TEXT_DIM
                                 } else {
@@ -6514,7 +6648,7 @@ fn render_transcript_todo(
                 })
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(markdown::scaled_px(10.5))
                         .text_color(Theme::global().TEXT_DIM)
                         .child(crate::i18n::tr_fmt(
                             "{} of {} complete",
@@ -9768,6 +9902,96 @@ Goals:
         let rows = vcx.debug_bounds("todo-card-body").expect("task summary");
         assert!(vcx.debug_bounds("selectable-text-pinned-todo-summary-1").is_some());
         assert!(rows.top() > intent.bottom());
+    }
+
+    #[gpui::test]
+    fn ctrl_wheel_resizes_only_the_active_transcript(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::bind_workspace_keys(cx));
+        let session_id = format!("ctrl-wheel-font-{}", line!());
+        let _ = crate::config::clear_session_transcript_font_size(&session_id);
+        let session_for_workspace = session_id.clone();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.push_test_panel(&session_for_workspace, cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        let panel = workspace
+            .read_with(vcx, |workspace, _| workspace.test_panel(0))
+            .expect("panel exists");
+        panel.update(vcx, |panel, cx| {
+            for index in 0..80 {
+                panel
+                    .items
+                    .push(Item::Assistant(format!("message {index}")));
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        panel.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+
+        let transcript = vcx.debug_bounds("transcript").expect("transcript painted");
+        let before = panel.read_with(vcx, |panel, _| panel.transcript_font_size());
+        let expected = crate::config::normalize_transcript_font_size(
+            before + crate::config::TRANSCRIPT_FONT_SIZE_STEP,
+        );
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: transcript.center(),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        assert!(
+            panel.read_with(vcx, |panel, _| panel.transcript_wheel_frame.is_none()),
+            "Ctrl+wheel must not start a scroll glide"
+        );
+        assert!(
+            panel.read_with(vcx, |panel, _| panel.stick_to_bottom),
+            "Ctrl+wheel must not release transcript follow mode"
+        );
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.transcript_wheel_glide.remaining),
+            0.0,
+            "Ctrl+wheel must not enqueue a scroll step"
+        );
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.transcript_font_size()),
+            expected
+        );
+        assert!(panel.read_with(vcx, |panel, _| panel.font_size_notice.is_some()));
+        assert!(vcx.debug_bounds("transcript-font-size-toast").is_some());
+        let global = crate::config::transcript_font_size();
+        if (expected - global).abs() > 0.01 {
+            assert_eq!(
+                crate::config::session_transcript_font_size(&session_id),
+                Some(expected)
+            );
+        }
+
+        let input = vcx.debug_bounds("prompt-input").expect("input paints");
+        let before_input = panel.read_with(vcx, |panel, _| panel.transcript_font_size());
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: input.center(),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.transcript_font_size()),
+            before_input,
+            "Ctrl+wheel over the prompt input must keep its own behavior"
+        );
+        crate::config::clear_session_transcript_font_size(&session_id).unwrap();
     }
 }
 

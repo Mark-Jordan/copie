@@ -151,7 +151,7 @@ impl Panel {
             .min_w_0()
             .px_1()
             .py(px(1.))
-            .text_size(px(11.))
+            .text_size(markdown::scaled_px(11.))
             .text_color(theme.TEXT_DIM)
             .child(div().flex_none().text_color(label_color).child(notice.label()))
             .when(!details.is_empty(), |el| {

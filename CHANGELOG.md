@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Settings → Appearance now sets the shared transcript font size from 9 to 24, and Ctrl+wheel over a chat resizes just that session with a brief size badge. Chats without an override keep following the shared default.
 - Built-in subagents are available behind an off-by-default **Built-in subagents** setting. The main pi session can start real child pi sessions, message them at any time, and receive their progress and final results; children appear as smaller nested rows under the parent session in the sidebar and can be resumed or opened like any other session.
 - Swarm mode is a second off-by-default setting. It adds a `swarm` tool that starts several child pi sessions in parallel under the parent session; each worker is visible in the sidebar and can be messaged, checked, or stopped like a subagent.
 - The project folder picker now lists every Windows drive, navigates folders with mouse clicks, lets you select a folder directly from its row, and shows a clear error for paths that do not exist.

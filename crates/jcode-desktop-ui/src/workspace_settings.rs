@@ -289,7 +289,157 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_DIM)
                     .child(crate::i18n::tr("Choose a palette. Changes save automatically.")),
             )
+            .child(self.render_transcript_font_size_setting(cx))
             .child(self.render_theme_preset_list(cx))
+            .into_any_element()
+    }
+
+    fn step_global_transcript_font_size(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let current = crate::config::transcript_font_size();
+        let next = crate::config::normalize_transcript_font_size(
+            current + direction as f32 * crate::config::TRANSCRIPT_FONT_SIZE_STEP,
+        );
+        if (next - current).abs() < 0.01 {
+            return;
+        }
+        match crate::config::set_transcript_font_size(next) {
+            Ok(_) => self.refresh_transcript_font_size(cx),
+            Err(error) => eprintln!("failed to persist transcript font size: {error}"),
+        }
+    }
+
+    fn reset_global_transcript_font_size(&mut self, cx: &mut Context<Self>) {
+        let default = crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT;
+        if (crate::config::transcript_font_size() - default).abs() < 0.01 {
+            return;
+        }
+        match crate::config::set_transcript_font_size(default) {
+            Ok(_) => self.refresh_transcript_font_size(cx),
+            Err(error) => eprintln!("failed to persist transcript font size: {error}"),
+        }
+    }
+
+    fn refresh_transcript_font_size(&mut self, cx: &mut Context<Self>) {
+        for slot in &self.slots {
+            slot.panel.update(cx, |panel, cx| {
+                panel.transcript_font_size_changed(cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn render_transcript_font_size_setting(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = Theme::global();
+        let size = crate::config::transcript_font_size();
+        let at_min = size <= crate::config::TRANSCRIPT_FONT_SIZE_MIN + 0.01;
+        let at_max = size >= crate::config::TRANSCRIPT_FONT_SIZE_MAX - 0.01;
+        let at_default =
+            (size - crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT).abs() < 0.01;
+        let value = crate::config::format_transcript_font_size(size);
+        let decrease = div()
+            .id("settings-transcript-font-decrease")
+            .debug_selector(|| "settings-transcript-font-decrease".into())
+            .size(px(26.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme.HEADER_BG)
+            .text_color(if at_min { theme.TEXT_FAINT } else { theme.TEXT })
+            .when(!at_min, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.ACCENT_DIM))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.step_global_transcript_font_size(-1, cx);
+                        }),
+                    )
+            })
+            .child("−");
+        let increase = div()
+            .id("settings-transcript-font-increase")
+            .debug_selector(|| "settings-transcript-font-increase".into())
+            .size(px(26.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme.HEADER_BG)
+            .text_color(if at_max { theme.TEXT_FAINT } else { theme.TEXT })
+            .when(!at_max, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.ACCENT_DIM))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.step_global_transcript_font_size(1, cx);
+                        }),
+                    )
+            })
+            .child("+");
+        let reset = div()
+            .id("settings-transcript-font-reset")
+            .debug_selector(|| "settings-transcript-font-reset".into())
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .bg(theme.HEADER_BG)
+            .text_size(px(10.0))
+            .text_color(if at_default {
+                theme.TEXT_FAINT
+            } else {
+                theme.TEXT
+            })
+            .when(!at_default, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.ACCENT_DIM))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.reset_global_transcript_font_size(cx);
+                        }),
+                    )
+            })
+            .child(crate::i18n::tr("Restore default"));
+        div()
+            .id("settings-transcript-font-size")
+            .debug_selector(|| "settings-transcript-font-size".into())
+            .flex_none()
+            .px_3()
+            .py_2()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(theme.TOOL_BG)
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(theme.TEXT)
+                    .child(crate::i18n::tr("Transcript font size")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(decrease)
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-transcript-font-value".into())
+                            .min_w(px(34.0))
+                            .text_center()
+                            .text_color(theme.ACCENT)
+                            .child(value),
+                    )
+                    .child(increase)
+                    .child(reset),
+            )
             .into_any_element()
     }
 
@@ -582,5 +732,74 @@ mod tests {
                 "missing {selector} in the {section} section"
             );
         }
+    }
+
+    #[gpui::test]
+    fn transcript_font_size_controls_change_the_shared_default(cx: &mut gpui::TestAppContext) {
+        let original = crate::config::transcript_font_size();
+        struct RestoreFont(f32);
+        impl Drop for RestoreFont {
+            fn drop(&mut self) {
+                let _ = crate::config::set_transcript_font_size(self.0);
+            }
+        }
+        let _restore = RestoreFont(original);
+        let session_id = "settings-transcript-font-test";
+        let _ = crate::config::clear_session_transcript_font_size(session_id);
+        crate::config::set_transcript_font_size(crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT)
+            .unwrap();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.push_test_panel(session_id, cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        let panel = workspace
+            .read_with(vcx, |workspace, _| workspace.test_panel(0))
+            .expect("panel exists");
+        crate::workspace::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
+        vcx.run_until_parked();
+        let appearance = vcx.debug_bounds("settings-section-appearance").unwrap();
+        vcx.simulate_click(appearance.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        let row = vcx
+            .debug_bounds("settings-transcript-font-size")
+            .expect("transcript font size setting paints");
+        assert!(row.size.width > px(0.0));
+        assert!(vcx.debug_bounds("settings-transcript-font-value").is_some());
+        let default = crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT;
+        let step = crate::config::TRANSCRIPT_FONT_SIZE_STEP;
+
+        let increase = vcx.debug_bounds("settings-transcript-font-increase").unwrap();
+        vcx.simulate_click(increase.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(crate::config::transcript_font_size(), default + step);
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.transcript_font_size()),
+            default + step,
+            "panels without an override follow the shared default"
+        );
+
+        let decrease = vcx.debug_bounds("settings-transcript-font-decrease").unwrap();
+        vcx.simulate_click(decrease.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(crate::config::transcript_font_size(), default);
+
+        for _ in 0..2 {
+            let increase = vcx.debug_bounds("settings-transcript-font-increase").unwrap();
+            vcx.simulate_click(increase.center(), gpui::Modifiers::default());
+            vcx.run_until_parked();
+        }
+        assert_eq!(crate::config::transcript_font_size(), default + step * 2.0);
+        let reset = vcx.debug_bounds("settings-transcript-font-reset").unwrap();
+        vcx.simulate_click(reset.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(crate::config::transcript_font_size(), default);
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.transcript_font_size()),
+            default
+        );
+        let _ = crate::config::clear_session_transcript_font_size(session_id);
     }
 }

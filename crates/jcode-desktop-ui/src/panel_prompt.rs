@@ -242,6 +242,8 @@ impl Panel {
         let preview = compact_prompt(text);
         let expanded = self.expanded_prompts.contains(&(index, pinned));
         let collapsed = preview.is_some() && !expanded;
+        let transcript_font_size = self.transcript_font_size();
+        let font_scale = transcript_font_size / crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT;
         let card = div()
             .relative()
             .debug_selector(move || {
@@ -293,23 +295,25 @@ impl Panel {
                             .mx(px(-8.))
                             .py(px(4.))
                             .my(px(-4.))
-                            .max_h(px(COLLAPSED_PROMPT_MAX_HEIGHT + 8.))
+                            .max_h(px(COLLAPSED_PROMPT_MAX_HEIGHT * font_scale + 8.))
                             .overflow_hidden()
                     })
-                    .child(markdown::render_prompt_with_prefix(
-                        if collapsed { preview.unwrap() } else { text },
-                        index,
-                        &if pinned {
-                            format!("pinned-{index}")
-                        } else {
-                            index.to_string()
-                        },
-                        &self.transcript_selection,
-                        window,
-                        cx,
-                        self.media_preview_handler(cx),
-                        background,
-                    )),
+                    .child(markdown::with_font_size(transcript_font_size, || {
+                        markdown::render_prompt_with_prefix(
+                            if collapsed { preview.unwrap() } else { text },
+                            index,
+                            &if pinned {
+                                format!("pinned-{index}")
+                            } else {
+                                index.to_string()
+                            },
+                            &self.transcript_selection,
+                            window,
+                            cx,
+                            self.media_preview_handler(cx),
+                            background,
+                        )
+                    })),
             )
             .when(transcribed, |card| {
                 let theme = Theme::global();
@@ -440,7 +444,7 @@ impl Panel {
             })
             .occlude()
             .px_3()
-            .text_size(px(13.5))
+            .text_size(px(self.transcript_font_size()))
             .child(self.render_user_prompt(index, text, true, window, cx));
         let transparent = gpui::Rgba {
             a: 0.,
@@ -654,7 +658,7 @@ mod tests {
             assert!(vcx.debug_bounds("pinned-latest-prompt").is_none());
             // The clip box adds 4px of fill padding above and below the text.
             let content = vcx.debug_bounds("prompt-content-0").unwrap();
-            let line_height = 13.5 * 1.55;
+            let line_height = crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT * 1.55;
             let lines = (f32::from(content.size.height) - 8.) / line_height;
             assert!(
                 (lines - lines.round()).abs() < 0.05,

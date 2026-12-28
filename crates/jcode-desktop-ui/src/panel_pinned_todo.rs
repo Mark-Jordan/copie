@@ -67,20 +67,22 @@ impl Panel {
             .collect();
         let plan = &payload.plan;
         let expanded = self.todos_expanded;
-        let mut card = PinnedTodo {
-            title: plan.title.as_deref(),
-            intention: plan.user_intention.as_deref(),
-            understanding: plan.understands_user_intent.map(|state| state.as_str()),
-            tasks: &tasks,
-            expanded,
-            dark: gpui::Hsla::from(paper).l < 0.5,
-            font_size: px,
-        }
-        .render(&DesktopText {
-            items: &payload.todos,
-            selection: &self.transcript_selection,
-            window,
-            cx,
+        let mut card = markdown::with_font_size(self.transcript_font_size(), || {
+            PinnedTodo {
+                title: plan.title.as_deref(),
+                intention: plan.user_intention.as_deref(),
+                understanding: plan.understands_user_intent.map(|state| state.as_str()),
+                tasks: &tasks,
+                expanded,
+                dark: gpui::Hsla::from(paper).l < 0.5,
+                font_size: markdown::scaled_px,
+            }
+            .render(&DesktopText {
+                items: &payload.todos,
+                selection: &self.transcript_selection,
+                window,
+                cx,
+            })
         });
         if expanded
             && let Some(goal) = jcode_desktop_harness::todo_summary::aggregate(&payload.goals)

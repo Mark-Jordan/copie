@@ -162,7 +162,7 @@ fn action_pill(id: &'static str, index: usize, label: &'static str) -> gpui::Sta
         .py(px(2.))
         .rounded_full()
         .bg(Theme::global().ACCENT_DIM)
-        .text_size(px(11.))
+        .text_size(crate::markdown::scaled_px(11.))
         .text_color(Theme::global().TEXT)
         .cursor_pointer()
         .hover(|el| el.opacity(0.8))
@@ -319,7 +319,7 @@ impl Panel {
             .py_2()
             .rounded_xl()
             .bg(Theme::global().ERROR_BG)
-            .text_size(px(12.))
+            .text_size(crate::markdown::scaled_px(12.))
             .text_color(Theme::global().ERROR)
             .child(text_selection::plain(
                 self.transcript_selection.clone(),

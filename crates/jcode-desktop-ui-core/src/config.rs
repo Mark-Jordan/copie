@@ -3,6 +3,27 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::OnceLock, time::Duration};
 
+/// Default transcript body size in logical pixels. The transcript is separate
+/// from the workspace UI scale so readers can enlarge chat text independently.
+pub const TRANSCRIPT_FONT_SIZE_DEFAULT: f32 = 13.5;
+pub const TRANSCRIPT_FONT_SIZE_MIN: f32 = 9.0;
+pub const TRANSCRIPT_FONT_SIZE_MAX: f32 = 24.0;
+pub const TRANSCRIPT_FONT_SIZE_STEP: f32 = 0.5;
+
+/// Clamp and snap a transcript font size to the supported half-pixel steps.
+pub fn normalize_transcript_font_size(size: f32) -> f32 {
+    if !size.is_finite() {
+        return TRANSCRIPT_FONT_SIZE_DEFAULT;
+    }
+    let clamped = size.clamp(TRANSCRIPT_FONT_SIZE_MIN, TRANSCRIPT_FONT_SIZE_MAX);
+    ((clamped * 2.0).round() / 2.0).clamp(TRANSCRIPT_FONT_SIZE_MIN, TRANSCRIPT_FONT_SIZE_MAX)
+}
+
+/// Stable display form for the settings row and the Ctrl+wheel notice.
+pub fn format_transcript_font_size(size: f32) -> String {
+    format!("{:.1}", normalize_transcript_font_size(size))
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct DesktopConfig {
@@ -114,6 +135,9 @@ pub struct WorkspaceConfig {
     /// Sidebar rows the user removed from view. This is presentation state:
     /// transcripts and project folders stay on disk and can be re-added.
     pub hidden_sidebar: HiddenSidebarConfig,
+    /// Per-session transcript font overrides, keyed by session id. Sessions
+    /// without an entry follow the live `[display] transcript_font_size`.
+    pub transcript_font_sizes: BTreeMap<String, f32>,
 }
 
 /// Sidebar-only removals. Empty by default so existing configs upgrade cleanly.
@@ -178,6 +202,7 @@ impl Default for WorkspaceConfig {
             show_account_email: false,
             snap_scroll: true,
             hidden_sidebar: HiddenSidebarConfig::default(),
+            transcript_font_sizes: BTreeMap::new(),
         }
     }
 }
@@ -217,6 +242,15 @@ impl DesktopConfig {
             .retain(|key| !key.is_empty());
         self.workspace.hidden_sidebar.projects.sort();
         self.workspace.hidden_sidebar.projects.dedup();
+        self.workspace.transcript_font_sizes = self
+            .workspace
+            .transcript_font_sizes
+            .into_iter()
+            .filter(|(session_id, size)| !session_id.is_empty() && size.is_finite())
+            .map(|(session_id, size)| (session_id, normalize_transcript_font_size(size)))
+            .collect();
+        self.display.transcript_font_size =
+            normalize_transcript_font_size(self.display.transcript_font_size);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.clamp(100, 1_000_000);
         self
     }
@@ -259,7 +293,7 @@ pub enum DiffDisplay {
 
 /// Live native chat preferences. Unlike startup configuration, slash-command
 /// changes are reflected in the next render without restarting Desktop.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct DisplayConfig {
     pub alignment: TextAlignment,
@@ -270,6 +304,9 @@ pub struct DisplayConfig {
     pub diff_display: DiffDisplay,
     pub debug_visual: bool,
     pub screenshot_mode: bool,
+    /// Transcript body size in logical pixels. Per-session overrides live in
+    /// `[workspace] transcript_font_sizes`; this value is the shared default.
+    pub transcript_font_size: f32,
 }
 
 impl Default for DisplayConfig {
@@ -283,6 +320,7 @@ impl Default for DisplayConfig {
             diff_display: DiffDisplay::Inline,
             debug_visual: false,
             screenshot_mode: false,
+            transcript_font_size: TRANSCRIPT_FONT_SIZE_DEFAULT,
         }
     }
 }
@@ -292,6 +330,10 @@ static DISPLAY: OnceLock<std::sync::RwLock<DisplayConfig>> = OnceLock::new();
 static VOICE: OnceLock<std::sync::RwLock<VoiceConfig>> = OnceLock::new();
 
 static AGENTS: OnceLock<std::sync::RwLock<AgentsConfig>> = OnceLock::new();
+
+static SESSION_TRANSCRIPT_FONT_SIZES: OnceLock<
+    std::sync::RwLock<BTreeMap<String, f32>>,
+> = OnceLock::new();
 
 /// Live voice preferences, so a Settings toggle takes effect without a restart.
 pub fn voice() -> VoiceConfig {
@@ -434,6 +476,15 @@ impl DisplayConfig {
             "tool_call_details" => next.tool_call_details = boolean(self.tool_call_details)?,
             "debug_visual" => next.debug_visual = boolean(self.debug_visual)?,
             "screenshot_mode" => next.screenshot_mode = boolean(self.screenshot_mode)?,
+            "transcript_font_size" => {
+                let parsed = value.trim().parse::<f32>().map_err(|_| {
+                    crate::i18n::tr("Expected a font size between 9 and 24.").to_string()
+                })?;
+                if !parsed.is_finite() {
+                    return Err(crate::i18n::tr("Expected a font size between 9 and 24.").into());
+                }
+                next.transcript_font_size = normalize_transcript_font_size(parsed);
+            }
             _ => {
                 return Err(crate::i18n::tr("Unknown Desktop display setting.").into());
             }
@@ -480,6 +531,69 @@ pub fn set_display(key: &str, value: &str) -> Result<DisplayConfig, String> {
     }
     *state = next.clone();
     Ok(next)
+}
+
+/// Live shared transcript font size. Sessions without an override follow this.
+pub fn transcript_font_size() -> f32 {
+    normalize_transcript_font_size(display().transcript_font_size)
+}
+
+/// Persist the shared transcript font size and publish it immediately.
+pub fn set_transcript_font_size(size: f32) -> Result<f32, String> {
+    let size = normalize_transcript_font_size(size);
+    set_display("transcript_font_size", &format_transcript_font_size(size))?;
+    Ok(size)
+}
+
+fn session_transcript_font_sizes() -> &'static std::sync::RwLock<BTreeMap<String, f32>> {
+    SESSION_TRANSCRIPT_FONT_SIZES
+        .get_or_init(|| std::sync::RwLock::new(get().workspace.transcript_font_sizes.clone()))
+}
+
+/// Per-session override, or `None` when the session follows the shared size.
+pub fn session_transcript_font_size(session_id: &str) -> Option<f32> {
+    session_transcript_font_sizes()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session_id)
+        .copied()
+        .map(normalize_transcript_font_size)
+}
+
+/// Persist a session override and publish it to the running UI.
+pub fn set_session_transcript_font_size(
+    session_id: &str,
+    size: f32,
+) -> Result<f32, String> {
+    if session_id.is_empty() {
+        return Err("session id is empty".to_string());
+    }
+    let size = normalize_transcript_font_size(size);
+    let state = session_transcript_font_sizes();
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut next = state.clone();
+    next.insert(session_id.to_string(), size);
+    persist_transcript_font_sizes(&next)?;
+    *state = next;
+    Ok(size)
+}
+
+/// Remove a session override so it follows the shared font size again.
+pub fn clear_session_transcript_font_size(session_id: &str) -> Result<(), String> {
+    let state = session_transcript_font_sizes();
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !state.contains_key(session_id) {
+        return Ok(());
+    }
+    let mut next = state.clone();
+    next.remove(session_id);
+    persist_transcript_font_sizes(&next)?;
+    *state = next;
+    Ok(())
 }
 
 pub fn get() -> &'static DesktopConfig {
@@ -761,6 +875,46 @@ fn persist_sidebar_hidden_at(
     )
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
+fn persist_transcript_font_sizes(sizes: &BTreeMap<String, f32>) -> Result<(), String> {
+    persist_transcript_font_sizes_at(&path(), true, sizes).map_err(|error| {
+        crate::i18n::tr_fmt(
+            "Could not save Desktop display setting: {}",
+            &[&error.to_string()],
+        )
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn persist_transcript_font_sizes(_sizes: &BTreeMap<String, f32>) -> Result<(), String> {
+    Ok(())
+}
+
+fn persist_transcript_font_sizes_at(
+    path: &std::path::Path,
+    standalone: bool,
+    sizes: &BTreeMap<String, f32>,
+) -> std::io::Result<()> {
+    let value = toml::Value::Table(
+        sizes
+            .iter()
+            .map(|(session_id, size)| {
+                (
+                    session_id.clone(),
+                    toml::Value::Float(f64::from(*size)),
+                )
+            })
+            .collect(),
+    );
+    persist_value_at(
+        path,
+        standalone,
+        "workspace",
+        "transcript_font_sizes",
+        &value.to_string(),
+    )
+}
+
 fn persist_value_at(
     path: &std::path::Path,
     standalone: bool,
@@ -1025,6 +1179,138 @@ mod tests {
         assert!(defaults.with_setting("thinking_display", "hidden").is_err());
         assert!(defaults.with_setting("unknown", "on").is_err());
         assert_eq!(defaults, super::DisplayConfig::default());
+    }
+
+    #[test]
+    fn transcript_font_size_defaults_clamps_and_validates() {
+        let defaults = super::DisplayConfig::default();
+        assert_eq!(
+            defaults.transcript_font_size,
+            super::TRANSCRIPT_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(
+            defaults
+                .value("transcript_font_size")
+                .as_deref(),
+            Some("13.5")
+        );
+        assert_eq!(super::normalize_transcript_font_size(8.0), 9.0);
+        assert_eq!(super::normalize_transcript_font_size(30.0), 24.0);
+        assert_eq!(super::normalize_transcript_font_size(13.26), 13.5);
+        assert_eq!(super::normalize_transcript_font_size(13.24), 13.0);
+        assert_eq!(
+            super::normalize_transcript_font_size(f32::NAN),
+            super::TRANSCRIPT_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(
+            defaults
+                .with_setting("transcript_font_size", "13.5")
+                .unwrap()
+                .transcript_font_size,
+            13.5
+        );
+        assert_eq!(
+            defaults
+                .with_setting("transcript_font_size", "100")
+                .unwrap()
+                .transcript_font_size,
+            super::TRANSCRIPT_FONT_SIZE_MAX
+        );
+        assert!(defaults.with_setting("transcript_font_size", "wide").is_err());
+    }
+
+    #[test]
+    fn transcript_font_size_persists_display_and_session_overrides() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "# keep me\n[display]\nalignment = \"left\"\ntranscript_font_size = 12.5\n",
+        )
+        .unwrap();
+        super::persist_value_at(&path, true, "display", "transcript_font_size", "13.5")
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"));
+        assert!(text.contains("alignment = \"left\""));
+        assert_eq!(text.matches("transcript_font_size =").count(), 1);
+        assert_eq!(
+            super::parse(&text, true)
+                .unwrap()
+                .normalize()
+                .display
+                .transcript_font_size,
+            13.5
+        );
+
+        let mut sizes = BTreeMap::new();
+        sizes.insert("session-a".to_string(), 14.0);
+        sizes.insert("session-b".to_string(), 9.0);
+        super::persist_transcript_font_sizes_at(&path, true, &sizes).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("transcript_font_sizes =").count(), 1);
+        let config = super::parse(&text, true).unwrap().normalize();
+        assert_eq!(config.workspace.transcript_font_sizes, sizes);
+        assert_eq!(config.display.transcript_font_size, 13.5);
+
+        sizes.remove("session-b");
+        super::persist_transcript_font_sizes_at(&path, true, &sizes).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("transcript_font_sizes =").count(), 1);
+        assert_eq!(
+            super::parse(&text, true)
+                .unwrap()
+                .normalize()
+                .workspace
+                .transcript_font_sizes,
+            sizes
+        );
+
+        let mut config = super::DesktopConfig::default();
+        config
+            .workspace
+            .transcript_font_sizes
+            .insert(String::new(), 14.0);
+        config
+            .workspace
+            .transcript_font_sizes
+            .insert("session-a".to_string(), 30.0);
+        config.display.transcript_font_size = 1.0;
+        let normalized = config.normalize();
+        assert_eq!(normalized.workspace.transcript_font_sizes.len(), 1);
+        assert_eq!(
+            normalized.workspace.transcript_font_sizes["session-a"],
+            super::TRANSCRIPT_FONT_SIZE_MAX
+        );
+        assert_eq!(
+            normalized.display.transcript_font_size,
+            super::TRANSCRIPT_FONT_SIZE_MIN
+        );
+    }
+
+    #[test]
+    fn transcript_font_size_runtime_overrides_are_per_session() {
+        let first = format!("font-size-runtime-first-{}", std::process::id());
+        let second = format!("font-size-runtime-second-{}", std::process::id());
+        let _ = super::clear_session_transcript_font_size(&first);
+        let _ = super::clear_session_transcript_font_size(&second);
+        assert_eq!(super::session_transcript_font_size(&first), None);
+        assert_eq!(super::session_transcript_font_size(&second), None);
+        assert!(super::set_session_transcript_font_size("", 14.0).is_err());
+
+        assert_eq!(
+            super::set_session_transcript_font_size(&first, 30.0).unwrap(),
+            super::TRANSCRIPT_FONT_SIZE_MAX
+        );
+        assert_eq!(
+            super::session_transcript_font_size(&first),
+            Some(super::TRANSCRIPT_FONT_SIZE_MAX)
+        );
+        assert_eq!(super::session_transcript_font_size(&second), None);
+
+        super::clear_session_transcript_font_size(&first).unwrap();
+        assert_eq!(super::session_transcript_font_size(&first), None);
+        super::clear_session_transcript_font_size(&second).unwrap();
     }
 
     #[test]

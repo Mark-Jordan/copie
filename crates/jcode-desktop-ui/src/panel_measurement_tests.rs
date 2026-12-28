@@ -1,6 +1,6 @@
 use super::*;
 
-const FONTS: (&str, &str, &str) = ("ui", "ai", "mono");
+const FONTS: (&str, &str, &str, u32) = ("ui", "ai", "mono", 0x4158_0000);
 
 #[test]
 fn tool_measurement_ranges_merge_with_live_text_and_reset() {
@@ -173,7 +173,11 @@ fn measurement_plan_invalidates_structure_fonts_and_explicit_changes() {
     );
     assert_eq!(measurements.take_range(11, 11, (0, 20), FONTS), Some(0..11));
     assert_eq!(
-        measurements.take_range(11, 11, (0, 20), ("new", "ai", "mono")),
+        measurements.take_range(11, 11, (0, 20), ("new", "ai", "mono", FONTS.3)),
+        Some(0..11)
+    );
+    assert_eq!(
+        measurements.take_range(11, 11, (0, 20), ("new", "ai", "mono", 0x4150_0000)),
         Some(0..11)
     );
     assert_eq!(measurements.take_range(0, 0, (0, 0), FONTS), None);
