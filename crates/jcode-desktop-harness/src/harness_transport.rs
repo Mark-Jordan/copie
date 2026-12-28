@@ -1,4 +1,5 @@
 //! Bridge-run-scoped SSH master reuse with one short-lived unattached cloud client.
+use jcode_desktop_i18n::{tr, tr_fmt};
 use jcode_sdk::{JcodeClient, SharedSshTransport, SshConnectOptions, WeakSharedSshTransport};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -71,7 +72,10 @@ impl RemoteTransports {
         let identity = config_identity(&host).map_err(|error| {
             jcode_sdk::Error::new(
                 jcode_sdk::ErrorKind::ConnectFailed,
-                format!("Could not resolve SSH configuration for {host}: {error}"),
+                tr_fmt(
+                    "Could not resolve SSH configuration for {}: {}",
+                    &[&host, &error.to_string()],
+                ),
             )
         })?;
         let Some(identity) = identity else {
@@ -98,7 +102,7 @@ impl RemoteTransports {
                 Ok(Some(identity)) if identity == key.identity => Ok(client),
                 _ => Err(jcode_sdk::Error::new(
                     jcode_sdk::ErrorKind::ConnectFailed,
-                    "SSH configuration changed while connecting; reconnect explicitly",
+                    tr("SSH configuration changed while connecting; reconnect explicitly"),
                 )),
             }
         });
@@ -132,10 +136,10 @@ impl RemoteTransports {
             .take_spare(Instant::now())
             .filter(|client| !client.is_closed())
         {
-            progress("Reusing ready Jcode Cloud connection…");
+            progress(tr("Reusing ready Jcode Cloud connection…"));
             Ok(client)
         } else if let Some(owner) = cloud.reserve(WeakSharedSshTransport::upgrade) {
-            progress("Reusing your Jcode Cloud connection…");
+            progress(tr("Reusing your Jcode Cloud connection…"));
             owner.connect()
         } else {
             crate::managed_cloud::connect_with_sync_status(
@@ -146,7 +150,8 @@ impl RemoteTransports {
                     // account under the identity selected above.
                     if !same_cloud_account(&account, current) {
                         return Err(
-                            "Jcode account changed while connecting; reconnect explicitly".into(),
+                            tr("Jcode account changed while connecting; reconnect explicitly")
+                                .into(),
                         );
                     }
                     crate::managed_cloud::request_connect(current, key)
@@ -174,7 +179,11 @@ impl RemoteTransports {
         }
         if !unchanged {
             return Err(error(
-                "Jcode account or cloud configuration changed while connecting; reconnect explicitly".into(),
+                tr(concat!(
+                    "Jcode account or cloud configuration changed while connecting; ",
+                    "reconnect explicitly",
+                ))
+                .into(),
             ));
         }
         // Reserve the channel now, never again when the ready client is consumed.
@@ -448,7 +457,7 @@ fn config_identity(host: &str) -> std::io::Result<Option<u64>> {
                 return Err(result.err().unwrap_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "SSH configuration probe exceeded its bound",
+                        tr("SSH configuration probe exceeded its bound"),
                     )
                 }));
             }
@@ -456,7 +465,7 @@ fn config_identity(host: &str) -> std::io::Result<Option<u64>> {
     };
     guard.0.take();
     if !status.success() || output.metadata()?.len() > CONFIG_LIMIT {
-        return Err(std::io::Error::other("SSH configuration probe failed"));
+        return Err(std::io::Error::other(tr("SSH configuration probe failed")));
     }
     output.seek(SeekFrom::Start(0))?;
     let mut config = String::new();

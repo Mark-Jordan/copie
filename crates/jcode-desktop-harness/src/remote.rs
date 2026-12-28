@@ -3,6 +3,8 @@
 //! Only the address crosses the UI/snapshot boundary. SDK calls always receive
 //! the original remote ID, never its desktop namespace.
 
+use jcode_desktop_i18n::tr;
+
 const PREFIX: &str = "ssh://";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +23,15 @@ impl SessionAddress {
         };
         let (host, session_id) = remote
             .split_once('/')
-            .ok_or("Invalid remote session address")?;
+            .ok_or(tr("Invalid remote session address"))?;
         let host = decode(host)?;
         let validated = crate::remote_targets::validate_host(&host)?;
         if host != validated {
-            return Err("Invalid remote session host".into());
+            return Err(tr("Invalid remote session host").into());
         }
         let session_id = decode(session_id)?;
         if session_id.is_empty() || session_id.chars().any(char::is_control) {
-            return Err("Invalid remote session ID".into());
+            return Err(tr("Invalid remote session ID").into());
         }
         Ok(Self {
             host: Some(host),
@@ -81,15 +83,15 @@ fn decode(value: &str) -> Result<String, String> {
             let low = bytes.next().and_then(|b| char::from(b).to_digit(16));
             match (high, low) {
                 (Some(high), Some(low)) => output.push((high * 16 + low) as u8),
-                _ => return Err("Invalid remote session percent encoding".into()),
+                _ => return Err(tr("Invalid remote session percent encoding").into()),
             }
         } else if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             output.push(byte);
         } else {
-            return Err("Remote session address must be percent encoded".into());
+            return Err(tr("Remote session address must be percent encoded").into());
         }
     }
-    String::from_utf8(output).map_err(|_| "Remote session address is not UTF-8".into())
+    String::from_utf8(output).map_err(|_| tr("Remote session address is not UTF-8").into())
 }
 
 #[cfg(test)]
