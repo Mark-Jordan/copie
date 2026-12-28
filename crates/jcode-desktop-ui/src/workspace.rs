@@ -7541,9 +7541,22 @@ impl Workspace {
                 let has_resets = !resets.is_empty();
                 let mut pills = div().mt(px(3.0)).flex().flex_wrap().gap(px(4.0));
                 for (reset_index, reset) in resets.into_iter().enumerate() {
+                    // The harness is GPUI-free, so the pill caption is
+                    // composed here where the table is reachable.
+                    let caption = match (reset.provider, reset.available_count) {
+                        (accounts::ResetProvider::OpenAi, count) if count > 1 => {
+                            crate::i18n::tr_fmt("Reset limits · {}", &[&count.to_string()])
+                        }
+                        (accounts::ResetProvider::OpenAi, _) => {
+                            crate::i18n::tr("Reset limits").to_string()
+                        }
+                        (accounts::ResetProvider::Claude, _) => {
+                            crate::i18n::tr("Reset session").to_string()
+                        }
+                    };
                     let label = match (&reset.account_label, many) {
-                        (Some(login), true) => format!("{} · {login}", reset.pill_label()),
-                        _ => reset.pill_label(),
+                        (Some(login), true) => format!("{caption} · {login}"),
+                        _ => caption,
                     };
                     pills = pills.child(
                         div()
@@ -7644,18 +7657,26 @@ impl Workspace {
                 for (report_index, report) in account.usage_reports.iter().enumerate() {
                     let mut tooltip = report.title();
                     for period in ["Today", "Lifetime"] {
-                        let value = report.period_detail(period).unwrap_or("unavailable");
-                        tooltip.push_str(&format!("\n{period}: {value}"));
+                        let detail = report.period_detail(period);
+                        let value =
+                            crate::i18n::tr_dyn(detail.as_deref().unwrap_or("unavailable"));
+                        tooltip.push_str(&format!("\n{}: {value}", crate::i18n::tr(period)));
                     }
                     // Retain backend coverage, estimate and pricing caveats verbatim.
                     for (key, value) in &report.extra_info {
                         if !matches!(key.as_str(), "Today" | "Lifetime") {
-                            tooltip.push_str(&format!("\n{key}: {value}"));
+                            tooltip.push_str(&format!("\n{}: {value}", crate::i18n::tr_dyn(key)));
                         }
                     }
-                    tooltip.push_str(&format!("\n\n{}", accounts::USAGE_ESTIMATE_NOTE));
-                    let amount =
-                        |period| report.period_amount(period).unwrap_or_else(|| "n/a".into());
+                    tooltip.push_str(&format!(
+                        "\n\n{}",
+                        crate::i18n::tr(accounts::USAGE_ESTIMATE_NOTE)
+                    ));
+                    let amount = |period| {
+                        report
+                            .period_amount(period)
+                            .unwrap_or_else(|| crate::i18n::tr("n/a").into())
+                    };
                     // Estimates: the tooltip carries the caveat, not the row.
                     let summary =
                         crate::i18n::tr_fmt(

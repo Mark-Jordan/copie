@@ -59,8 +59,10 @@ pub fn voice_shortcut_keycap(color: gpui::Hsla, theme: &Theme) -> gpui::AnyEleme
 }
 
 pub fn voice_tooltip(action: &str, status: &str) -> String {
-    format!(
-        "{action} · {VOICE_SHORTCUT}\nHold {VOICE_SHORTCUT} to transcribe, release to finish. {status}. Ctrl+Shift+V toggles recording in the composer. Audio is transcribed on this device and inserted into the composer."
+    let shortcut = crate::i18n::tr_dyn(VOICE_SHORTCUT);
+    crate::i18n::tr_fmt(
+        "{} · {}\nHold {} to transcribe, release to finish. {}. Ctrl+Shift+V toggles recording in the composer. Audio is transcribed on this device and inserted into the composer.",
+        &[action, shortcut, shortcut, status],
     )
 }
 
@@ -87,19 +89,21 @@ pub fn global_pill_decision(decision: &str) -> String {
     };
     let (route, detail) = decision.split_once(" · ").unwrap_or((decision, ""));
     match route {
-        "Quick action" if !detail.is_empty() && detail != "Navigation" => format!("Jev → {detail}"),
-        route => format!("Jev → {route}"),
+        "Quick action" if !detail.is_empty() && detail != "Navigation" => {
+            format!("Jev → {}", crate::i18n::tr_dyn(detail))
+        }
+        route => format!("Jev → {}", crate::i18n::tr_dyn(route)),
     }
 }
 
 /// Compact OS-pill label for a finished attempt that did not act.
 pub fn global_pill_error(error: &str) -> String {
     if error.starts_with("Jev could not match") {
-        "No matching session · Kept in draft".into()
+        crate::i18n::tr("No matching session · Kept in draft").into()
     } else if error.starts_with("Jev routing unavailable") {
-        "Jev unavailable · Kept in draft".into()
+        crate::i18n::tr("Jev unavailable · Kept in draft").into()
     } else if error.contains("Navigation unavailable") {
-        "Jev → Quick action · Kept in draft".into()
+        crate::i18n::tr("Jev → Quick action · Kept in draft").into()
     } else {
         short_voice_status(error)
     }
@@ -109,32 +113,32 @@ pub fn global_pill_error(error: &str) -> String {
 pub fn short_voice_status(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
     if lower.contains("timed out") || lower.contains("timeout") {
-        "Transcription timed out".into()
+        crate::i18n::tr("Transcription timed out").into()
     } else if lower.starts_with("no speech") {
-        "No speech detected".into()
+        crate::i18n::tr("No speech detected").into()
     } else if lower.contains("not configured") {
-        "Voice not configured".into()
+        crate::i18n::tr("Voice not configured").into()
     } else if lower.starts_with("configure a valid nari api key") {
-        "Set a valid Nari API key".into()
+        crate::i18n::tr("Set a valid Nari API key").into()
     } else if lower.starts_with("nari credits are exhausted") {
-        "Add Nari credits".into()
+        crate::i18n::tr("Add Nari credits").into()
     } else if lower.starts_with("nari rejected the voice session") {
-        "Nari rejected the session".into()
+        crate::i18n::tr("Nari rejected the session").into()
     } else if lower.starts_with("no supported microphone") {
-        "Check microphone access".into()
+        crate::i18n::tr("Check microphone access").into()
     } else if lower.starts_with("unable to reach the voice transcription service") {
-        "Nari unreachable · Check connection".into()
+        crate::i18n::tr("Nari unreachable · Check connection").into()
     } else if lower.starts_with("sign in to jcode") {
-        "Sign in to Jcode".into()
+        crate::i18n::tr("Sign in to Jcode").into()
     } else if lower.starts_with("voice transcription is unavailable for this subscription") {
-        "Voice unavailable on this plan".into()
+        crate::i18n::tr("Voice unavailable on this plan").into()
     } else if lower.starts_with("audio must be a nonempty mono pcm16 wav") {
-        "Invalid audio · Record a shorter clip".into()
+        crate::i18n::tr("Invalid audio · Record a shorter clip").into()
     } else if lower.starts_with("voice transcription response exceeds the size limit") {
-        "Response too large · Try a shorter clip".into()
+        crate::i18n::tr("Response too large · Try a shorter clip").into()
     } else if error.chars().count() > 40 {
         // Unknown errors can contain private details. Never echo them into the OS pill.
-        "Voice error · Check Desktop log".into()
+        crate::i18n::tr("Voice error · Check Desktop log").into()
     } else {
         error.trim_end_matches('.').to_string()
     }

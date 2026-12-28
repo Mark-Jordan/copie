@@ -16,4 +16,4 @@ pub mod global_voice_overlay;
 pub mod global_voice_session;
 pub mod tag;
 
-use jcode_desktop_ui_core::{animation_clock, render_stats, theme};
+use jcode_desktop_ui_core::{animation_clock, i18n, render_stats, theme};

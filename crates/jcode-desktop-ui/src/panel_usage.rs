@@ -50,7 +50,7 @@ impl Render for LimitsTooltip {
                     .text_color(theme.TEXT_DIM)
                     .child(crate::i18n::tr_fmt(
                         "Usage limits unavailable because {}.",
-                        &[reason],
+                        &[crate::i18n::tr_dyn(reason)],
                     ))
                     .into_any_element(),
             ],
@@ -107,7 +107,7 @@ fn limit_row(index: usize, limit: &UsageLimit, theme: &Theme) -> gpui::AnyElemen
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(limit.name.clone()),
+                        .child(crate::i18n::tr_dyn(&limit.name).to_string()),
                 )
                 .child(div().flex_none().font_family(theme.FONT_MONO).child(value)),
         )
