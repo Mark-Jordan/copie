@@ -209,6 +209,10 @@ zh_hans_table! {
     "Theme" => "主题",
     "Choose a palette. Changes save automatically." => "选择配色方案。更改会自动保存。",
 
+    // Agent settings.
+    "Agents" => "智能体",
+    "Built-in subagents" => "内置子代理",
+    "Subagents run as real child pi sessions under the parent session." => "子代理作为真实子 pi 会话运行在父会话下。",
     // Voice settings.
     "Voice input (on-device)" => "语音输入（本机处理）",
     "Local speech-to-text. Audio never leaves this computer. Off by default." => "本机语音转文字。音频不会离开这台电脑。默认关闭。",
