@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jcode_desktop_i18n::{tr, tr_fmt};
 use jcode_sdk::api::ErrorCode;
 use jcode_sdk::{
     ApiEvent, ModelRouteInfo, SessionInfo, TurnStopReason,
@@ -68,7 +69,7 @@ pub(crate) fn spawn(requested: Option<String>) -> Bridge {
 }
 
 fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Option<String>) {
-    let _ = updates.send(Update::Status("connecting to pi…".into()));
+    let _ = updates.send(Update::Status(tr("connecting to pi…").into()));
     subagents::reset_stale_running();
     let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
     let (control, listener) = match subagents::bind_control() {
@@ -124,7 +125,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
             } => {
                 let _ = updates.send(Update::CommandFailed {
                     session_id: request_id.unwrap_or_default(),
-                    reason: format!("remote host {host} is not supported by the pi backend"),
+                    reason: tr_fmt("remote host {} is not supported by the pi backend", &[&host]),
                 });
             }
             Command::Watch { session_id } => {
@@ -154,7 +155,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                     let _ = updates.send(Update::SendFailed {
                         session_id,
                         client_id,
-                        reason: "session is not connected".into(),
+                        reason: tr("session is not connected").into(),
                     });
                 }
             }
@@ -165,7 +166,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 if !route(&workers, &session_id, PiSessionCommand::SetModel(model)) {
                     let _ = updates.send(Update::CommandFailed {
                         session_id,
-                        reason: "session is not connected".into(),
+                        reason: tr("session is not connected").into(),
                     });
                 }
             }
@@ -180,7 +181,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 ) {
                     let _ = updates.send(Update::CommandFailed {
                         session_id,
-                        reason: "session is not connected".into(),
+                        reason: tr("session is not connected").into(),
                     });
                 }
             }
@@ -188,7 +189,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 if !route(&workers, &session_id, PiSessionCommand::Fork) {
                     let _ = updates.send(Update::CommandFailed {
                         session_id,
-                        reason: "session is not connected".into(),
+                        reason: tr("session is not connected").into(),
                     });
                 }
             }
@@ -215,7 +216,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
             Command::ForkWithPrompt { session_id, .. } => {
                 let _ = updates.send(Update::CommandFailed {
                     session_id,
-                    reason: "fork with prompt is not supported yet".into(),
+                    reason: tr("fork with prompt is not supported yet").into(),
                 });
             }
             Command::ForkedInternal { .. } | Command::CreatedInternal { .. } => {}
@@ -305,7 +306,7 @@ fn spawn_create(
             };
             let Some(session_id) = state.get("sessionId").and_then(Value::as_str) else {
                 rpc.shutdown();
-                return fail("pi did not report a session id".into());
+                return fail(tr("pi did not report a session id").into());
             };
             let session_id = session_id.to_string();
             let session = session_info_from_state(&session_id, &state, Some(&cwd));
@@ -338,7 +339,7 @@ fn fetch_state(rpc: &PiRpc) -> Result<Value, String> {
     loop {
         let last_error = match rpc.request(json!({"type": "get_state"}), Duration::from_secs(5)) {
             Ok(state) if state.get("sessionId").and_then(Value::as_str).is_some() => return Ok(state),
-            Ok(_) => "pi returned no session state".to_string(),
+            Ok(_) => tr("pi returned no session state").to_string(),
             Err(error) => error,
         };
         if rpc.is_closed() {
@@ -508,9 +509,7 @@ impl WorkerState {
                 });
             }
             Err(error) => {
-                let _ = self.updates.send(Update::Status(format!(
-                    "could not load pi history: {error}"
-                )));
+                let _ = self.updates.send(Update::Status(tr_fmt("could not load pi history: {}", &[&error])));
             }
         }
     }
@@ -603,9 +602,9 @@ impl WorkerState {
                         }
                         if let Some(binding) = self.subagent.clone() {
                             binding.set_status("error", Some(reason.clone()));
-                            binding.deliver(format!(
-                                "[subagent \"{}\" error]\n{reason}",
-                                binding.label
+                            binding.deliver(tr_fmt(
+                                "[subagent \"{}\" error]\n{}",
+                                &[&binding.label, &reason],
                             ));
                         } else {
                             let _ = self.updates.send(Update::SendFailed {
@@ -637,7 +636,7 @@ impl WorkerState {
                 let Some((provider, model_id)) = selected else {
                     let _ = self.updates.send(Update::CommandFailed {
                         session_id: self.session_id.clone(),
-                        reason: format!("pi has no model named {model}"),
+                        reason: tr_fmt("pi has no model named {}", &[&model]),
                     });
                     return false;
                 };
@@ -873,7 +872,7 @@ impl WorkerState {
                     call_id,
                     name,
                     output,
-                    error: is_error.then(|| "Tool failed".to_string()),
+                    error: is_error.then(|| tr("Tool failed").to_string()),
                 });
                 if self.streaming {
                     self.emit_status("generating");
@@ -925,13 +924,13 @@ impl WorkerState {
                     let detail = if let Some(error) = &self.last_error {
                         error.clone()
                     } else if output.trim().is_empty() {
-                        "(no output)".to_string()
+                        tr("(no output)").to_string()
                     } else {
                         output
                     };
-                    binding.deliver(format!(
-                        "[subagent \"{}\" {status}]\n{detail}",
-                        binding.label
+                    binding.deliver(tr_fmt(
+                        "[subagent \"{}\" {}]\n{}",
+                        &[&binding.label, status, &detail],
                     ));
                 }
             }
@@ -1114,7 +1113,7 @@ impl WorkerState {
                 let error = message
                     .get("errorMessage")
                     .and_then(Value::as_str)
-                    .unwrap_or("provider request failed");
+                    .unwrap_or(tr("provider request failed"));
                 self.last_error = Some(error.to_string());
                 self.emit(ApiEvent::Error {
                     code: ErrorCode::Internal,
