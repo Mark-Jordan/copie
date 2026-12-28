@@ -31,20 +31,19 @@ fn show_about(cx: &mut App) {
     let Some(window) = cx.active_window() else {
         return;
     };
+    let version = crate::build_info::version();
+    let revision = crate::build_info::revision();
+    let age = crate::build_info::age();
     let detail = crate::i18n::tr_fmt(
         "pi-gui {}\nRevision {}\n{}",
-        &[
-            crate::build_info::version(),
-            crate::build_info::revision(),
-            crate::build_info::age(),
-        ],
+        &[version.as_str(), revision.as_str(), age.as_str()],
     );
     let _ = window.update(cx, |_, window, cx| {
         let _response = window.prompt(
             gpui::PromptLevel::Info,
             crate::i18n::tr("About pi-gui"),
             Some(&detail),
-            &["OK"],
+            &[crate::i18n::tr("OK")],
             cx,
         );
     });
