@@ -17,6 +17,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use jcode_desktop_i18n::{tr, tr_dyn, tr_fmt};
 use jcode_sdk::{ApiEvent, ConnectOptions, JcodeClient, LaunchOptions, SessionInfo};
 
 #[path = "harness_spawn.rs"]
@@ -853,7 +854,7 @@ fn start_local_runtime(updates: UpdateSender, ready: Sender<()>) {
     // desktop window.
     loop {
         if updates
-            .send(Update::Status("starting jcode runtime...".into()))
+            .send(Update::Status(tr("starting jcode runtime...").into()))
             .is_err()
         {
             return;
@@ -872,7 +873,7 @@ fn start_local_runtime(updates: UpdateSender, ready: Sender<()>) {
             Ok(()) => break,
             Err(error) => {
                 let _ = updates.send(Update::Disconnected {
-                    reason: format!("{error}; retrying"),
+                    reason: tr_fmt("{}; retrying", &[&error.to_string()]),
                 });
                 std::thread::sleep(Duration::from_millis(500));
             }
@@ -952,16 +953,23 @@ fn run_with_transports(
                                     {
                                         let _ = updates.send(Update::CommandFailed {
                                             session_id: session_id.clone(),
-                                            reason: format!("Could not start session: {error}"),
+                                            reason: tr_fmt(
+                                                "Could not start session: {}",
+                                                &[&error.to_string()],
+                                            ),
                                         });
                                     }
                                     let retry = spawn_profile::retry_startup(request_id.as_deref());
                                     let status = if retry {
-                                        Update::StartupRetry(format!(
-                                            "Local session unavailable: {error}. Retrying…"
+                                        Update::StartupRetry(tr_fmt(
+                                            "Local session unavailable: {}. Retrying…",
+                                            &[&error.to_string()],
                                         ))
                                     } else {
-                                        Update::Status(format!("create session failed: {error}"))
+                                        Update::Status(tr_fmt(
+                                            "create session failed: {}",
+                                            &[&error.to_string()],
+                                        ))
                                     };
                                     if updates.send(status).is_err() || !retry {
                                         break;
@@ -1229,7 +1237,7 @@ fn create_remote_session(
             message: if managed {
                 "Checking your Jcode Cloud machine…".into()
             } else {
-                format!("Connecting to {host} over SSH...")
+                tr_fmt("Connecting to {} over SSH...", &[&host])
             },
             request_id: request_id.clone(),
             failed: false,
@@ -2041,8 +2049,11 @@ fn set_saved_detached(
             });
         }
         Err(error) => {
-            let verb = if saved { "pin" } else { "unpin" };
-            let _ = updates.send(Update::Status(format!("Could not {verb} session: {error}")));
+            let verb = tr(if saved { "pin" } else { "unpin" });
+            let _ = updates.send(Update::Status(tr_fmt(
+                "Could not {} session: {}",
+                &[verb, &error.to_string()],
+            )));
         }
     }
 }
@@ -2191,7 +2202,7 @@ fn session_worker_loop(
                     return;
                 }
                 if should_log_reconnect(failed_attempts) {
-                    lost(format!("{error}; reconnecting"));
+                    lost(tr_fmt("{}; reconnecting", &[&error.to_string()]));
                 }
                 if collect_disconnected_commands(&commands, &mut pending) {
                     return;
@@ -2225,7 +2236,7 @@ fn session_worker_loop(
                 return;
             }
             if should_log_reconnect(failed_attempts) {
-                lost(format!("{error}; reconnecting"));
+                lost(tr_fmt("{}; reconnecting", &[&error.to_string()]));
             }
             if collect_disconnected_commands(&commands, &mut pending) {
                 return;
@@ -2337,8 +2348,9 @@ fn session_worker_loop(
                         if let Err(error) = client.notify_auth_changed(&provider) {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!(
-                                    "Signed in, but this session could not switch to the new account: {error}"
+                                reason: tr_fmt(
+                                    "Signed in, but this session could not switch to the new account: {}",
+                                    &[&error.to_string()],
                                 ),
                             });
                         }
@@ -2393,7 +2405,7 @@ fn session_worker_loop(
                                 retry_content.clone(),
                                 retry_images.clone(),
                             ) {
-                                lost("session connection changed; reconnecting".into());
+                                lost(tr("session connection changed; reconnecting").into());
                                 continue 'reconnect;
                             }
                             if is_unknown_session(&error) {
@@ -2444,7 +2456,10 @@ fn session_worker_loop(
                         if let Err(error) = client.cancel(real_id) {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!("Could not stop the running turn: {error}. Automatic retries have been cancelled, but the runtime may still be working."),
+                                reason: tr_fmt(
+                                    "Could not stop the running turn: {}. Automatic retries have been cancelled, but the runtime may still be working.",
+                                    &[&error.to_string()],
+                                ),
                             });
                         }
                     }
@@ -2452,8 +2467,9 @@ fn session_worker_loop(
                         if let Err(error) = client.background_tool(real_id) {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!(
-                                    "Could not move the running tool to the background: {error}"
+                                reason: tr_fmt(
+                                    "Could not move the running tool to the background: {}",
+                                    &[&error.to_string()],
                                 ),
                             });
                         }
@@ -2480,7 +2496,10 @@ fn session_worker_loop(
                             Err(error) => {
                                 let _ = updates.send(Update::CommandFailed {
                                     session_id: session_id.clone(),
-                                    reason: format!("Failed to fork session with prompt: {error}"),
+                                    reason: tr_fmt(
+                                        "Failed to fork session with prompt: {}",
+                                        &[&error.to_string()],
+                                    ),
                                 });
                             }
                         }
@@ -2494,7 +2513,10 @@ fn session_worker_loop(
                         Err(error) => {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!("Failed to transfer session: {error}"),
+                                reason: tr_fmt(
+                                    "Failed to transfer session: {}",
+                                    &[&error.to_string()],
+                                ),
                             });
                         }
                     },
@@ -2506,7 +2528,7 @@ fn session_worker_loop(
                         Err(error) => {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!("Failed to fork session: {error}"),
+                                reason: tr_fmt("Failed to fork session: {}", &[&error.to_string()]),
                             });
                         }
                     },
@@ -2524,7 +2546,10 @@ fn session_worker_loop(
                             if let Err(error) = client.set_model(real_id, &model) {
                                 let _ = updates.send(Update::CommandFailed {
                                     session_id: session_id.clone(),
-                                    reason: format!("Failed to switch model: {error}"),
+                                    reason: tr_fmt(
+                                        "Failed to switch model: {}",
+                                        &[&error.to_string()],
+                                    ),
                                 });
                             }
                         }
@@ -2548,7 +2573,10 @@ fn session_worker_loop(
                             Err(error) => {
                                 let _ = updates.send(Update::CommandFailed {
                                     session_id: session_id.clone(),
-                                    reason: format!("Runtime command failed: {error}"),
+                                    reason: tr_fmt(
+                                        "Runtime command failed: {}",
+                                        &[&error.to_string()],
+                                    ),
                                 });
                             }
                         }
@@ -2626,7 +2654,7 @@ fn session_worker_loop(
                         if let Err(error) = result {
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!("Command failed: {error}"),
+                                reason: tr_fmt("Command failed: {}", &[&error.to_string()]),
                             });
                         }
                     }
@@ -2650,7 +2678,7 @@ fn session_worker_loop(
                     if let Err(error) = client.set_model(real_id, &model) {
                         let _ = updates.send(Update::CommandFailed {
                             session_id: session_id.clone(),
-                            reason: format!("Failed to switch model: {error}"),
+                            reason: tr_fmt("Failed to switch model: {}", &[&error.to_string()]),
                         });
                     }
                 }
@@ -2707,7 +2735,7 @@ fn session_worker_loop(
             {
                 reported_disconnected_events = false;
                 if recover_async_attachment_mismatch(&event, &mut unaccepted_sends, &mut pending) {
-                    lost("session connection changed; reconnecting".into());
+                    lost(tr("session connection changed; reconnecting").into());
                     continue 'reconnect;
                 }
                 if matches!(
@@ -2728,7 +2756,7 @@ fn session_worker_loop(
                 // Reconnect now rather than rendering a scary transcript error
                 // and waiting for the socket reader to notice EOF separately.
                 if is_daemon_connection_closed(&event) {
-                    lost("runtime connection closed; reconnecting".into());
+                    lost(tr("runtime connection closed; reconnecting").into());
                     break;
                 }
                 // The API socket broadcasts streaming events for every live
@@ -2792,7 +2820,10 @@ fn session_worker_loop(
                             recovery.finish_submission();
                             let _ = updates.send(Update::CommandFailed {
                                 session_id: session_id.clone(),
-                                reason: format!("Failed to continue interrupted work: {error}"),
+                                reason: tr_fmt(
+                                    "Failed to continue interrupted work: {}",
+                                    &[&error.to_string()],
+                                ),
                             });
                         } else {
                             turn_active = true;
@@ -2874,9 +2905,16 @@ fn session_worker_loop(
                         exhausted: true,
                     } if attempts > 0 => {
                         send_retry_phase(&updates, &session_id, String::new());
+                        let last_failure = match retry_failure.as_deref() {
+                            Some(failure) => tr_dyn(failure).to_owned(),
+                            None => tr("unknown provider failure").to_owned(),
+                        };
                         let _ = updates.send(Update::CommandFailed {
                             session_id: session_id.clone(),
-                            reason: format!("Automatic recovery paused after {attempts} retries. Check the connection or provider account, choose another model if needed, then send a message to continue. Last failure: {}", retry_failure.as_deref().unwrap_or("unknown provider failure")),
+                            reason: tr_fmt(
+                                "Automatic recovery paused after {} retries. Check the connection or provider account, choose another model if needed, then send a message to continue. Last failure: {}",
+                                &[&attempts.to_string(), &last_failure],
+                            ),
                         });
                     }
                     jcode_sdk::RetryDecision::Cancelled => {
@@ -2899,7 +2937,7 @@ fn session_worker_loop(
                 {
                     return;
                 }
-                lost("runtime connection closed; reconnecting".into());
+                lost(tr("runtime connection closed; reconnecting").into());
                 break;
             } else if event_wait_started.elapsed() < Duration::from_millis(10) {
                 // `EventStream::next_timeout` also returns `None` when its

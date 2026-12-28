@@ -4215,6 +4215,7 @@ dependencies = [
  "base64",
  "jcode-applet-types",
  "jcode-base",
+ "jcode-desktop-i18n",
  "jcode-desktop-model",
  "jcode-desktop-sys",
  "jcode-sdk",

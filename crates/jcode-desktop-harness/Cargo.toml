@@ -20,6 +20,7 @@ path = "src/lib.rs"
 test-support = []
 
 [dependencies]
+jcode-desktop-i18n.workspace = true
 jcode-desktop-sys.workspace = true
 jcode-desktop-model.workspace = true
 jcode-sdk = { path = "../../../jcode/crates/jcode-sdk", features = ["local-bridge"] }
