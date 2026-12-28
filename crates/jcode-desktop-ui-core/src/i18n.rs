@@ -1493,6 +1493,20 @@ zh_hans_table! {
     "Recorded by Jcode. API-equivalent estimates, not your ChatGPT bill. Today starts at local midnight. Lifetime covers recorded history only." => "由 Jcode 记录。按 API 等价估算，并非你的 ChatGPT 账单。「今天」从本地零点开始。「累计」仅涵盖已记录的历史。",
     "the provider's usage endpoint is rate limiting requests. Jcode will retry automatically" => "服务商的用量接口正在限流。Jcode 会自动重试",
     "the login needs to be refreshed. Sign in again from Accounts" => "该登录需要刷新。请在「账号」中重新登录",
+    "Published" => "已发布",
+    "Commit" => "提交",
+    "Push" => "推送",
+    "Release" => "发版",
+    "Tag" => "标签",
+    "Build" => "构建",
+    "Publish" => "发布",
+    "blocked" => "已阻塞",
+    "Logical commits for current work" => "为当前工作创建逻辑清晰的提交",
+    "Push and land on origin/main" => "推送并合入 origin/main",
+    "Version bump, changelog and preflight" => "版本号提升、更新日志与预检",
+    "Immutable tag and native build dispatch" => "不可变标签与原生构建派发",
+    "macOS, Linux, Windows and FreeBSD builds" => "macOS、Linux、Windows 与 FreeBSD 构建",
+    "Public downloads, website, acceptance, announcement" => "公开下载、官网、验收与公告",
 }
 
 #[cfg(test)]

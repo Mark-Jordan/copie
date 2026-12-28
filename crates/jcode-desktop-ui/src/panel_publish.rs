@@ -171,7 +171,7 @@ impl Panel {
         let blocked = states.contains(&StageState::Blocked);
         let started = payload.is_some_and(|payload| !payload.todos.is_empty());
         let headline = if done == STAGES.len() {
-            "Published".to_string()
+            crate::i18n::tr("Published").to_string()
         } else if blocked {
             crate::i18n::tr("Publish blocked").to_string()
         } else if !started {
@@ -186,7 +186,7 @@ impl Panel {
                 .position(|s| *s != StageState::Done)
                 .map(|index| STAGES[index].0)
                 .unwrap_or("Publish");
-            format!("{current}…")
+            format!("{}…", crate::i18n::tr(current))
         };
         let headline_color = if done == STAGES.len() {
             theme.OK
@@ -308,7 +308,7 @@ fn stage_row(
                 } else {
                     theme.TEXT
                 })
-                .child(name),
+                .child(crate::i18n::tr(name)),
         )
         .child(
             div()
@@ -317,7 +317,7 @@ fn stage_row(
                 .truncate()
                 .text_size(px(11.))
                 .text_color(theme.TEXT_FAINT)
-                .child(detail),
+                .child(crate::i18n::tr(detail)),
         )
         .child(
             div()
@@ -326,9 +326,9 @@ fn stage_row(
                 .text_size(px(10.))
                 .text_color(color)
                 .child(match state {
-                    StageState::Done => "done",
-                    StageState::Running => "running",
-                    StageState::Blocked => "blocked",
+                    StageState::Done => crate::i18n::tr("done"),
+                    StageState::Running => crate::i18n::tr("running"),
+                    StageState::Blocked => crate::i18n::tr("blocked"),
                     StageState::Pending => "",
                 }),
         )
