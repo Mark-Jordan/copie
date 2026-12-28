@@ -1170,6 +1170,19 @@ zh_hans_table! {
     "New session destination: {}\nClick to choose a machine and directory. {} opens a new session." => "新会话目的地：{}\n点击选择机器和目录。{} 会打开一个新会话。",
     "1 session · Set as default" => "1 个会话 · 设为默认",
     "{} sessions · Set as default" => "{} 个会话 · 设为默认",
+    "SHORTCUT REFERENCE" => "快捷键参考",
+    "GETTING STARTED" => "快速上手",
+    "←  Focus left" => "←  聚焦左侧",
+    "↓  Strip below" => "↓  下方分组条",
+    "↑  Strip above" => "↑  上方分组条",
+    "→  Focus right" => "→  聚焦右侧",
+    "←  Move left" => "←  左移",
+    "↓  Move down" => "↓  下移",
+    "↑  Move up" => "↑  上移",
+    "→  Move right" => "→  右移",
+    "Cycle width" => "循环切换宽度",
+    "Full width / restore" => "全宽 / 恢复",
+    "Hold {}, then press a key. Or click a row." => "按住 {}，然后按一个键；也可以点击一行。",
 }
 
 #[cfg(test)]

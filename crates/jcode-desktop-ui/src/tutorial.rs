@@ -47,9 +47,9 @@ impl Workspace {
 
     pub(super) fn render_tutorial_guides(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let heading = if self.onboarding_complete() {
-            "SHORTCUT REFERENCE"
+            crate::i18n::tr("SHORTCUT REFERENCE")
         } else {
-            "GETTING STARTED"
+            crate::i18n::tr("GETTING STARTED")
         };
         let modifier = if cfg!(target_os = "macos") {
             "⌘"
@@ -59,91 +59,91 @@ impl Workspace {
         let lessons: Vec<Lesson> = vec![
             (
                 "tutorial-nav-left",
-                "←  Focus left",
+                crate::i18n::tr("←  Focus left"),
                 "H",
                 "focus_left_right",
                 Some(|this, w, cx| this.focus_left(&FocusLeft, w, cx)),
             ),
             (
                 "tutorial-nav-down",
-                "↓  Strip below",
+                crate::i18n::tr("↓  Strip below"),
                 "J",
                 "focus_up_down",
                 Some(|this, w, cx| this.focus_down(&FocusDown, w, cx)),
             ),
             (
                 "tutorial-nav-up",
-                "↑  Strip above",
+                crate::i18n::tr("↑  Strip above"),
                 "K",
                 "focus_up_down",
                 Some(|this, w, cx| this.focus_up(&FocusUp, w, cx)),
             ),
             (
                 "tutorial-nav-right",
-                "→  Focus right",
+                crate::i18n::tr("→  Focus right"),
                 "L",
                 "focus_left_right",
                 Some(|this, w, cx| this.focus_right(&FocusRight, w, cx)),
             ),
             (
                 "tutorial-new",
-                "New session",
+                crate::i18n::tr("New session"),
                 "Enter",
                 "new_panel",
                 Some(|this, w, cx| this.new_panel(&NewPanel, w, cx)),
             ),
             (
                 "tutorial-close",
-                "Close panel",
+                crate::i18n::tr("Close panel"),
                 "Q",
                 "close_panel",
                 Some(|this, w, cx| this.close_panel(&ClosePanel, w, cx)),
             ),
             (
                 "tutorial-move-left",
-                "←  Move left",
+                crate::i18n::tr("←  Move left"),
                 "Shift H",
                 "move_panel",
                 Some(|this, w, cx| this.move_panel_left(&MovePanelLeft, w, cx)),
             ),
             (
                 "tutorial-move-down",
-                "↓  Move down",
+                crate::i18n::tr("↓  Move down"),
                 "Shift J",
                 "move_panel_strip",
                 Some(|this, w, cx| this.move_panel_down(&MovePanelDown, w, cx)),
             ),
             (
                 "tutorial-move-up",
-                "↑  Move up",
+                crate::i18n::tr("↑  Move up"),
                 "Shift K",
                 "move_panel_strip",
                 Some(|this, w, cx| this.move_panel_up(&MovePanelUp, w, cx)),
             ),
             (
                 "tutorial-move-right",
-                "→  Move right",
+                crate::i18n::tr("→  Move right"),
                 "Shift L",
                 "move_panel",
                 Some(|this, w, cx| this.move_panel_right(&MovePanelRight, w, cx)),
             ),
             (
                 "tutorial-width-presets",
-                "Panel width",
+                crate::i18n::tr("Panel width"),
                 "1 2 3 4",
                 "width_presets",
                 None,
             ),
             (
                 "tutorial-resize",
-                "Cycle width",
+                crate::i18n::tr("Cycle width"),
                 "R",
                 "cycle_width",
                 Some(|this, w, cx| this.cycle_width(&CycleWidth, w, cx)),
             ),
             (
                 "tutorial-maximize",
-                "Full width / restore",
+                crate::i18n::tr("Full width / restore"),
                 "F",
                 "maximize",
                 Some(|this, w, cx| this.maximize_width(&MaximizeWidth, w, cx)),
@@ -276,8 +276,9 @@ impl Workspace {
                             .mb_2()
                             .text_size(px(10.0))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child(format!(
-                                "Hold {modifier}, then press a key. Or click a row."
+                            .child(crate::i18n::tr_fmt(
+                                "Hold {}, then press a key. Or click a row.",
+                                &[modifier],
                             )),
                     )
                     .children(rows),
