@@ -5,6 +5,7 @@
 //! a byte of it can reach an installation.
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
+use jcode_desktop_i18n::{tr, tr_fmt};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -56,16 +57,17 @@ pub fn download(
     let response = client
         .get(url)
         .send()
-        .with_context(|| format!("Downloading {url}"))?
+        .with_context(|| tr_fmt("Downloading {}", &[url]))?
         .error_for_status()
-        .with_context(|| format!("Download failed: {url}"))?;
+        .with_context(|| tr_fmt("Download failed: {}", &[url]))?;
     ensure!(
         response.content_length().is_none_or(|size| size <= limit),
-        "Download exceeds safety size limit"
+        "{}",
+        tr("Download exceeds safety size limit")
     );
     let size = std::io::copy(&mut response.take(limit + 1), writer)
-        .context("Reading release download (network timeout or incomplete response)")?;
-    ensure!(size <= limit, "Download exceeds safety size limit");
+        .context(tr("Reading release download (network timeout or incomplete response)"))?;
+    ensure!(size <= limit, "{}", tr("Download exceeds safety size limit"));
     Ok(())
 }
 
@@ -74,21 +76,22 @@ pub fn checksum(manifest: &str, asset: &str) -> Result<String> {
     for line in manifest.lines().filter(|line| !line.trim().is_empty()) {
         let split = line
             .find(char::is_whitespace)
-            .context("Malformed SHA256SUMS entry")?;
+            .context(tr("Malformed SHA256SUMS entry"))?;
         let (hash, name) = line.split_at(split);
         ensure!(
             hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "Invalid SHA256SUMS digest"
+            "{}",
+            tr("Invalid SHA256SUMS digest")
         );
         // Historical published sums contain build-machine absolute paths. Only
         // compare basenames, never use checksum paths for filesystem access.
         let normalized = name.trim().trim_start_matches('*').replace('\\', "/");
         if normalized.rsplit('/').next() == Some(asset) {
-            ensure!(found.is_none(), "Duplicate archive checksum");
+            ensure!(found.is_none(), "{}", tr("Duplicate archive checksum"));
             found = Some(hash.to_ascii_lowercase());
         }
     }
-    found.context("Archive is missing from SHA256SUMS")
+    found.context(tr("Archive is missing from SHA256SUMS"))
 }
 
 pub fn verify(file: &mut File, expected: &str) -> Result<()> {
@@ -104,7 +107,8 @@ pub fn verify(file: &mut File, expected: &str) -> Result<()> {
     }
     ensure!(
         format!("{:x}", hash.finalize()) == expected,
-        "Desktop archive SHA-256 mismatch. Nothing was installed"
+        "{}",
+        tr("Desktop archive SHA-256 mismatch. Nothing was installed")
     );
     file.seek(SeekFrom::Start(0))?;
     Ok(())
@@ -155,7 +159,7 @@ pub fn extract_tar(
     let mut seen = HashSet::new();
     let mut root_seen = false;
     let mut total = 0u64;
-    for entry in archive.entries().context("Reading desktop archive")? {
+    for entry in archive.entries().context(tr("Reading desktop archive"))? {
         let mut entry = entry?;
         // Compare the raw bytes: Path components normalize './', but no
         // alternate spelling, traversal, absolute path, or nested file is allowed.
@@ -163,7 +167,8 @@ pub fn extract_tar(
         if raw == archive_root.as_bytes() || raw == format!("{archive_root}/").as_bytes() {
             ensure!(
                 entry.header().entry_type().is_dir() && !root_seen,
-                "Invalid or duplicate archive root"
+                "{}",
+                tr("Invalid or duplicate archive root")
             );
             root_seen = true;
             continue;
@@ -171,28 +176,32 @@ pub fn extract_tar(
         let name = expected
             .iter()
             .find(|name| raw == format!("{archive_root}/{name}").as_bytes())
-            .context("Archive contains an unexpected path")?;
+            .context(tr("Archive contains an unexpected path"))?;
         ensure!(
             entry.header().entry_type().is_file(),
-            "Archive links and special files are forbidden"
+            "{}",
+            tr("Archive links and special files are forbidden")
         );
-        ensure!(seen.insert(*name), "Archive contains duplicate files");
+        ensure!(seen.insert(*name), "{}", tr("Archive contains duplicate files"));
         let size = entry.size();
-        total = total.checked_add(size).context("Archive size overflow")?;
+        total = total.checked_add(size).context(tr("Archive size overflow"))?;
         ensure!(
             size > 0 && total <= MAX_EXTRACTED,
-            "Archive file size exceeds safety limits or is empty"
+            "{}",
+            tr("Archive file size exceeds safety limits or is empty")
         );
         let mut output = create(destination, name)?;
         ensure!(
             std::io::copy(&mut entry, &mut output)? == size,
-            "Truncated archive file"
+            "{}",
+            tr("Truncated archive file")
         );
         finish(output, name)?;
     }
     ensure!(
         seen.len() == expected.len(),
-        "Desktop archive is missing required files"
+        "{}",
+        tr("Desktop archive is missing required files")
     );
     // Consume the decoder to validate the gzip trailer/CRC even when tar stops
     // at its end marker. Bound padding to prevent decompression bombs.
@@ -201,7 +210,7 @@ pub fn extract_tar(
         &mut decoder.by_ref().take(1024 * 1024 + 1),
         &mut std::io::sink(),
     )?;
-    ensure!(trailing <= 1024 * 1024, "Excessive archive padding");
+    ensure!(trailing <= 1024 * 1024, "{}", tr("Excessive archive padding"));
     Ok(())
 }
 
@@ -211,7 +220,7 @@ pub fn extract_zip(
     archive_root: &str,
     expected: &[&'static str],
 ) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(file).context("Reading desktop archive")?;
+    let mut archive = zip::ZipArchive::new(file).context(tr("Reading desktop archive"))?;
     let mut seen = HashSet::new();
     let mut total = 0u64;
     for index in 0..archive.len() {
@@ -222,34 +231,38 @@ pub fn extract_zip(
         if entry.is_dir() {
             ensure!(
                 raw == format!("{archive_root}/"),
-                "Archive contains an unexpected directory"
+                "{}",
+                tr("Archive contains an unexpected directory")
             );
             continue;
         }
         let name = expected
             .iter()
             .find(|name| raw == format!("{archive_root}/{name}"))
-            .context("Archive contains an unexpected path")?;
+            .context(tr("Archive contains an unexpected path"))?;
         ensure!(
             !entry.is_symlink() && entry.is_file(),
-            "Archive links and special files are forbidden"
+            "{}",
+            tr("Archive links and special files are forbidden")
         );
-        ensure!(seen.insert(*name), "Archive contains duplicate files");
+        ensure!(seen.insert(*name), "{}", tr("Archive contains duplicate files"));
         let size = entry.size();
-        total = total.checked_add(size).context("Archive size overflow")?;
+        total = total.checked_add(size).context(tr("Archive size overflow"))?;
         ensure!(
             size > 0 && total <= MAX_EXTRACTED,
-            "Archive file size exceeds safety limits or is empty"
+            "{}",
+            tr("Archive file size exceeds safety limits or is empty")
         );
         let mut output = create(destination, name)?;
         // The zip reader validates each entry's CRC once it is fully read.
         let copied = std::io::copy(&mut (&mut entry).take(size + 1), &mut output)?;
-        ensure!(copied == size, "Truncated or oversized archive file");
+        ensure!(copied == size, "{}", tr("Truncated or oversized archive file"));
         finish(output, name)?;
     }
     ensure!(
         seen.len() == expected.len(),
-        "Desktop archive is missing required files"
+        "{}",
+        tr("Desktop archive is missing required files")
     );
     Ok(())
 }

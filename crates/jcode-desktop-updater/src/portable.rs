@@ -6,6 +6,7 @@
 //! removed by a later launch. A failure part way through renames every file
 //! back, leaving the previous version intact.
 use anyhow::{Context, Result, bail, ensure};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use semver::Version;
 use std::{
     fs,
@@ -35,28 +36,36 @@ impl Portable {
         let name = executable
             .file_name()
             .and_then(|name| name.to_str())
-            .context("Unexpected desktop executable name")?;
+            .context(tr("Unexpected desktop executable name"))?;
         let name = original_name(name).unwrap_or(name);
         ensure!(
             name.eq_ignore_ascii_case(target.executable()),
-            "Not a packaged desktop executable"
+            "{}",
+            tr("Not a packaged desktop executable")
         );
         let dir = executable
             .parent()
-            .context("The desktop executable has no directory")?
+            .context(tr("The desktop executable has no directory"))?
             .to_path_buf();
         // A portable bundle carries every published file. A system package
         // spreads them across /usr/bin and /usr/share instead.
         for name in archive::files(target) {
             ensure!(
                 dir.join(name).is_file(),
-                "Not an extracted desktop package (missing {name})"
+                "{}",
+                tr_fmt(
+                    "Not an extracted desktop package (missing {})",
+                    &[name]
+                )
             );
         }
         ensure!(
             writable(&dir),
-            "Jcode Desktop's folder {} is not writable. Move the Jcode folder somewhere you own, then update again",
-            dir.display()
+            "{}",
+            tr_fmt(
+                "Jcode Desktop's folder {} is not writable. Move the Jcode folder somewhere you own, then update again",
+                &[&dir.display().to_string()]
+            )
         );
         Ok(Self { dir })
     }
@@ -93,10 +102,10 @@ impl Portable {
                 let live = self.dir.join(name);
                 let aside = self.dir.join(format!("{name}{OLD_INFIX}{token}"));
                 fs::rename(&live, &aside)
-                    .with_context(|| format!("Setting aside {}", live.display()))?;
+                    .with_context(|| tr_fmt("Setting aside {}", &[&live.display().to_string()]))?;
                 moved.push((aside, live.clone()));
                 fs::rename(staged.join(name), &live)
-                    .with_context(|| format!("Installing {}", live.display()))?;
+                    .with_context(|| tr_fmt("Installing {}", &[&live.display().to_string()]))?;
                 placed.push(live);
             }
             Ok(())
@@ -113,10 +122,14 @@ impl Portable {
             }
             if !restored {
                 bail!(
-                    "{error:#}. Some files could not be restored. Reinstall Jcode Desktop from https://jcode.sh/desktop"
+                    "{}",
+                    tr_fmt(
+                        "{}. Some files could not be restored. Reinstall Jcode Desktop from https://jcode.sh/desktop",
+                        &[&format!("{error:#}")]
+                    )
                 );
             }
-            return Err(error.context("The previous version was kept"));
+            return Err(error.context(tr("The previous version was kept")));
         }
         let _ = fs::write(self.dir.join(VERSION_FILE), format!("{version}\n"));
         Ok(())

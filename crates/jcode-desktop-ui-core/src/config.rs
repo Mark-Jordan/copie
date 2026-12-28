@@ -370,7 +370,7 @@ impl DisplayConfig {
             "on" | "true" => Ok(true),
             "off" | "false" => Ok(false),
             "toggle" => Ok(!current),
-            _ => Err("Expected on, off, or toggle.".to_string()),
+            _ => Err(crate::i18n::tr("Expected on, off, or toggle.").to_string()),
         };
         match key {
             "alignment" => {
@@ -378,7 +378,9 @@ impl DisplayConfig {
                     "left" => TextAlignment::Left,
                     "center" => TextAlignment::Center,
                     "right" => TextAlignment::Right,
-                    _ => return Err("Expected left, center, or right.".into()),
+                    _ => {
+                        return Err(crate::i18n::tr("Expected left, center, or right.").into());
+                    }
                 }
             }
             "thinking_display" => {
@@ -386,7 +388,9 @@ impl DisplayConfig {
                     "off" => ThinkingDisplay::Off,
                     "full" => ThinkingDisplay::Full,
                     "current" => ThinkingDisplay::Current,
-                    _ => return Err("Expected off, full, or current.".into()),
+                    _ => {
+                        return Err(crate::i18n::tr("Expected off, full, or current.").into());
+                    }
                 }
             }
             "diff_display" => {
@@ -403,7 +407,12 @@ impl DisplayConfig {
                     "full" => DiffDisplay::Full,
                     "pinned" => DiffDisplay::Pinned,
                     "file" => DiffDisplay::File,
-                    _ => return Err("Expected off, inline, full, pinned, or file.".into()),
+                    _ => {
+                        return Err(
+                            crate::i18n::tr("Expected off, inline, full, pinned, or file.")
+                                .into(),
+                        );
+                    }
                 }
             }
             "compact_notifications" => {
@@ -415,7 +424,9 @@ impl DisplayConfig {
             "tool_call_details" => next.tool_call_details = boolean(self.tool_call_details)?,
             "debug_visual" => next.debug_visual = boolean(self.debug_visual)?,
             "screenshot_mode" => next.screenshot_mode = boolean(self.screenshot_mode)?,
-            _ => return Err("Unknown Desktop display setting.".into()),
+            _ => {
+                return Err(crate::i18n::tr("Unknown Desktop display setting.").into());
+            }
         }
         Ok(next)
     }
@@ -450,7 +461,12 @@ pub fn set_display(key: &str, value: &str) -> Result<DisplayConfig, String> {
             key,
             &values[key].to_string(),
         )
-        .map_err(|error| format!("Could not save Desktop display setting: {error}"))?;
+        .map_err(|error| {
+            crate::i18n::tr_fmt(
+                "Could not save Desktop display setting: {}",
+                &[&error.to_string()],
+            )
+        })?;
     }
     *state = next.clone();
     Ok(next)

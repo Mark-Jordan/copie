@@ -90,7 +90,10 @@ fn run(requested: bool) {
         Err(jcode_desktop_updater::Failure {
             stage: "panic",
             kind: None,
-            error: anyhow::anyhow!("the updater unexpectedly stopped"),
+            error: anyhow::anyhow!(
+                "{}",
+                crate::i18n::tr("the updater unexpectedly stopped")
+            ),
         })
     });
     crate::update_entry::report(crate::update_entry::RELEASE_VERSION, &result);
@@ -98,7 +101,10 @@ fn run(requested: bool) {
         Ok(jcode_desktop_updater::Outcome::UpToDate { version }) => {
             if requested {
                 UpdateState::Finished {
-                    message: format!("Jcode Desktop {version} is up to date."),
+                    message: crate::i18n::tr_fmt(
+                        "Jcode Desktop {} is up to date.",
+                        &[&version.to_string()]
+                    ),
                 }
             } else {
                 UpdateState::Idle
@@ -115,7 +121,10 @@ fn run(requested: bool) {
         // Background failures stay quiet and retry later. A requested update
         // explains what went wrong.
         Err(failure) if requested => UpdateState::Failed {
-            message: format!("Jcode Desktop update failed: {failure}. Run /update to retry."),
+            message: crate::i18n::tr_fmt(
+                "Jcode Desktop update failed: {}. Run /update to retry.",
+                &[&failure.to_string()]
+            ),
         },
         Err(failure) => {
             eprintln!(
@@ -142,8 +151,9 @@ pub(super) fn install_now() -> bool {
         Ok(()) => true,
         Err(error) => {
             set(UpdateState::Failed {
-                message: format!(
-                    "Could not restart into the update ({error}). Quit and reopen Jcode Desktop to use it."
+                message: crate::i18n::tr_fmt(
+                    "Could not restart into the update ({}). Quit and reopen Jcode Desktop to use it.",
+                    &[&error.to_string()]
                 ),
             });
             false

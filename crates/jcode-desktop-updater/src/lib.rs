@@ -16,6 +16,7 @@
 
 #![deny(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use semver::Version;
 use std::{
     fs::{self, File},
@@ -128,7 +129,7 @@ pub fn is_source_build(executable: &Path) -> bool {
 }
 
 fn current_executable() -> Result<PathBuf> {
-    let executable = std::env::current_exe().context("Locating the running desktop")?;
+    let executable = std::env::current_exe().context(tr("Locating the running desktop"))?;
     // A Linux image replaced in place reports "<path> (deleted)".
     if !executable.exists()
         && let Some(path) = executable
@@ -195,7 +196,8 @@ pub fn update(running: &Version, progress: &mut dyn FnMut(Progress)) -> Result<O
 fn ensure_not_source(executable: &Path) -> Result<()> {
     ensure!(
         !is_source_build(executable),
-        "This is a source build. Rebuild the checkout instead of updating it"
+        "{}",
+        tr("This is a source build. Rebuild the checkout instead of updating it")
     );
     Ok(())
 }
@@ -245,31 +247,31 @@ pub(crate) fn install_with(
     downloading(latest);
     let staging = install.staging_parent();
     fs::create_dir_all(&staging)
-        .context("Creating the update staging directory")
+        .context(tr("Creating the update staging directory"))
         .stage("stage", kind)?;
     let stage = tempfile::Builder::new()
         .prefix(".jcode-update-")
         .tempdir_in(&staging)
-        .context("The install directory is not writable")
+        .context(tr("The install directory is not writable"))
         .stage("stage", kind)?;
     let (archive_root, asset) = environment.target.archive_names(latest);
     let mut sums = Vec::new();
     fetch(environment.target.checksum_manifest, &mut sums).stage("download", kind)?;
     let expected = archive::checksum(
         std::str::from_utf8(&sums)
-            .context("Non-UTF8 checksum manifest")
+            .context(tr("Non-UTF8 checksum manifest"))
             .stage("verify", kind)?,
         &asset,
     )
     .stage("verify", kind)?;
     let mut file = tempfile::tempfile_in(stage.path())
-        .context("Creating the download file")
+        .context(tr("Creating the download file"))
         .stage("stage", kind)?;
     fetch(&asset, &mut file).stage("download", kind)?;
     archive::verify(&mut file, &expected).stage("verify", kind)?;
     let content = stage.path().join("content");
     fs::create_dir(&content)
-        .context("Creating staged bundle")
+        .context(tr("Creating staged bundle"))
         .stage("stage", kind)?;
     archive::extract(&environment.target, file, &content, &archive_root).stage("extract", kind)?;
     if environment.smoke_test {
@@ -297,7 +299,7 @@ fn smoke_test(executable: &Path, version: &Version) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("The downloaded desktop could not start")?;
+        .context(tr("The downloaded desktop could not start"))?;
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if child.try_wait()?.is_some() {
@@ -305,7 +307,7 @@ fn smoke_test(executable: &Path, version: &Version) -> Result<()> {
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            bail!("The downloaded desktop did not report its version within 60s");
+            bail!("{}", tr("The downloaded desktop did not report its version within 60s"));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -313,8 +315,11 @@ fn smoke_test(executable: &Path, version: &Version) -> Result<()> {
     let text = String::from_utf8_lossy(&output.stdout);
     ensure!(
         output.status.success() && text.contains(&version.to_string()),
-        "The downloaded desktop reported an unexpected version: {}",
-        text.trim()
+        "{}",
+        tr_fmt(
+            "The downloaded desktop reported an unexpected version: {}",
+            &[text.trim()]
+        )
     );
     Ok(())
 }
@@ -370,7 +375,7 @@ impl Install {
             .create(true)
             .truncate(false)
             .open(&path)
-            .context("Opening the update lock")?;
+            .context(tr("Opening the update lock"))?;
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             match file.try_lock() {
@@ -379,7 +384,7 @@ impl Install {
                     std::thread::sleep(Duration::from_millis(250))
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
-                    bail!("Another desktop update is still in progress")
+                    bail!("{}", tr("Another desktop update is still in progress"))
                 }
                 Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
             }

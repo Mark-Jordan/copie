@@ -6,6 +6,7 @@
 //! adopted: the first update installs a managed copy, and launching the system
 //! copy redirects to the newest managed version while it is newer.
 use anyhow::{Context, Result, ensure};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use semver::Version;
 use std::{
     fs::{self, File},
@@ -36,26 +37,37 @@ fn launcher_of(home: &Path) -> PathBuf {
 /// Owned by this user and not writable by anyone else. Group write is allowed
 /// only for this user's own group, the default with per-user private groups.
 fn secure_directory(path: &Path) -> Result<()> {
-    let metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("Inspecting managed directory {}", path.display()))?;
+    let metadata = fs::symlink_metadata(path).with_context(|| {
+        tr_fmt(
+            "Inspecting managed directory {}",
+            &[&path.display().to_string()]
+        )
+    })?;
     ensure!(
         metadata.is_dir() && !metadata.file_type().is_symlink(),
-        "Managed directory must not be a symlink: {}",
-        path.display()
+        "{}",
+        tr_fmt(
+            "Managed directory must not be a symlink: {}",
+            &[&path.display().to_string()]
+        )
     );
     let (uid, gid) = (jcode_desktop_sys::geteuid(), jcode_desktop_sys::getegid());
     let mode = metadata.mode();
     ensure!(
         metadata.uid() == uid && mode & 0o002 == 0 && (mode & 0o020 == 0 || metadata.gid() == gid),
-        "Managed directory must be owned by this user and not writable by others: {}",
-        path.display()
+        "{}",
+        tr_fmt(
+            "Managed directory must be owned by this user and not writable by others: {}",
+            &[&path.display().to_string()]
+        )
     );
     Ok(())
 }
 
 fn ensure_directory(path: &Path) -> Result<()> {
     if !path.exists() {
-        fs::create_dir_all(path).with_context(|| format!("Creating {}", path.display()))?;
+        fs::create_dir_all(path)
+            .with_context(|| tr_fmt("Creating {}", &[&path.display().to_string()]))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
     secure_directory(path)
@@ -93,18 +105,20 @@ impl Managed {
         };
         ensure!(
             root_real == root,
-            "The managed install directory must not be reached through a symlink"
+            "{}",
+            tr("The managed install directory must not be reached through a symlink")
         );
         let components: Vec<_> = relative.components().collect();
         ensure!(
             components.len() == 2 && components[1].as_os_str() == EXECUTABLE,
-            "Executable is not in a managed version directory"
+            "{}",
+            tr("Executable is not in a managed version directory")
         );
         parse_version(
             components[0]
                 .as_os_str()
                 .to_str()
-                .context("Non-UTF8 version directory")?,
+                .context(tr("Non-UTF8 version directory"))?,
         )?;
         for directory in [Path::new(""), Path::new(".local"), Path::new(".local/opt")] {
             secure_directory(&home.join(directory))?;
@@ -119,7 +133,7 @@ impl Managed {
 
     /// Prepare a managed install for a copy that cannot update in place.
     pub fn adopt(home: &Path) -> Result<Self> {
-        let home = fs::canonicalize(home).context("Resolving home directory")?;
+        let home = fs::canonicalize(home).context(tr("Resolving home directory"))?;
         secure_directory(&home)?;
         let root = root_of(&home);
         ensure_directory(&home.join(".local"))?;
@@ -151,7 +165,7 @@ impl Managed {
         let newest = versions(&self.root)
             .into_iter()
             .next()
-            .context("No managed desktop version is installed")?;
+            .context(tr("No managed desktop version is installed"))?;
         Ok(self.root.join(newest.to_string()).join(EXECUTABLE))
     }
 
@@ -182,9 +196,9 @@ impl Managed {
         // version, even when another process creates it concurrently.
         if let Err(error) = jcode_desktop_sys::rename_noreplace(staged, &destination) {
             return Err(error).with_context(|| {
-                format!(
+                tr_fmt(
                     "Could not install {} without replacing existing files",
-                    destination.display()
+                    &[&destination.display().to_string()]
                 )
             });
         }
@@ -203,7 +217,7 @@ impl Managed {
         let bin = self
             .launcher
             .parent()
-            .context("Launcher has no directory")?;
+            .context(tr("Launcher has no directory"))?;
         ensure_directory(bin)?;
         let switch = tempfile::Builder::new()
             .prefix(".jcode-desktop-switch-")

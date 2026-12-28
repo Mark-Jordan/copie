@@ -4343,6 +4343,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "flate2",
+ "jcode-desktop-i18n",
  "jcode-desktop-sys",
  "reqwest 0.12.28",
  "semver",

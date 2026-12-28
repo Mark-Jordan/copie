@@ -12,6 +12,7 @@ description = "Jcode Desktop's self-updater for Linux, FreeBSD and Windows packa
 path = "src/lib.rs"
 
 [dependencies]
+jcode-desktop-i18n.workspace = true
 jcode-desktop-sys.workspace = true
 anyhow = "1"
 flate2 = "1"

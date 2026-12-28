@@ -1,5 +1,6 @@
 //! Read-only public release metadata and platform release assets.
 use anyhow::{Context, Result, bail, ensure};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use semver::Version;
 use std::{io::Read, time::Duration};
 
@@ -11,10 +12,11 @@ pub fn parse_version(text: &str) -> Result<Version> {
         .strip_prefix("desktop-v")
         .or_else(|| text.strip_prefix('v'))
         .unwrap_or(text);
-    let version = Version::parse(text).context("Invalid desktop release version")?;
+    let version = Version::parse(text).context(tr("Invalid desktop release version"))?;
     ensure!(
         version.build.is_empty(),
-        "Desktop release versions with build metadata are not supported"
+        "{}",
+        tr("Desktop release versions with build metadata are not supported")
     );
     Ok(version)
 }
@@ -26,17 +28,19 @@ pub fn is_newer(latest: &Version, running: &Version) -> bool {
 
 fn parse_metadata(bytes: &[u8]) -> Result<Version> {
     let metadata: serde_json::Value =
-        serde_json::from_slice(bytes).context("Invalid public latest desktop release metadata")?;
+        serde_json::from_slice(bytes)
+            .context(tr("Invalid public latest desktop release metadata"))?;
     let tag = metadata["tag_name"]
         .as_str()
-        .context("Latest release metadata has no tag_name")?;
+        .context(tr("Latest release metadata has no tag_name"))?;
     let version = parse_version(
         tag.strip_prefix("desktop-v")
-            .context("Unexpected desktop release tag")?,
+            .context(tr("Unexpected desktop release tag"))?,
     )?;
     ensure!(
         tag == format!("desktop-v{version}"),
-        "Noncanonical desktop release tag"
+        "{}",
+        tr("Noncanonical desktop release tag")
     );
     Ok(version)
 }
@@ -64,22 +68,24 @@ fn fetch(client: &reqwest::blocking::Client, url: &str) -> Result<Version> {
     let response = client
         .get(url)
         .send()
-        .context("Checking latest desktop release")?
+        .context(tr("Checking latest desktop release"))?
         .error_for_status()
-        .context("Latest desktop release request failed")?;
+        .context(tr("Latest desktop release request failed"))?;
     const LIMIT: u64 = 1024 * 1024;
     ensure!(
         response.content_length().is_none_or(|size| size <= LIMIT),
-        "Release metadata exceeds safety size limit"
+        "{}",
+        tr("Release metadata exceeds safety size limit")
     );
     let mut bytes = Vec::new();
     response
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)
-        .context("Reading latest desktop release")?;
+        .context(tr("Reading latest desktop release"))?;
     ensure!(
         bytes.len() as u64 <= LIMIT,
-        "Release metadata exceeds safety size limit"
+        "{}",
+        tr("Release metadata exceeds safety size limit")
     );
     parse_metadata(&bytes)
 }
@@ -106,7 +112,11 @@ impl Target {
             ("windows", "x86_64") => ("windows", "x86_64", "SHA256SUMS-windows", true),
             ("windows", "aarch64") => ("windows", "aarch64", "SHA256SUMS-windows-aarch64", true),
             _ => bail!(
-                "Automatic desktop updates do not support {os} (unsupported architecture: {architecture})"
+                "{}",
+                tr_fmt(
+                    "Automatic desktop updates do not support {} (unsupported architecture: {})",
+                    &[os, architecture]
+                )
             ),
         };
         Ok(Self {
