@@ -1485,4 +1485,146 @@ mod tests {
             std::env::remove_var("PI_GUI_CONFIG");
         }
     }
+
+    /// Opt-in end-to-end check: with Swarm mode on and Subagents off, a real
+    /// parent session starts two workers with one swarm call and receives both
+    /// results. Run with:
+    /// `cargo test -p jcode-desktop-harness live_swarm_roundtrip -- --ignored --nocapture`
+    #[test]
+    #[ignore = "requires a local pi install and model credentials"]
+    #[allow(unsafe_code)]
+    fn live_swarm_roundtrip() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = temp.path().join("config.toml");
+        std::fs::write(&config, "[agents]\nsubagents = false\nswarm = true\n").unwrap();
+        // SAFETY: this ignored test runs alone against a dedicated temp config.
+        unsafe {
+            std::env::set_var("PI_GUI_CONFIG", &config);
+        }
+        let workdir = temp.path().join("work");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let bridge = spawn(None);
+        let mut updates = Vec::new();
+        wait_for(&bridge, &mut updates, Duration::from_secs(15), |updates| {
+            updates.iter().any(|u| matches!(u, Update::Connected))
+        });
+        assert!(
+            updates.iter().any(|u| matches!(u, Update::Connected)),
+            "bridge did not connect"
+        );
+        bridge.send(Command::CreateSession {
+            working_dir: Some(workdir.to_string_lossy().into_owned()),
+            request_id: Some("startup://draft/swarm-live".into()),
+        });
+        wait_for(&bridge, &mut updates, Duration::from_secs(40), |updates| {
+            updates
+                .iter()
+                .any(|u| matches!(u, Update::SessionCreated { .. }))
+        });
+        let session_id = updates
+            .iter()
+            .find_map(|u| match u {
+                Update::SessionCreated { session, .. } => Some(session.session_id.clone()),
+                _ => None,
+            })
+            .expect("session created");
+        wait_for(&bridge, &mut updates, Duration::from_secs(20), |updates| {
+            updates.iter().any(|u| {
+                matches!(u, Update::History { session_id: id, .. } if id == &session_id)
+            })
+        });
+        bridge.send(Command::Send {
+            session_id: session_id.clone(),
+            client_id: Some("c1".into()),
+            content: "Call the swarm tool exactly once with tasks: label \"alpha\" task \"Reply with exactly ALPHA_OK and stop.\" and label \"beta\" task \"Reply with exactly BETA_OK and stop.\" Then reply with exactly PARENT_OK and stop. Do not call any other tools.".into(),
+            images: Vec::new(),
+        });
+
+        let mut children = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while Instant::now() < deadline {
+            updates.extend(bridge.drain());
+            children = subagents::all_records()
+                .into_iter()
+                .filter(|record| record.parent_session_id == session_id)
+                .collect();
+            let alpha = children.iter().find(|record| record.label == "alpha");
+            let beta = children.iter().find(|record| record.label == "beta");
+            let alpha_done = alpha.is_some_and(|record| {
+                record.status != "running" && record.last_output.contains("ALPHA_OK")
+            });
+            let beta_done = beta.is_some_and(|record| {
+                record.status != "running" && record.last_output.contains("BETA_OK")
+            });
+            let reports = updates
+                .iter()
+                .filter_map(|u| match u {
+                    Update::Event {
+                        event: ApiEvent::PeerUserMessage { content, .. },
+                        ..
+                    } => Some(content.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if alpha_done
+                && beta_done
+                && reports.iter().any(|content| content.contains("ALPHA_OK"))
+                && reports.iter().any(|content| content.contains("BETA_OK"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for record in &children {
+            eprintln!(
+                "swarm worker: id={} label={} status={} output={:?}",
+                record.session_id, record.label, record.status, record.last_output
+            );
+        }
+        let alpha = children
+            .iter()
+            .find(|record| record.label == "alpha")
+            .expect("swarm never started the alpha worker");
+        let beta = children
+            .iter()
+            .find(|record| record.label == "beta")
+            .expect("swarm never started the beta worker");
+        let reports = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Event {
+                    event: ApiEvent::PeerUserMessage { content, .. },
+                    ..
+                } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        eprintln!("parent reports: {reports:#?}");
+        assert_eq!(alpha.status, "done");
+        assert_eq!(beta.status, "done");
+        assert!(alpha.last_output.contains("ALPHA_OK"));
+        assert!(beta.last_output.contains("BETA_OK"));
+        assert!(
+            reports.iter().any(|content| content.contains("ALPHA_OK")),
+            "parent did not receive the alpha result: {reports:?}"
+        );
+        assert!(
+            reports.iter().any(|content| content.contains("BETA_OK")),
+            "parent did not receive the beta result: {reports:?}"
+        );
+        for record in [alpha, beta] {
+            let file = record.session_file.clone().expect("worker session file");
+            let header = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                header.lines().next().unwrap_or_default().contains("parentSession"),
+                "swarm worker session header must point at its parent"
+            );
+        }
+        bridge.send(Command::Unwatch {
+            session_id: session_id.clone(),
+        });
+        unsafe {
+            std::env::remove_var("PI_GUI_CONFIG");
+        }
+    }
 }

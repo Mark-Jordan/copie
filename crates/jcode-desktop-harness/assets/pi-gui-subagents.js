@@ -1,16 +1,18 @@
 // Built-in pi-gui subagent bridge extension.
 //
 // Loaded into every pi process started by pi-gui. Tools stay inactive until
-// the user enables Subagents in Settings; child sessions additionally receive
-// subagent_report so they can talk back to their parent at any time.
+// the user enables Subagents or Swarm in Settings; child sessions additionally
+// receive subagent_report so they can talk back to their parent at any time.
 
 const CONTROL_PORT = process.env.PI_GUI_CONTROL_PORT || "";
 const CONTROL_TOKEN = process.env.PI_GUI_CONTROL_TOKEN || "";
 const PARENT_SESSION_ID = process.env.PI_GUI_PARENT_SESSION_ID || "";
 const AGENT_LABEL = process.env.PI_GUI_AGENT_LABEL || "";
+const SWARM_MAX_TASKS = 8;
 
 const TOOL_NAMES = [
   "subagent",
+  "swarm",
   "subagent_send",
   "subagent_status",
   "subagent_abort",
@@ -86,10 +88,14 @@ export default function piGuiSubagents(pi) {
     }
     const active = new Set(pi.getActiveTools());
     for (const name of TOOL_NAMES) active.delete(name);
+    const management = ["subagent_send", "subagent_status", "subagent_abort"];
     if (config.subagents) {
-      for (const name of ["subagent", "subagent_send", "subagent_status", "subagent_abort"]) {
-        active.add(name);
-      }
+      active.add("subagent");
+      for (const name of management) active.add(name);
+    }
+    if (config.swarm) {
+      active.add("swarm");
+      for (const name of management) active.add(name);
     }
     if (PARENT_SESSION_ID) active.add("subagent_report");
     pi.setActiveTools(Array.from(active));
@@ -202,6 +208,126 @@ export default function piGuiSubagents(pi) {
           },
         ],
         details: result,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "swarm",
+    label: "Swarm",
+    description:
+      "Start several background subagent sessions at once under this session. Each task runs in its own pi session, appears under this session in the pi-gui sidebar, and reports back when it finishes. Use subagent_send, subagent_status, and subagent_abort with the returned session ids to coordinate them.",
+    promptSnippet:
+      "Start multiple parallel subagent sessions at once; returns their session ids",
+    promptGuidelines: [
+      "Use swarm to delegate several independent tasks in parallel. Each task becomes a visible child pi session.",
+      "After swarm starts, use subagent_status to check progress and subagent_send to steer individual workers. They report back automatically.",
+    ],
+    parameters: {
+      type: "object",
+      properties: {
+        tasks: {
+          type: "array",
+          description: "Tasks to run in parallel. Each task gets its own child pi session.",
+          minItems: 1,
+          maxItems: SWARM_MAX_TASKS,
+          items: {
+            type: "object",
+            properties: {
+              task: {
+                type: "string",
+                description: "Complete, self-contained task instructions for this worker.",
+              },
+              label: {
+                type: "string",
+                description: "Short label shown in the sidebar for this worker.",
+              },
+            },
+            required: ["task"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["tasks"],
+      additionalProperties: false,
+    },
+    defaultActive: false,
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      const session = currentSession(ctx);
+      if (!session.file) {
+        throw new Error("This session has no file, so it cannot own swarm sessions.");
+      }
+      const rawTasks = Array.isArray(params.tasks) ? params.tasks : [];
+      if (rawTasks.length === 0) {
+        throw new Error("swarm requires at least one task.");
+      }
+      if (rawTasks.length > SWARM_MAX_TASKS) {
+        throw new Error(`swarm supports at most ${SWARM_MAX_TASKS} tasks per call.`);
+      }
+      const tasks = rawTasks.map((item, index) => {
+        const value = typeof item === "string" ? { task: item } : item || {};
+        const task = String(value.task || "").trim();
+        if (!task) {
+          throw new Error(`swarm task ${index + 1} is missing task text.`);
+        }
+        const label = value.label ? String(value.label).trim() : undefined;
+        return { task, label: label || undefined };
+      });
+      const settled = await Promise.allSettled(
+        tasks.map((task) =>
+          control(
+            "spawn",
+            {
+              parent_session_id: session.id,
+              parent_session_file: session.file,
+              cwd: session.cwd,
+              model: session.model,
+              thinking: session.thinking,
+              task: task.task,
+              label: task.label,
+            },
+            signal,
+          ),
+        ),
+      );
+      const spawned = [];
+      const failed = [];
+      settled.forEach((outcome, index) => {
+        if (outcome.status === "fulfilled") {
+          spawned.push({ index, ...outcome.value });
+        } else {
+          failed.push({
+            index,
+            label: tasks[index].label || "",
+            error: String(outcome.reason?.message || outcome.reason),
+          });
+        }
+      });
+      const lines = [];
+      if (spawned.length > 0) {
+        lines.push(
+          `Swarm started ${spawned.length} worker${spawned.length === 1 ? "" : "s"}. Each runs in the background, appears under this session in the sidebar, and reports back when it finishes.`,
+        );
+        for (const child of spawned) {
+          lines.push(`- ${child.session_id} "${child.label}"`);
+        }
+        lines.push(
+          "Use subagent_send, subagent_status, and subagent_abort with these session ids to coordinate them.",
+        );
+      }
+      if (failed.length > 0) {
+        lines.push(
+          `Failed to start ${failed.length} worker${failed.length === 1 ? "" : "s"}:`,
+        );
+        for (const failure of failed) {
+          lines.push(
+            `- task ${failure.index + 1}${failure.label ? ` ("${failure.label}")` : ""}: ${failure.error}`,
+          );
+        }
+      }
+      return {
+        content: [{ type: "text", text: lines.join("\n") }],
+        details: { spawned, failed },
       };
     },
   });

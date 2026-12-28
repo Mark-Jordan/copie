@@ -98,14 +98,15 @@ cargo test -p jcode-desktop-harness pi_backend
 cargo test -p jcode-desktop-harness pi_backend -- --include-ignored --nocapture
 ```
 
-## Built-in subagents (opt-in)
+## Built-in subagents and swarm (opt-in)
 
-Settings has a **Built-in subagents** toggle, off by default, and the same
-switch lives in `config.toml`:
+Settings has **Built-in subagents** and **Swarm mode** toggles, both off by
+default, and the same switches live in `config.toml`:
 
 ```toml
 [agents]
 subagents = true
+swarm = true
 ```
 
 When enabled, the main pi session can call the `subagent` tool to start a
@@ -119,8 +120,16 @@ progress and questions back through `subagent_report`, and its final result
 is delivered to the parent automatically. Messages from either direction are
 visible in the corresponding session transcript.
 
-The toggle takes effect on the next turn; no restart is needed. The `swarm`
-field under `[agents]` is reserved for the upcoming swarm workflow.
+When **Swarm mode** is enabled, the main session also gets the `swarm` tool.
+It takes a list of tasks and starts one child pi session per task in parallel,
+returning their session ids immediately. Each worker appears nested under the
+parent like any subagent, reports progress and results the same way, and can
+be steered with `subagent_send`, checked with `subagent_status`, or stopped
+with `subagent_abort`. Swarm mode can be enabled on its own: the `swarm` tool
+and the management tools are available while the single-task `subagent` tool
+stays off.
+
+Both toggles take effect on the next turn; no restart is needed.
 
 ## Voice input (local, opt-in)
 

@@ -38,5 +38,6 @@ model = ""
 # real child pi sessions that appear nested under it in the sidebar, exchange
 # messages with them, and receive their progress and final results.
 subagents = false
-# Reserved for the upcoming swarm workflow.
+# Swarm mode adds the swarm tool, which starts several child pi sessions in
+# parallel under the parent session.
 swarm = false

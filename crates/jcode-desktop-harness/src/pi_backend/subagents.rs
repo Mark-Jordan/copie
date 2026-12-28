@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const EXTENSION_SOURCE: &str = include_str!("../../assets/pi-gui-subagents.js");
+static EXTENSION_LOCK: Mutex<()> = Mutex::new(());
 
 const CHILD_SYSTEM_PROMPT: &str = "You are a subagent launched by another pi session in pi-gui. \
 Work on the task you were given. Your session is visible under the parent session in the sidebar. \
@@ -89,6 +90,11 @@ pub(super) fn state_dir() -> PathBuf {
 
 /// Materialize the embedded extension and return its path for `--extension`.
 pub(super) fn ensure_extension() -> Result<PathBuf, String> {
+    // Swarm workers start concurrently, and several sessions can launch at
+    // once. Serialize the check/write so no pi process reads a partial file.
+    let _guard = EXTENSION_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let directory = state_dir().join("extensions");
     fs::create_dir_all(&directory)
         .map_err(|error| format!("could not create extension directory: {error}"))?;
