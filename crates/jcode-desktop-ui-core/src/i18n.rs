@@ -1314,6 +1314,20 @@ zh_hans_table! {
     "Next session" => "下一个会话",
     "Previous session" => "上一个会话",
     "Jev chose: Quick action · {}" => "Jev 选择了：快捷操作 · {}",
+    "Refreshing runtime and account status. Choose an available model in the native recovery picker to continue. Your conversation and draft are preserved." => "正在刷新运行时与账号状态。请在原生恢复选择器中选择一个可用模型以继续。你的对话和草稿已保留。",
+    "## Connected provider usage\n\nLatest cached provider reports. A fresh account refresh has been requested. These limits are per login, not combined.\n\n" => "## 已连接服务商的用量\n\n最近缓存的用量报告。已请求重新刷新账号。这些限额按每个登录账号计算，不做合并。\n\n",
+    "No connected provider usage is available yet. Open `/accounts` to sign in or inspect account status.\n" => "尚无已连接服务商的用量数据。打开 `/accounts` 登录或查看账号状态。\n",
+    "No usage limits reported by this provider.\n\n" => "该服务商未报告用量限额。\n\n",
+    "{}% used" => "{}% 已用",
+    "usage not reported" => "未报告用量",
+    ", resets in {}" => "，{} 后重置",
+    "Confirm publish" => "确认发布",
+    "Click again to commit, push, release, and publish Jcode Desktop" => "再次点击以提交、推送、发布并上线 Jcode Desktop",
+    "Commit, push, release, and publish Jcode Desktop, tracked in a new panel" => "提交、推送、发布并上线 Jcode Desktop，并在新面板中跟踪",
+    "Publish blocked" => "发布受阻",
+    "Starting session…" => "正在启动会话…",
+    "Planning release…" => "正在规划发布…",
+    "This session runs on another machine. Desktop login currently connects accounts on this computer only. Your remote credentials have not been changed." => "此会话运行在另一台机器上。桌面版登录目前只连接本机的账号。你的远程凭据未被更改。",
 }
 
 #[cfg(test)]

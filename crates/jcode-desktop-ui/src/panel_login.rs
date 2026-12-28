@@ -193,7 +193,7 @@ impl Panel {
         // Local credentials cannot authenticate an SSH-hosted session.
         if self.login_is_remote() {
             self.login.as_mut().unwrap().error = Some(
-                "This session runs on another machine. Desktop login currently connects accounts on this computer only. Your remote credentials have not been changed.".into());
+                crate::i18n::tr("This session runs on another machine. Desktop login currently connects accounts on this computer only. Your remote credentials have not been changed.").into());
         } else {
             self.refresh_login_status(cx);
         }

@@ -76,11 +76,17 @@ impl Panel {
         self.publish_checkout()?;
         let theme = Theme::global();
         let armed = self.publish_armed();
-        let label = if armed { "Confirm publish" } else { "Publish" };
-        let tooltip = if armed {
-            "Click again to commit, push, release, and publish Jcode Desktop"
+        let label = if armed {
+            crate::i18n::tr("Confirm publish")
         } else {
-            "Commit, push, release, and publish Jcode Desktop, tracked in a new panel"
+            crate::i18n::tr("Publish")
+        };
+        let tooltip = if armed {
+            crate::i18n::tr("Click again to commit, push, release, and publish Jcode Desktop")
+        } else {
+            crate::i18n::tr(
+                "Commit, push, release, and publish Jcode Desktop, tracked in a new panel",
+            )
         };
         let icon_color = if armed { theme.BG } else { theme.TEXT_DIM };
         Some(
@@ -167,12 +173,12 @@ impl Panel {
         let headline = if done == STAGES.len() {
             "Published".to_string()
         } else if blocked {
-            "Publish blocked".to_string()
+            crate::i18n::tr("Publish blocked").to_string()
         } else if !started {
             if self.is_pending_session() {
-                "Starting session…".to_string()
+                crate::i18n::tr("Starting session…").to_string()
             } else {
-                "Planning release…".to_string()
+                crate::i18n::tr("Planning release…").to_string()
             }
         } else {
             let current = states

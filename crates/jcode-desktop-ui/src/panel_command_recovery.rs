@@ -14,7 +14,10 @@ impl Panel {
                 });
                 crate::accounts::request_refresh();
                 self.open_recovery_models(cx);
-                self.items.push(Item::Assistant("Refreshing runtime and account status. Choose an available model in the native recovery picker to continue. Your conversation and draft are preserved.".into()));
+                self.items.push(Item::Assistant(
+                    crate::i18n::tr("Refreshing runtime and account status. Choose an available model in the native recovery picker to continue. Your conversation and draft are preserved.")
+                        .into(),
+                ));
             }
             "/usage" => {
                 crate::accounts::request_refresh();
@@ -23,7 +26,7 @@ impl Panel {
                     .map(|state| state.0.clone())
                     .unwrap_or_default();
                 let mut text = String::from(
-                    "## Connected provider usage\n\nLatest cached provider reports. A fresh account refresh has been requested. These limits are per login, not combined.\n\n",
+                    crate::i18n::tr("## Connected provider usage\n\nLatest cached provider reports. A fresh account refresh has been requested. These limits are per login, not combined.\n\n"),
                 );
                 for account in accounts
                     .iter()
@@ -49,7 +52,9 @@ impl Panel {
                     }
                 }
                 if accounts.iter().all(|account| account.status != "available") {
-                    text.push_str("No connected provider usage is available yet. Open `/accounts` to sign in or inspect account status.\n");
+                    text.push_str(crate::i18n::tr(
+                        "No connected provider usage is available yet. Open `/accounts` to sign in or inspect account status.\n",
+                    ));
                 }
                 self.items.push(Item::Assistant(text));
             }
@@ -63,18 +68,23 @@ impl Panel {
 
 fn append_limits(text: &mut String, limits: &[crate::accounts::UsageLimit]) {
     if limits.is_empty() {
-        text.push_str("No usage limits reported by this provider.\n\n");
+        text.push_str(crate::i18n::tr(
+            "No usage limits reported by this provider.\n\n",
+        ));
     }
     for limit in limits {
         let used = if limit.usage_percent.is_finite() {
-            format!("{:.0}% used", limit.usage_percent.clamp(0., 100.))
+            crate::i18n::tr_fmt(
+                "{}% used",
+                &[&format!("{:.0}", limit.usage_percent.clamp(0., 100.))],
+            )
         } else {
-            "usage not reported".into()
+            crate::i18n::tr("usage not reported").into()
         };
         let reset = limit
             .reset_in
             .as_deref()
-            .map(|value| format!(", resets in {value}"))
+            .map(|value| crate::i18n::tr_fmt(", resets in {}", &[value]))
             .unwrap_or_default();
         text.push_str(&format!("- {}: {used}{reset}\n", limit.name));
     }
