@@ -6,6 +6,7 @@
 //! the control plane authorizes on the account's own host for 60 seconds, then
 //! connects with that key only, pinned to host keys the control plane captured
 //! at the host's first boot.
+use jcode_desktop_i18n::{tr, tr_fmt};
 use jcode_sdk::{JcodeClient, SshConnectOptions};
 use serde::Deserialize;
 use std::path::Path;
@@ -59,7 +60,7 @@ pub fn account() -> Result<Account, String> {
     let api_key = jcode_base::subscription_catalog::configured_api_key()
         .filter(|key| !key.trim().is_empty())
         .ok_or_else(|| {
-            "Sign in to your Jcode account to use Jcode Cloud. No local session was opened."
+            tr("Sign in to your Jcode account to use Jcode Cloud. No local session was opened.")
                 .to_string()
         })?;
     let api_base = jcode_base::subscription_catalog::configured_api_base()
@@ -83,7 +84,12 @@ impl EphemeralKey {
         let dir = tempfile::Builder::new()
             .prefix("jcode-cloud-")
             .tempdir()
-            .map_err(|e| format!("Could not create a private key directory: {e}"))?;
+            .map_err(|e| {
+                tr_fmt(
+                    "Could not create a private key directory: {}",
+                    &[&e.to_string()],
+                )
+            })?;
         let key = dir.path().join("id");
         let output =
             crate::platform::no_console_window(&mut std::process::Command::new("ssh-keygen"))
@@ -91,15 +97,20 @@ impl EphemeralKey {
                 .arg(&key)
                 .stdin(std::process::Stdio::null())
                 .output()
-                .map_err(|e| format!("ssh-keygen is required for Jcode Cloud: {e}"))?;
+                .map_err(|e| {
+                    tr_fmt(
+                        "ssh-keygen is required for Jcode Cloud: {}",
+                        &[&e.to_string()],
+                    )
+                })?;
         if !output.status.success() {
-            return Err(format!(
+            return Err(tr_fmt(
                 "Could not generate a connection key: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+                &[String::from_utf8_lossy(&output.stderr).trim()],
             ));
         }
         let public_key = std::fs::read_to_string(key.with_extension("pub"))
-            .map_err(|e| format!("Could not read the connection key: {e}"))?
+            .map_err(|e| tr_fmt("Could not read the connection key: {}", &[&e.to_string()]))?
             .trim()
             .to_owned();
         Ok(Self { dir, public_key })
@@ -122,7 +133,7 @@ pub fn validated_target(
         .address
         .as_deref()
         .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
-        .ok_or("Jcode Cloud returned an invalid host address")?;
+        .ok_or_else(|| tr("Jcode Cloud returned an invalid host address").to_string())?;
     let user = reply
         .user
         .as_deref()
@@ -132,7 +143,7 @@ pub fn validated_target(
                 && u.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
         })
-        .ok_or("Jcode Cloud returned an invalid user")?;
+        .ok_or_else(|| tr("Jcode Cloud returned an invalid user").to_string())?;
     let keys: Vec<String> = reply
         .host_keys
         .iter()
@@ -147,7 +158,7 @@ pub fn validated_target(
         .cloned()
         .collect();
     if keys.is_empty() {
-        return Err("Jcode Cloud did not provide verified host keys".into());
+        return Err(tr("Jcode Cloud did not provide verified host keys").into());
     }
     Ok((
         address.to_owned(),
@@ -179,24 +190,29 @@ pub fn request_connect(account: &Account, public_key: &str) -> Result<ConnectRep
         .bearer_auth(&account.api_key)
         .json(&serde_json::json!({ "public_key": public_key }))
         .send()
-        .map_err(|e| format!("Could not reach Jcode Cloud: {e}"))?;
+        .map_err(|e| tr_fmt("Could not reach Jcode Cloud: {}", &[&e.to_string()]))?;
     let status = response.status();
     let body = response.text().map_err(|e| e.to_string())?;
     if status.is_success() {
         return serde_json::from_str(&body)
-            .map_err(|e| format!("Unexpected Jcode Cloud reply: {e}"));
+            .map_err(|e| tr_fmt("Unexpected Jcode Cloud reply: {}", &[&e.to_string()]));
     }
     Err(match serde_json::from_str::<ErrorReply>(&body) {
         Ok(reply) => describe_error(status.as_u16(), &reply.error.code, &reply.error.message),
-        Err(_) => format!("Jcode Cloud request failed (HTTP {status})"),
+        Err(_) => tr_fmt(
+            "Jcode Cloud request failed (HTTP {})",
+            &[&status.to_string()],
+        ),
     })
 }
 
 fn describe_error(status: u16, code: &str, message: &str) -> String {
     match (status, code) {
-        (401, _) => "Your Jcode sign-in has expired. Sign in again to use Jcode Cloud.".into(),
+        (401, _) => {
+            tr("Your Jcode sign-in has expired. Sign in again to use Jcode Cloud.").into()
+        }
         (402, "cloud_not_entitled") => {
-            "Jcode Cloud requires an active paid Jcode subscription.".into()
+            tr("Jcode Cloud requires an active paid Jcode subscription.").into()
         }
         (402, "cloud_allowance_exhausted") => message.to_owned(),
         _ => message.to_owned(),
@@ -232,13 +248,15 @@ pub(crate) fn connect_with_sync_status(
         let message = reply
             .message
             .clone()
-            .unwrap_or_else(|| format!("Jcode Cloud machine is {}…", reply.state));
+            .unwrap_or_else(|| tr_fmt("Jcode Cloud machine is {}…", &[&reply.state]));
         if message != last {
             progress(&message);
             last = message;
         }
         if Instant::now() >= deadline {
-            return Err("Jcode Cloud did not become ready in time. Retry to keep waiting.".into());
+            return Err(
+                tr("Jcode Cloud did not become ready in time. Retry to keep waiting.").into(),
+            );
         }
         std::thread::sleep(POLL_INTERVAL);
     };
@@ -267,7 +285,7 @@ pub(crate) fn connect_with_sync_status(
     let snapshot = crate::managed_cloud_parity::Snapshot::collect();
     let mut synchronized = true;
     if !snapshot.is_empty() {
-        progress("Syncing your models and logins…");
+        progress(tr("Syncing your models and logins…"));
         if let Err(message) = sync(&options, &snapshot) {
             synchronized = false;
             progress(&message);

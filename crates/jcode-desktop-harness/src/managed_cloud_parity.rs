@@ -13,6 +13,7 @@
 //! created there, or a refreshed copy from an earlier sync) is kept.
 use base64::Engine as _;
 use jcode_base::auth::transfer::{self, TransferProvider};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use std::time::Duration;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(60);
@@ -284,11 +285,11 @@ pub fn apply(options: &jcode_sdk::SshConnectOptions, snapshot: &Snapshot) -> Res
     }
     let output = options
         .run_script(snapshot.script().as_bytes(), SYNC_TIMEOUT)
-        .map_err(|_| "Could not copy your model settings to Jcode Cloud.".to_string())?;
+        .map_err(|_| tr("Could not copy your model settings to Jcode Cloud.").to_string())?;
     if String::from_utf8_lossy(&output.stdout).contains("jcode-cloud-parity-ok") {
         Ok(())
     } else {
-        Err("Jcode Cloud did not accept your model settings.".into())
+        Err(tr("Jcode Cloud did not accept your model settings.").into())
     }
 }
 
@@ -305,7 +306,12 @@ pub fn apply_to_session(
     if let Some(model) = &snapshot.default_model {
         client
             .set_model(session_id, model)
-            .map_err(|error| format!("Could not select {model} on Jcode Cloud: {error}"))?;
+            .map_err(|error| {
+                tr_fmt(
+                    "Could not select {} on Jcode Cloud: {}",
+                    &[model.as_str(), &error.to_string()],
+                )
+            })?;
     }
     if let Some(effort) = &snapshot.reasoning_effort {
         let _ = client.set_reasoning_effort(session_id, effort);
