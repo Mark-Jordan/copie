@@ -48,9 +48,9 @@ impl CliCapture {
 
     fn snapshot(&self) -> Snapshot {
         let (title, decided) = match self.phase {
-            Phase::Recording => ("Listening".to_string(), false),
-            Phase::Transcribing => ("Transcribing…".to_string(), false),
-            Phase::Sending => ("Sending to CLI…".to_string(), false),
+            Phase::Recording => (crate::i18n::tr("Listening").to_string(), false),
+            Phase::Transcribing => (crate::i18n::tr("Transcribing…").to_string(), false),
+            Phase::Sending => (crate::i18n::tr("Sending to CLI…").to_string(), false),
             Phase::Done => (self.result.clone().unwrap_or_default(), true),
         };
         Snapshot {
@@ -237,10 +237,10 @@ impl Workspace {
                             return;
                         }
                         match result {
-                            Ok(()) => capture.finish("Sent to CLI"),
+                            Ok(()) => capture.finish(crate::i18n::tr("Sent to CLI")),
                             Err(error) => {
                                 eprintln!("global voice: CLI delivery failed: {error:#}");
-                                capture.finish("Couldn't reach CLI");
+                                capture.finish(crate::i18n::tr("Couldn't reach CLI"));
                             }
                         }
                         cx.notify();
@@ -249,7 +249,7 @@ impl Workspace {
             }
             Some(Ok(_)) => {
                 eprintln!("global voice: CLI capture finished with no speech");
-                capture.finish("No speech detected")
+                capture.finish(crate::i18n::tr("No speech detected"))
             }
             Some(Err(error)) => {
                 eprintln!("global voice: finished without text: {error}");

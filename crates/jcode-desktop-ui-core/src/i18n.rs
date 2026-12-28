@@ -1507,6 +1507,12 @@ zh_hans_table! {
     "Immutable tag and native build dispatch" => "不可变标签与原生构建派发",
     "macOS, Linux, Windows and FreeBSD builds" => "macOS、Linux、Windows 与 FreeBSD 构建",
     "Public downloads, website, acceptance, announcement" => "公开下载、官网、验收与公告",
+    "Sending to CLI…" => "正在发送到 CLI…",
+    "Sent to CLI" => "已发送到 CLI",
+    "Couldn't reach CLI" => "无法连接到 CLI",
+    "Offline preview" => "离线预览",
+    "Offline preview · {}" => "离线预览 · {}",
+    "Offline preview: selected `{}` locally. No account or session was changed." => "离线预览：已在本地选择 `{}`。未更改任何账号或会话。",
 }
 
 #[cfg(test)]

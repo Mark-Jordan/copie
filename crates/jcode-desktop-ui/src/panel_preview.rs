@@ -54,7 +54,7 @@ impl Panel {
                     provider: "openai".into(),
                     api_method: "preview".into(),
                     available: true,
-                    detail: "Offline preview".into(),
+                    detail: crate::i18n::tr("Offline preview").into(),
                 }],
             },
             cx,
@@ -167,8 +167,9 @@ impl Panel {
                     .any(|available| available == model)
                 {
                     self.model = Some(model.to_string());
-                    self.items.push(Item::Assistant(format!(
-                        "Offline preview: selected `{model}` locally. No account or session was changed."
+                    self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                        "Offline preview: selected `{}` locally. No account or session was changed.",
+                        &[model],
                     )));
                     self.close_model_picker(cx);
                 }
@@ -194,7 +195,10 @@ impl Panel {
                 .bg(theme.ACCENT.opacity(0.12))
                 .text_color(theme.ACCENT)
                 .text_xs()
-                .child(format!("Offline preview · {}", state.id()))
+                .child(crate::i18n::tr_fmt(
+                    "Offline preview · {}",
+                    &[state.id()],
+                ))
                 .child(
                     div()
                         .id("preview-reset")
