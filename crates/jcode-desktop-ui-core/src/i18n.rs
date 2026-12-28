@@ -1288,6 +1288,15 @@ zh_hans_table! {
     "Quit Jcode" => "退出 Jcode",
     "pi-gui {}\nRevision {}\n{}" => "pi-gui {}\n修订 {}\n{}",
     "Built {}" => "构建于 {}",
+    "Could not reach the release server" => "无法连接发布服务器",
+    "Release checker unexpectedly stopped" => "发布检查器意外停止",
+    "Could not start release checker: {}" => "无法启动发布检查器：{}",
+    "desktop update status · see result" => "桌面版更新状态 · 查看结果",
+    "desktop update failed · see /update result" => "桌面版更新失败 · 查看 /update 结果",
+    "checking for updates" => "正在检查更新",
+    "downloading {}" => "正在下载 {}",
+    "{} ready · restart" => "{} 已就绪 · 重启",
+    "a new version" => "新版本",
 }
 
 #[cfg(test)]
