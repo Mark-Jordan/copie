@@ -1218,6 +1218,14 @@ zh_hans_table! {
     "Resetting…" => "正在重置…",
     "The reset may already have applied. Retrying sends the same request, so it cannot spend a second reset." => "重置可能已经生效。重试会发送同一个请求，因此不会消耗第二次重置。",
     "Retry same reset" => "重试同一重置",
+    "Usage limits unavailable because {}." => "用量上限不可用，原因：{}。",
+    "not reported" => "未上报",
+    "Resets in {}" => "{} 后重置",
+    "Context window: {}. Model capacity is an estimate. Usage reflects the latest reported request." => "上下文窗口：{}。模型容量为估算值。用量反映最近一次上报的请求。",
+    "Context usage is not reported yet." => "上下文用量尚未上报。",
+    "{}: estimated API spend for this session, priced from {} {} at list rates. Not a bill." => "{}：本次会话的估算 API 支出，依据 {} 个{}，按标准价计算。不是账单。",
+    "reported response" => "已上报响应",
+    "reported responses" => "已上报响应",
 }
 
 #[cfg(test)]

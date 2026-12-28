@@ -48,7 +48,10 @@ impl Render for LimitsTooltip {
                 div()
                     .max_w(px(320.))
                     .text_color(theme.TEXT_DIM)
-                    .child(format!("Usage limits unavailable because {reason}."))
+                    .child(crate::i18n::tr_fmt(
+                        "Usage limits unavailable because {}.",
+                        &[reason],
+                    ))
                     .into_any_element(),
             ],
             LimitsSummary::Limits(limits) => limits
@@ -87,7 +90,7 @@ fn limit_row(index: usize, limit: &UsageLimit, theme: &Theme) -> gpui::AnyElemen
         .then(|| limit.usage_percent.clamp(0., 100.));
     let value = used
         .map(|used| format!("{used:.0}%"))
-        .unwrap_or_else(|| "not reported".into());
+        .unwrap_or_else(|| crate::i18n::tr("not reported").into());
     div()
         .debug_selector(move || format!("panel-limit-{index}"))
         .flex()
@@ -127,7 +130,7 @@ fn limit_row(index: usize, limit: &UsageLimit, theme: &Theme) -> gpui::AnyElemen
             div()
                 .text_size(px(10.))
                 .text_color(theme.TEXT_FAINT)
-                .child(format!("Resets in {reset}"))
+                .child(crate::i18n::tr_fmt("Resets in {}", &[reset]))
         }))
         .into_any_element()
 }
@@ -359,8 +362,13 @@ impl Panel {
         // Unknown usage shows only the empty ring, never a placeholder dash.
         let label = percent.map(|percent| format!("{:.0}%", percent.min(100.)));
         let detail = context_usage_label(self.model.as_deref(), self.context_tokens)
-            .map(|label| format!("Context window: {label}. Model capacity is an estimate. Usage reflects the latest reported request."))
-            .unwrap_or_else(|| "Context usage is not reported yet.".into());
+            .map(|label| {
+                crate::i18n::tr_fmt(
+                    "Context window: {}. Model capacity is an estimate. Usage reflects the latest reported request.",
+                    &[&label],
+                )
+            })
+            .unwrap_or_else(|| crate::i18n::tr("Context usage is not reported yet.").into());
         Some(
             div()
                 .id("panel-context-meter")
@@ -397,14 +405,21 @@ impl Panel {
         // Subscription quota lives in the method pill's hover card. Only
         // per-token spend stays inline.
         if let Some((cost, turns)) = self.session_api_cost() {
-            let detail = format!(
-                "{}: estimated API spend for this session, priced from {turns} reported response{} at list rates. Not a bill.",
-                serving_account_label(
-                    self.provider.as_deref(),
-                    self.auth_method.as_deref(),
-                    self.account_label.as_deref()
-                ),
-                if turns == 1 { "" } else { "s" },
+            let detail = crate::i18n::tr_fmt(
+                "{}: estimated API spend for this session, priced from {} {} at list rates. Not a bill.",
+                &[
+                    &serving_account_label(
+                        self.provider.as_deref(),
+                        self.auth_method.as_deref(),
+                        self.account_label.as_deref(),
+                    ),
+                    &turns.to_string(),
+                    crate::i18n::tr(if turns == 1 {
+                        "reported response"
+                    } else {
+                        "reported responses"
+                    }),
+                ],
             );
             row = row.child(
                 div()
