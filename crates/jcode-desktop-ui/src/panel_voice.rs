@@ -2,7 +2,8 @@
 use super::*;
 use gpui::FutureExt as _;
 use jcode_base::voice_intent::{self, SessionCandidate, VoiceIntent};
-use jcode_voice::{self as voice, NariEvent, NariRecording, VoiceError};
+use crate::voice_local::LocalRecording;
+use jcode_voice::{self as voice, NariEvent, VoiceError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 gpui::actions!(panel_voice, [ToggleVoice]);
@@ -74,7 +75,7 @@ pub(super) struct VoiceState {
     // Unfocused capture driven by the global hold. It routes through Jev like a
     // focused hold, but its status and Jev's decision are mirrored in the OS pill.
     global_capture: bool,
-    recording: Option<NariRecording>,
+    recording: Option<LocalRecording>,
     live_transcript: String,
     levels: [f32; 24],
     canceled: Arc<AtomicBool>,
@@ -239,6 +240,9 @@ impl Panel {
     }
 
     pub(crate) fn supports_voice(&self) -> bool {
+        if !crate::config::voice().enabled {
+            return false;
+        }
         // Transcription runs on this computer and only the text is sent, so
         // SSH-hosted chats (including Jcode Cloud) take voice like local ones.
         (!self.session_id.contains("://")
@@ -399,16 +403,16 @@ impl Panel {
         // handshake runs in the background while PCM buffers. The press is
         // the start of recording, so the UI shows Listening immediately.
         let attempt = self.voice.canceled.clone();
-        let result = voice::nari_api_key()
-            .ok_or(VoiceError::NariNotConfigured)
-            .and_then(|key| NariRecording::start_cancellable(attempt.clone(), &key));
+        // pi-gui has no Jcode account: capture locally and transcribe
+        // with the open-source model selected in Settings.
+        let result = LocalRecording::start_cancellable(attempt.clone());
         self.finish_voice_startup(&attempt, result, cx);
     }
 
     fn finish_voice_startup(
         &mut self,
         attempt: &Arc<AtomicBool>,
-        result: Result<NariRecording, VoiceError>,
+        result: Result<LocalRecording, VoiceError>,
         cx: &mut Context<Self>,
     ) {
         if !Arc::ptr_eq(attempt, &self.voice.canceled)
@@ -470,7 +474,7 @@ impl Panel {
                             .voice
                             .recording
                             .as_ref()
-                            .map(NariRecording::event_ready)
+                            .map(LocalRecording::event_ready)
                     })
                     .ok()
                     .flatten();
@@ -494,7 +498,7 @@ impl Panel {
                                 .voice
                                 .recording
                                 .as_ref()
-                                .map_or(0., NariRecording::audio_level);
+                                .map_or(0., LocalRecording::audio_level);
                             panel.voice.levels.rotate_left(1);
                             panel.voice.levels[23] = level;
                             panel.voice.peak = panel.voice.peak.max(level);
@@ -505,7 +509,7 @@ impl Panel {
                                 .voice
                                 .recording
                                 .as_ref()
-                                .and_then(NariRecording::try_event);
+                                .and_then(LocalRecording::try_event);
                             let Some(event) = event else { break };
                             panel.apply_voice_event(event, cx);
                             if !panel.voice_active() || panel.voice.phase == Phase::Routing {
@@ -516,7 +520,7 @@ impl Panel {
                             .voice
                             .recording
                             .as_ref()
-                            .is_some_and(NariRecording::is_finished)
+                            .is_some_and(LocalRecording::is_finished)
                         {
                             // Re-check after observing worker completion so a final event
                             // published just after the first drain is not lost.
@@ -524,7 +528,7 @@ impl Panel {
                                 .voice
                                 .recording
                                 .as_ref()
-                                .and_then(NariRecording::try_event)
+                                .and_then(LocalRecording::try_event)
                             {
                                 panel.apply_voice_event(event, cx);
                                 if !panel.voice_active() || panel.voice.phase == Phase::Routing {

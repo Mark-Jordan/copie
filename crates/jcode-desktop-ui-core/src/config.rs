@@ -15,7 +15,7 @@ pub struct DesktopConfig {
 }
 
 /// Background microphone access and physical input devices require explicit opt-in.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct VoiceConfig {
     pub global_hold: bool,
@@ -23,6 +23,23 @@ pub struct VoiceConfig {
     pub global_devices: Vec<PathBuf>,
     /// Working directory for the window Shift+Copilot opens. Unset inherits.
     pub spawn_working_dir: Option<PathBuf>,
+    /// Local speech-to-text dictation. Off until the user enables it in
+    /// Settings; the composer microphone stays hidden while it is off.
+    pub enabled: bool,
+    /// Selected local transcription model id from the pi-gui voice catalog.
+    pub model: String,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            global_hold: false,
+            global_devices: Vec::new(),
+            spawn_working_dir: None,
+            enabled: false,
+            model: String::new(),
+        }
+    }
 }
 
 /// Desktop feedback is opt-in and independent of the terminal client's bell.
@@ -232,6 +249,40 @@ impl Default for DisplayConfig {
 }
 
 static DISPLAY: OnceLock<std::sync::RwLock<DisplayConfig>> = OnceLock::new();
+
+static VOICE: OnceLock<std::sync::RwLock<VoiceConfig>> = OnceLock::new();
+
+/// Live voice preferences, so a Settings toggle takes effect without a restart.
+pub fn voice() -> VoiceConfig {
+    VOICE
+        .get_or_init(|| std::sync::RwLock::new(get().voice.clone()))
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Persist the voice toggle and model choice, then publish them to the running UI.
+pub fn set_voice(enabled: bool, model: &str) -> Result<VoiceConfig, String> {
+    let state = VOICE.get_or_init(|| std::sync::RwLock::new(get().voice.clone()));
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let next = VoiceConfig {
+        enabled,
+        model: model.to_string(),
+        ..state.clone()
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
+        for key in ["enabled", "model"] {
+            persist_value_at(&path(), true, "voice", key, &values[key].to_string())
+                .map_err(|error| format!("Could not save Desktop voice setting: {error}"))?;
+        }
+    }
+    *state = next.clone();
+    Ok(next)
+}
 
 pub fn display() -> DisplayConfig {
     DISPLAY

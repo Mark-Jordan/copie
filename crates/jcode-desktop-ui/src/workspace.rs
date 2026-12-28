@@ -7490,6 +7490,7 @@ impl Workspace {
         }
         settings
             .child(self.render_sound_settings(cx))
+            .child(self.render_voice_settings(cx))
             .when(!self.single_panel, |el| {
                 el.child(
                     div()
@@ -7506,6 +7507,170 @@ impl Workspace {
     /// lens shows where the camera is looking, clicking a panel jumps to it,
     /// clicking a track switches strips, and scrolling over the map pans the
     /// active strip.
+    /// Local speech-to-text settings: an opt-in toggle plus the open-source
+    /// model catalog. Every model downloads from the official sherpa-onnx
+    /// release page into the pi-gui state directory; nothing is fetched until
+    /// the user clicks Download.
+    fn render_voice_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let voice = crate::config::voice();
+        let mut section = div()
+            .id("settings-voice")
+            .debug_selector(|| "settings-voice".into())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .id("settings-voice-toggle")
+                    .debug_selector(|| "settings-voice-toggle".into())
+                    .px_2()
+                    .py_2()
+                    .rounded_sm()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .bg(Theme::global().PANEL_BG)
+                    .hover(|el| el.bg(Theme::global().TOOL_BG))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|_this, _, _, cx| {
+                            let current = crate::config::voice();
+                            let model = crate::voice_local::selected_model().id;
+                            if let Err(error) = crate::config::set_voice(!current.enabled, model) {
+                                eprintln!("failed to persist voice setting: {error}");
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child("Voice input (on-device)")
+                    .child(
+                        div()
+                            .text_color(if voice.enabled {
+                                Theme::global().ACCENT
+                            } else {
+                                Theme::global().TEXT_DIM
+                            })
+                            .child(if voice.enabled { "On" } else { "Off" }),
+                    ),
+            )
+            .child(
+                div()
+                    .text_color(Theme::global().TEXT_DIM)
+                    .child("Local speech-to-text. Audio never leaves this computer. Off by default."),
+            );
+        if voice.enabled {
+            let selected = crate::voice_local::selected_model().id;
+            for (index, model) in crate::voice_local::MODELS.iter().enumerate() {
+                let is_selected = model.id == selected;
+                let ready = crate::voice_local::model_ready(model);
+                let status = crate::voice_local::status(model);
+                let downloading = status.as_deref() == Some("downloading");
+                let action = if downloading {
+                    "Downloading…".to_owned()
+                } else if ready {
+                    "Ready".to_owned()
+                } else if let Some(reason) = status.as_deref().and_then(|s| s.strip_prefix("failed: ")) {
+                    format!("Retry ({reason})")
+                } else {
+                    "Download".to_owned()
+                };
+                let model_id = model.id;
+                section = section.child(
+                    div()
+                        .id(("voice-model", index))
+                        .debug_selector(move || format!("voice-model-{model_id}"))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_2()
+                        .py_2()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .when(is_selected, |el| el.bg(Theme::global().ACCENT_DIM))
+                        .hover(|el| el.bg(Theme::global().TOOL_BG))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |_this, _, _, cx| {
+                                if let Err(error) = crate::config::set_voice(true, model_id) {
+                                    eprintln!("failed to persist voice model: {error}");
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .child(if is_selected {
+                                    format!("● {}", model.name)
+                                } else {
+                                    format!("○ {}", model.name)
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_color(Theme::global().TEXT_DIM)
+                                                .child(format!("{} · {}", model.languages, model.size)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("voice-download", index))
+                                                .debug_selector(move || {
+                                                    format!("voice-download-{model_id}")
+                                                })
+                                                .px_1()
+                                                .rounded_sm()
+                                                .text_color(if ready {
+                                                    Theme::global().ACCENT
+                                                } else {
+                                                    Theme::global().TEXT
+                                                })
+                                                .child(action)
+                                                .on_mouse_down(
+                                                    gpui::MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        if !crate::voice_local::model_ready(model) {
+                                                            crate::voice_local::start_download(model);
+                                                            cx.spawn(async move |this, cx| {
+                                                                loop {
+                                                                    cx.background_executor()
+                                                                        .timer(std::time::Duration::from_millis(400))
+                                                                        .await;
+                                                                    let active =
+                                                                        crate::voice_local::downloading();
+                                                                    let alive = this
+                                                                        .update(cx, |_this, cx| cx.notify())
+                                                                        .is_ok();
+                                                                    if !active || !alive {
+                                                                        break;
+                                                                    }
+                                                                }
+                                                            })
+                                                            .detach();
+                                                            let _ = this;
+                                                        }
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_color(Theme::global().TEXT_DIM)
+                                .child(model.detail),
+                        ),
+                );
+            }
+        }
+        section.into_any_element()
+    }
+
     fn render_minimap(
         &self,
         viewport_w: f32,

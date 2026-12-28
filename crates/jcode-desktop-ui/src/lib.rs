@@ -45,6 +45,7 @@ mod tool_icon;
 mod ui_actions;
 pub mod update_entry;
 mod update_notes;
+mod voice_local;
 mod updates;
 mod window_caption;
 mod workspace;
