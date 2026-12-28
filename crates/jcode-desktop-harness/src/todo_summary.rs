@@ -1,6 +1,7 @@
 //! Conservative, display-only summaries of todo state and goal assessments.
 
 use jcode_base::todo::TodoGoal;
+use jcode_desktop_i18n::tr_fmt;
 use jcode_sdk::todo;
 
 /// A live wait already has progress UI. Never infer this from the notice text:
@@ -114,7 +115,9 @@ fn combined_text(goals: &[TodoGoal], field: fn(&TodoGoal) -> Option<&str>) -> Op
                 .map(str::trim)
                 .filter(|label| !label.is_empty())
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("Goal {}", index + 1));
+                .unwrap_or_else(|| {
+                    tr_fmt("Goal {}", &[&(index + 1).to_string()])
+                });
             Some(format!("{label}: {text}"))
         })
         .collect();

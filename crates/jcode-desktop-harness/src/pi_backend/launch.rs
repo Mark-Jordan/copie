@@ -4,6 +4,7 @@
 //! Node: npm's Windows `.cmd` shims cannot be spawned without a shell, and
 //! spawning a shell just to find the real entry point adds quoting hazards.
 
+use jcode_desktop_i18n::{tr, tr_fmt};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,10 +27,11 @@ impl PiLaunch {
         if let Some(found) = find_on_path() {
             return from_path(&found);
         }
-        Err(
-            "pi executable not found: install @earendil-works/pi-coding-agent or set PI_DESKTOP_PI"
-                .into(),
-        )
+        Err(tr(concat!(
+            "pi executable not found: install @earendil-works/pi-coding-agent ",
+            "or set PI_DESKTOP_PI",
+        ))
+        .into())
     }
 }
 
@@ -59,9 +61,9 @@ fn from_path(path: &Path) -> Result<PiLaunch, String> {
                     prefix_args: vec![cli.to_string_lossy().into_owned()],
                 });
             }
-            Err(format!(
+            Err(tr_fmt(
                 "could not locate pi's cli.js next to {}",
-                path.display()
+                &[&path.display().to_string()],
             ))
         }
         _ => Ok(PiLaunch {
