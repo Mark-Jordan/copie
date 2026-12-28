@@ -113,15 +113,15 @@ pub(super) fn summary(children: &[Child]) -> String {
     counts
         .into_iter()
         .zip([
-            "working",
-            "need attention",
-            "done",
-            "ready",
-            "waiting",
-            "inactive",
+            crate::i18n::tr("working"),
+            crate::i18n::tr("need attention"),
+            crate::i18n::tr("done"),
+            crate::i18n::tr("ready"),
+            crate::i18n::tr("waiting"),
+            crate::i18n::tr("inactive"),
         ])
         .filter(|(count, _)| *count > 0)
-        .map(|(count, label)| format!("{count} {label}"))
+        .map(|(count, label)| crate::i18n::tr_fmt("{} {}", &[&count.to_string(), label]))
         .collect::<Vec<_>>()
         .join(" · ")
 }

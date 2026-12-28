@@ -45,13 +45,19 @@ pub(super) fn render(
     approximate: bool,
 ) -> gpui::AnyElement {
     let selector = format!("sidebar-edits-{session_id}");
-    let detail = format!(
-        "{added} lines added, {removed} lines removed by this session's recorded file edits. Cumulative edits, not the repository's uncommitted diff. Shell commands and external edits are not included.{}",
-        if approximate {
-            " Some historical edits are incomplete, so these counts are approximate."
-        } else {
-            ""
-        }
+    let detail = crate::i18n::tr_fmt(
+        "{} lines added, {} lines removed by this session's recorded file edits. Cumulative edits, not the repository's uncommitted diff. Shell commands and external edits are not included.{}",
+        &[
+            &added.to_string(),
+            &removed.to_string(),
+            if approximate {
+                crate::i18n::tr(
+                    " Some historical edits are incomplete, so these counts are approximate.",
+                )
+            } else {
+                ""
+            },
+        ],
     );
     div()
         .id(SharedString::from(selector.clone()))

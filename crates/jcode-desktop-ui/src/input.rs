@@ -340,9 +340,9 @@ fn command_suggestions_with_efforts(
             .map(|effort| CommandSuggestion {
                 value: format!("/effort {effort}"),
                 help: if efforts.current == Some(effort) {
-                    "Current".into()
+                    crate::i18n::tr("Current").into()
                 } else {
-                    "Set reasoning effort".into()
+                    crate::i18n::tr("Set reasoning effort").into()
                 },
                 detail: None,
                 header: None,

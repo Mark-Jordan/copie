@@ -35,7 +35,12 @@ impl RenderOnce for DiffBlock {
                         path: "Patch".into(),
                         previous_path: None,
                         kind: "Preview".into(),
-                        note: Some("Unrecognized patch format. Original text is shown.".into()),
+                        note: Some(
+                            crate::i18n::tr(
+                                "Unrecognized patch format. Original text is shown.",
+                            )
+                            .into(),
+                        ),
                         hunks: vec![diff_model::DiffHunk {
                             header: String::new(),
                             lines: self

@@ -65,15 +65,15 @@ pub(crate) fn step(
 /// Friendly name for status copy, e.g. `xhigh` reads `xHigh`.
 pub(crate) fn label(effort: &str) -> &str {
     match effort {
-        "none" => "None",
-        "minimal" => "Minimal",
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "xHigh",
-        "max" => "Max",
-        "swarm" => "Swarm",
-        "swarm-deep" => "Swarm Deep",
+        "none" => crate::i18n::tr("None"),
+        "minimal" => crate::i18n::tr("Minimal"),
+        "low" => crate::i18n::tr("Low"),
+        "medium" => crate::i18n::tr("Medium"),
+        "high" => crate::i18n::tr("High"),
+        "xhigh" => crate::i18n::tr("xHigh"),
+        "max" => crate::i18n::tr("Max"),
+        "swarm" => crate::i18n::tr("Swarm"),
+        "swarm-deep" => crate::i18n::tr("Swarm Deep"),
         other => other,
     }
 }

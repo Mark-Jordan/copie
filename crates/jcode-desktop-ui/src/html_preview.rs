@@ -449,9 +449,9 @@ impl Render for Preview {
                                     pill(
                                         "html-source",
                                         if self.show_source {
-                                            "Preview"
+                                            crate::i18n::tr("Preview")
                                         } else {
-                                            "Source"
+                                            crate::i18n::tr("Source")
                                         },
                                         self.show_source,
                                     )
@@ -463,7 +463,7 @@ impl Render for Preview {
                                         },
                                     )),
                                 )
-                                .child(pill("html-copy", "Copy", false).on_click(cx.listener(
+                                .child(pill("html-copy", crate::i18n::tr("Copy"), false).on_click(cx.listener(
                                     |this, _, _, cx| {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                             this.source.clone(),
@@ -473,7 +473,11 @@ impl Render for Preview {
                                 .child(
                                     pill(
                                         "html-expand",
-                                        if self.expanded { "Collapse" } else { "Expand" },
+                                        if self.expanded {
+                                            crate::i18n::tr("Collapse")
+                                        } else {
+                                            crate::i18n::tr("Expand")
+                                        },
                                         self.expanded,
                                     )
                                     .on_click(cx.listener(
@@ -487,9 +491,9 @@ impl Render for Preview {
                                     pill(
                                         "html-pause",
                                         if self.worker.is_some() {
-                                            "Pause"
+                                            crate::i18n::tr("Pause")
                                         } else {
-                                            "Retry"
+                                            crate::i18n::tr("Retry")
                                         },
                                         false,
                                     )

@@ -214,8 +214,8 @@ impl Render for PdfViewer {
             .text_color(Theme::global().TEXT)
             .children(
                 [
-                    ("pdf-previous", "Previous", -1isize),
-                    ("pdf-next", "Next", 1),
+                    ("pdf-previous", crate::i18n::tr("Previous"), -1isize),
+                    ("pdf-next", crate::i18n::tr("Next"), 1),
                 ]
                 .into_iter()
                 .map(|(id, label, delta)| {

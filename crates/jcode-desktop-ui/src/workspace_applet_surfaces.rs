@@ -204,31 +204,35 @@ impl Workspace {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Allow {} to {list}?", manifest.title)),
+                                .child(crate::i18n::tr_fmt(
+                                    "Allow {} to {}?",
+                                    &[&manifest.title, &list],
+                                )),
                         )
                         .child(div().text_size(px(12.0)).text_color(theme.TEXT_DIM).child(
-                            "The applet can only do these things when you press its \
-                                 controls. You can revoke this in Settings.",
+                            crate::i18n::tr(
+                                "The applet can only do these things when you press its controls. You can revoke this in Settings.",
+                            ),
                         ))
                         .child(
                             div()
                                 .flex()
                                 .gap_2()
                                 .justify_end()
-                                .child(pill("applet-consent-later", "Not now", false).on_click(
+                                .child(pill("applet-consent-later", crate::i18n::tr("Not now"), false).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.applet_consent_dismissed.insert(later_id.clone());
                                         cx.notify();
                                     }),
                                 ))
-                                .child(pill("applet-consent-deny", "Deny", false).on_click(
+                                .child(pill("applet-consent-deny", crate::i18n::tr("Deny"), false).on_click(
                                     cx.listener(move |_, _, _, cx| {
                                         crate::applet_runtime::get(cx)
                                             .decide(&deny_id, Default::default());
                                         cx.notify();
                                     }),
                                 ))
-                                .child(pill("applet-consent-allow", "Allow", true).on_click(
+                                .child(pill("applet-consent-allow", crate::i18n::tr("Allow"), true).on_click(
                                     cx.listener(move |_, _, _, cx| {
                                         crate::applet_runtime::get(cx).decide(
                                             &allow_id,
