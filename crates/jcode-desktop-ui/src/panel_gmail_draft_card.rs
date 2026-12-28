@@ -53,9 +53,9 @@ pub(super) enum Superseded {
 impl Superseded {
     fn label(self) -> &'static str {
         match self {
-            Superseded::Updated => "Superseded · updated below",
-            Superseded::Sent => "Superseded · sent below",
-            Superseded::Deleted => "Superseded · deleted below",
+            Superseded::Updated => crate::i18n::tr("Superseded · updated below"),
+            Superseded::Sent => crate::i18n::tr("Superseded · sent below"),
+            Superseded::Deleted => crate::i18n::tr("Superseded · deleted below"),
         }
     }
 }
@@ -321,24 +321,30 @@ pub(super) fn render(
     let updating = compose.action == "update_draft";
     let failed = error.is_some() || matches!(outcome, Outcome::Note(_));
     let (status, status_color) = match (outcome, error) {
-        (_, Some(_)) => ("Failed", theme.ERROR),
+        (_, Some(_)) => (crate::i18n::tr("Failed"), theme.ERROR),
         _ if superseded.is_some() => (superseded.map_or("", Superseded::label), theme.TEXT_FAINT),
-        (Outcome::Writing, _) if sending => ("Sending…", theme.TEXT_FAINT),
-        (Outcome::Writing, _) if updating => ("Updating draft…", theme.TEXT_FAINT),
-        (Outcome::Writing, _) => ("Writing draft…", theme.TEXT_FAINT),
-        (Outcome::Drafted { .. }, _) => ("Draft saved", theme.OK),
-        (Outcome::Updated { .. }, _) => ("Draft updated", theme.OK),
-        (Outcome::Sent { .. }, _) => ("Sent", theme.OK),
-        (Outcome::Note(_), _) => ("Not saved", theme.WARN),
+        (Outcome::Writing, _) if sending => (crate::i18n::tr("Sending…"), theme.TEXT_FAINT),
+        (Outcome::Writing, _) if updating => {
+            (crate::i18n::tr("Updating draft…"), theme.TEXT_FAINT)
+        }
+        (Outcome::Writing, _) => (crate::i18n::tr("Writing draft…"), theme.TEXT_FAINT),
+        (Outcome::Drafted { .. }, _) => (crate::i18n::tr("Draft saved"), theme.OK),
+        (Outcome::Updated { .. }, _) => (crate::i18n::tr("Draft updated"), theme.OK),
+        (Outcome::Sent { .. }, _) => (crate::i18n::tr("Sent"), theme.OK),
+        (Outcome::Note(_), _) => (crate::i18n::tr("Not saved"), theme.WARN),
     };
     let title = if updating {
-        "Updated draft"
+        crate::i18n::tr("Updated draft")
     } else if compose.reply {
-        if sending { "Reply" } else { "Reply draft" }
+        if sending {
+            crate::i18n::tr("Reply")
+        } else {
+            crate::i18n::tr("Reply draft")
+        }
     } else if sending {
-        "Email"
+        crate::i18n::tr("Email")
     } else {
-        "Email draft"
+        crate::i18n::tr("Email draft")
     };
     let plain =
         |key: String, text: String| text_selection::plain(selection.clone(), key, text, window, cx);
@@ -469,7 +475,7 @@ pub(super) fn render(
                 .pt_2()
                 .pb_2()
                 .child(field(
-                    "To",
+                    crate::i18n::tr("To"),
                     if compose.to.is_empty() {
                         "…".into()
                     } else {
@@ -479,15 +485,20 @@ pub(super) fn render(
                     false,
                 ))
                 .when(!compose.cc.is_empty(), |el| {
-                    el.child(field("Cc", compose.cc.clone(), "cc", false))
+                    el.child(field(
+                        crate::i18n::tr("Cc"),
+                        compose.cc.clone(),
+                        "cc",
+                        false,
+                    ))
                 })
                 .child(field(
-                    "Subject",
+                    crate::i18n::tr("Subject"),
                     if compose.subject.is_empty() {
                         if writing {
                             "…".into()
                         } else {
-                            "(no subject)".into()
+                            crate::i18n::tr("(no subject)").into()
                         }
                     } else {
                         compose.subject.clone()
@@ -527,12 +538,11 @@ pub(super) fn render(
                         .hover(|style| style.text_color(theme.TEXT))
                         .on_click(move |event, window, cx| on_toggle(event, window, cx))
                         .child(if expanded {
-                            "Show less".to_owned()
+                            crate::i18n::tr("Show less").to_owned()
+                        } else if hidden == 1 {
+                            crate::i18n::tr_fmt("Show {} more line", &[&hidden.to_string()])
                         } else {
-                            format!(
-                                "Show {hidden} more line{}",
-                                if hidden == 1 { "" } else { "s" }
-                            )
+                            crate::i18n::tr_fmt("Show {} more lines", &[&hidden.to_string()])
                         }),
                 )
             },
@@ -588,7 +598,7 @@ fn render_superseded(
 ) -> AnyElement {
     let theme = Theme::global();
     let subject = if compose.subject.trim().is_empty() {
-        "(no subject)".to_owned()
+        crate::i18n::tr("(no subject)").to_owned()
     } else {
         compose.subject.clone()
     };
@@ -615,9 +625,9 @@ fn render_superseded(
         .child(crate::tool_icon::render_badge("gmail", true, false))
         .child(div().flex_none().text_color(theme.TEXT_DIM).child(
             if compose.action == "update_draft" {
-                "Earlier revision"
+                crate::i18n::tr("Earlier revision")
             } else {
-                "Earlier draft"
+                crate::i18n::tr("Earlier draft")
             },
         ))
         .child(

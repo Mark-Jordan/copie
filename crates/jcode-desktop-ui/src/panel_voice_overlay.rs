@@ -51,11 +51,11 @@ impl Panel {
         let theme = Theme::global();
         let phase = self.voice.phase;
         let title = match phase {
-            Phase::Idle => "Voice unavailable",
-            Phase::Checking => "Connecting…",
-            Phase::Recording => "Listening",
-            Phase::Transcribing => "Transcribing…",
-            Phase::Routing => "Jev is choosing…",
+            Phase::Idle => crate::i18n::tr("Voice unavailable"),
+            Phase::Checking => crate::i18n::tr("Connecting…"),
+            Phase::Recording => crate::i18n::tr("Listening"),
+            Phase::Transcribing => crate::i18n::tr("Transcribing…"),
+            Phase::Routing => crate::i18n::tr("Jev is choosing…"),
         };
         let viewport = window.viewport_size();
         // Every state is one pill that hugs its content: status or waveform
@@ -181,7 +181,11 @@ impl Panel {
                         .bg(theme.ACCENT.opacity(0.15))
                         .hover(|el| el.bg(theme.ACCENT.opacity(0.3)))
                         .tooltip(|_, cx| {
-                            cx.new(|_| VoiceTooltip("Stop and send transcription".into()))
+                            cx.new(|_| {
+                        VoiceTooltip(
+                            crate::i18n::tr("Stop and send transcription").into(),
+                        )
+                    })
                                 .into()
                         })
                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -206,7 +210,11 @@ impl Panel {
                         .text_color(theme.TEXT_DIM)
                         .hover(|el| el.bg(theme.ACCENT_DIM).text_color(theme.TEXT))
                         .tooltip(|_, cx| {
-                            cx.new(|_| VoiceTooltip("Dismiss or cancel voice request".into()))
+                            cx.new(|_| {
+                        VoiceTooltip(
+                            crate::i18n::tr("Dismiss or cancel voice request").into(),
+                        )
+                    })
                                 .into()
                         })
                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -246,11 +254,11 @@ impl Panel {
         let viewport = window.viewport_size();
         let expanded = self.voice.trace_expanded;
         let heading = if self.voice.phase == Phase::Routing {
-            "Jev · Choosing a route"
+            crate::i18n::tr("Jev · Choosing a route")
         } else if self.voice.error.is_some() {
-            "Jev · Could not choose"
+            crate::i18n::tr("Jev · Could not choose")
         } else {
-            "Jev · Decision"
+            crate::i18n::tr("Jev · Decision")
         };
         let mut content = div()
             .id("voice-trace-scroll")
@@ -295,26 +303,33 @@ impl Panel {
         for question in questions {
             let answer = trace.answers.iter().find(|answer| answer.id == question.id);
             let label = match question.id.as_str() {
-                "coding_agent" => "Coding agent".to_string(),
-                "navigation" => "Open an existing conversation".to_string(),
-                "quick_action" => "Quick action".to_string(),
-                "new_session" => "New conversation".to_string(),
-                "next_session" => "Next conversation".to_string(),
-                "previous_session" => "Previous conversation".to_string(),
+                "coding_agent" => crate::i18n::tr("Coding agent").to_string(),
+                "navigation" => crate::i18n::tr("Open an existing conversation").to_string(),
+                "quick_action" => crate::i18n::tr("Quick action").to_string(),
+                "new_session" => crate::i18n::tr("New conversation").to_string(),
+                "next_session" => crate::i18n::tr("Next conversation").to_string(),
+                "previous_session" => crate::i18n::tr("Previous conversation").to_string(),
                 id => id
                     .strip_prefix("candidate_")
                     .and_then(|index| index.parse::<usize>().ok())
                     .and_then(|index| trace.candidates.get(index))
-                    .map(|candidate| format!("Open: {}", candidate.title))
+                    .map(|candidate| {
+                        crate::i18n::tr_fmt("Open: {}", &[candidate.title.as_str()])
+                    })
                     .unwrap_or_else(|| id.replace('_', " ")),
             };
             let score = answer
-                .map(|answer| format!("{:.1}% yes", answer.probability * 100.))
+                .map(|answer| {
+                    crate::i18n::tr_fmt(
+                        "{}% yes",
+                        &[&format!("{:.1}", answer.probability * 100.)],
+                    )
+                })
                 .unwrap_or_else(|| {
                     if self.voice.phase == Phase::Routing {
-                        "Waiting…"
+                        crate::i18n::tr("Waiting…")
                     } else {
-                        "Not returned"
+                        crate::i18n::tr("Not returned")
                     }
                     .into()
                 });
@@ -357,18 +372,21 @@ impl Panel {
                     .child(
                         div()
                             .text_color(theme.TEXT_DIM)
-                            .child(format!("Question ID: {}", question.id)),
+                            .child(crate::i18n::tr_fmt(
+                                "Question ID: {}",
+                                &[question.id.as_str()],
+                            )),
                     )
                     .child(div().child(question.instructions.clone()))
                     .child(
                         div()
                             .text_color(theme.TEXT_DIM)
-                            .child(format!("Yes: {}", question.yes)),
+                            .child(crate::i18n::tr_fmt("Yes: {}", &[question.yes.as_str()])),
                     )
                     .child(
                         div()
                             .text_color(theme.TEXT_DIM)
-                            .child(format!("No: {}", question.no)),
+                            .child(crate::i18n::tr_fmt("No: {}", &[question.no.as_str()])),
                     );
             }
             content = content.child(row);
@@ -389,14 +407,19 @@ impl Panel {
                         .child(
                             div()
                                 .text_color(theme.TEXT_DIM)
-                                .child(format!("Session: {}", candidate.id)),
+                                .child(crate::i18n::tr_fmt(
+                                    "Session: {}",
+                                    &[candidate.id.as_str()],
+                                )),
                         )
                         .child(
                             div().text_color(theme.TEXT_DIM).child(
                                 candidate
                                     .working_dir
                                     .clone()
-                                    .unwrap_or_else(|| "No working directory".into()),
+                                    .unwrap_or_else(|| {
+                                        crate::i18n::tr("No working directory").into()
+                                    }),
                             ),
                         ),
                 );
@@ -474,9 +497,9 @@ impl Panel {
                         cx.stop_propagation();
                     }))
                     .child(if expanded {
-                        "Hide full questions and candidates"
+                        crate::i18n::tr("Hide full questions and candidates")
                     } else {
-                        "Show full questions and candidates"
+                        crate::i18n::tr("Show full questions and candidates")
                     }),
             )
             .when_some(self.voice.error.clone(), |el, error| {
@@ -523,7 +546,8 @@ impl Panel {
     pub(in crate::panel) fn seed_voice_preview(&mut self, state: PreviewState) {
         self.voice = VoiceState::default();
         if state == PreviewState::VoiceTimeout {
-            self.voice.error = Some("Voice transcription request timed out".into());
+            self.voice.error =
+                Some(crate::i18n::tr("Voice transcription request timed out").into());
             return;
         }
         if matches!(

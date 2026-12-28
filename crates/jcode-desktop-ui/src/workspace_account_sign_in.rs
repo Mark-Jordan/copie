@@ -1361,9 +1361,9 @@ impl Workspace {
             let picked = state.picked_email == Some(index);
             let focused = state.focused(Choice::Email(index));
             let action = if sending && picked {
-                "Sending…"
+                crate::i18n::tr("Sending…")
             } else {
-                "Send code"
+                crate::i18n::tr("Send code")
             };
             list = list.child(
                 div()
