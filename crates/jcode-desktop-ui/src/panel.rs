@@ -3373,7 +3373,8 @@ impl Panel {
             "streaming" => crate::i18n::tr("Responding").into(),
             "running_tools" => crate::i18n::tr("Running tools").into(),
             "compacting" => crate::i18n::tr("Compacting context").into(),
-            status => status.replace('_', " "),
+            "disconnected" => crate::i18n::tr("Disconnected").into(),
+            status => crate::i18n::tr_dyn(&status.replace('_', " ")).to_owned(),
         }
     }
 

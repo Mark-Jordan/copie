@@ -12,7 +12,7 @@ impl Panel {
         );
         let mut panel = Self::new(
             id,
-            Some(state.title().into()),
+            Some(crate::i18n::tr(state.title()).into()),
             None,
             crate::harness::spawn_inert(),
             cx,

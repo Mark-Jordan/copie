@@ -529,7 +529,11 @@ impl DiffView {
                                     .text_color(theme.TEXT)
                                     .child(file.path.clone()),
                             )
-                            .child(div().text_color(theme.TEXT_DIM).child(file.kind.clone()))
+                            .child(
+                                div()
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(crate::i18n::tr_dyn(&file.kind).to_owned()),
+                            )
                             .child(stats(state.counts)),
                     )
                     .when_some(file.previous_path.as_ref(), |el, old| {
