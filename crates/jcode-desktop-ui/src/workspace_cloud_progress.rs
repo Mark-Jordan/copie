@@ -98,19 +98,27 @@ impl Progress {
 
     fn timing_label(&self) -> String {
         if self.failed {
-            format!("Stopped after {}s", self.elapsed.as_secs())
+            crate::i18n::tr_fmt(
+                "Stopped after {}s",
+                &[&self.elapsed.as_secs().to_string()],
+            )
         } else if self.phase == Some(LABELS.len()) {
-            format!("Connected in {}s", self.elapsed.as_secs())
+            crate::i18n::tr_fmt(
+                "Connected in {}s",
+                &[&self.elapsed.as_secs().to_string()],
+            )
         } else if self.phase.is_some() {
-            format!(
+            crate::i18n::tr_fmt(
                 "{}s elapsed · {}s on this step",
-                self.elapsed.as_secs(),
-                self.phase_elapsed.as_secs()
+                &[
+                    &self.elapsed.as_secs().to_string(),
+                    &self.phase_elapsed.as_secs().to_string(),
+                ],
             )
         } else {
-            format!(
+            crate::i18n::tr_fmt(
                 "{}s elapsed · waiting for readiness checks",
-                self.elapsed.as_secs()
+                &[&self.elapsed.as_secs().to_string()],
             )
         }
     }
@@ -151,12 +159,12 @@ impl Progress {
                     .gap_2()
                     .text_color(color)
                     .child(div().w(px(14.)).flex_none().child(marker))
-                    .child(*label)
+                    .child(crate::i18n::tr(*label))
                     .child(
                         div()
                             .text_size(px(10.))
                             .text_color(theme.TEXT_DIM)
-                            .child(state),
+                            .child(crate::i18n::tr(state)),
                     )
             }))
             .into_any_element()

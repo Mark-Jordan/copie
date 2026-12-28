@@ -860,7 +860,7 @@ impl Panel {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(login_button("login-done", "Done").on_click(cx.listener(
+                        .child(login_button("login-done", crate::i18n::tr("Done")).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.close_login_picker(cx);
                                 if this.is_accounts_panel() {
@@ -871,7 +871,11 @@ impl Panel {
                             },
                         )))
                         .child(
-                            login_button("login-choose-model", "Pick a different model").on_click(
+                            login_button(
+                                "login-choose-model",
+                                crate::i18n::tr("Pick a different model"),
+                            )
+                            .on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.close_login_picker(cx);
                                     if this.is_accounts_panel() {

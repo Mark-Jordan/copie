@@ -156,44 +156,54 @@ pub(super) fn now_unix_secs() -> u64 {
 fn relative_time(timestamp: u64, now: u64) -> String {
     let age = now.saturating_sub(timestamp);
     match age {
-        0..60 => "just now".into(),
-        60..3600 => format!("{}m ago", age / 60),
-        3600..86400 => format!("{}h ago", age / 3600),
-        _ => format!("{}d ago", age / 86400),
+        0..60 => crate::i18n::tr("just now").into(),
+        60..3600 => crate::i18n::tr_fmt("{}m ago", &[&(age / 60).to_string()]),
+        3600..86400 => crate::i18n::tr_fmt("{}h ago", &[&(age / 3600).to_string()]),
+        _ => crate::i18n::tr_fmt("{}d ago", &[&(age / 86400).to_string()]),
     }
 }
 
 pub(super) fn usage_label(usage: Option<&ModelUsage>, now: u64) -> String {
     let Some(usage) = usage else {
-        return "Usage history unavailable".into();
+        return crate::i18n::tr("Usage history unavailable").into();
     };
     if usage.count > 0 {
         let count = usage.count;
         let unit = if count == 1 {
-            "tracked turn"
+            crate::i18n::tr("tracked turn")
         } else {
-            "tracked turns"
+            crate::i18n::tr("tracked turns")
         };
         let last = usage
             .last_used_unix_secs
-            .map(|timestamp| format!("Last used {}", relative_time(timestamp, now)))
-            .unwrap_or_else(|| "Last use unknown".into());
-        return format!("{count} {unit} · {last}");
+            .map(|timestamp| {
+                crate::i18n::tr_fmt("Last used {}", &[&relative_time(timestamp, now)])
+            })
+            .unwrap_or_else(|| crate::i18n::tr("Last use unknown").into());
+        return crate::i18n::tr_fmt(
+            "{} {} · {}",
+            &[&count.to_string(), unit, &last],
+        );
     }
     if usage.selection_count > 0 {
         let count = usage.selection_count;
         let unit = if count == 1 {
-            "prior selection"
+            crate::i18n::tr("prior selection")
         } else {
-            "prior selections"
+            crate::i18n::tr("prior selections")
         };
         let last = usage
             .last_selected_unix_secs
-            .map(|timestamp| format!("Selected {}", relative_time(timestamp, now)))
-            .unwrap_or_else(|| "Selection time unknown".into());
-        return format!("{count} {unit} · {last} · No tracked turns");
+            .map(|timestamp| {
+                crate::i18n::tr_fmt("Selected {}", &[&relative_time(timestamp, now)])
+            })
+            .unwrap_or_else(|| crate::i18n::tr("Selection time unknown").into());
+        return crate::i18n::tr_fmt(
+            "{} {} · {} · No tracked turns",
+            &[&count.to_string(), unit, &last],
+        );
     }
-    "No recorded usage yet".into()
+    crate::i18n::tr("No recorded usage yet").into()
 }
 
 impl ModelDetails {
@@ -248,11 +258,11 @@ impl AuthKind {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Account => "Signed in",
-            Self::ApiKey => "API key",
-            Self::Subscription => "Subscription",
-            Self::CloudCredentials => "Cloud credentials",
-            Self::Other => "Connected",
+            Self::Account => crate::i18n::tr("Signed in"),
+            Self::ApiKey => crate::i18n::tr("API key"),
+            Self::Subscription => crate::i18n::tr("Subscription"),
+            Self::CloudCredentials => crate::i18n::tr("Cloud credentials"),
+            Self::Other => crate::i18n::tr("Connected"),
         }
     }
 
@@ -278,7 +288,7 @@ pub(super) struct HeaderParts {
 pub(super) fn header_parts(model: &str, details: &HashMap<String, ModelDetails>) -> HeaderParts {
     let Some(detail) = details.get(model) else {
         return HeaderParts {
-            provider: "Other models".into(),
+            provider: crate::i18n::tr("Other models").into(),
             logo: "",
             auth: AuthKind::Other,
         };
@@ -734,9 +744,12 @@ pub(super) fn grouped_rows(
         if count > 3 {
             rows.push(GroupRow {
                 value: if open {
-                    "Show fewer models".into()
+                    crate::i18n::tr("Show fewer models").into()
                 } else {
-                    format!("Show {} more models", count - 3)
+                    crate::i18n::tr_fmt(
+                        "Show {} more models",
+                        &[&(count - 3).to_string()],
+                    )
                 },
                 header: None,
                 toggle: Some(key),

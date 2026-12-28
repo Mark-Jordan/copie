@@ -99,12 +99,12 @@ pub(super) fn steps(progress: Progress) -> Vec<(StepKind, StepStatus)> {
 
 fn title(kind: StepKind) -> &'static str {
     match kind {
-        StepKind::Provider => "Choose provider",
-        StepKind::Prepare => "Prepare secure sign-in",
-        StepKind::Approve => "Approve access",
-        StepKind::Connect => "Connect account",
-        StepKind::EnterKey => "Paste API key",
-        StepKind::SaveKey => "Save key securely",
+        StepKind::Provider => crate::i18n::tr("Choose provider"),
+        StepKind::Prepare => crate::i18n::tr("Prepare secure sign-in"),
+        StepKind::Approve => crate::i18n::tr("Approve access"),
+        StepKind::Connect => crate::i18n::tr("Connect account"),
+        StepKind::EnterKey => crate::i18n::tr("Paste API key"),
+        StepKind::SaveKey => crate::i18n::tr("Save key securely"),
     }
 }
 
@@ -114,13 +114,13 @@ fn done_summary(kind: StepKind, state: &LoginState) -> &'static str {
         StepKind::Provider => state
             .provider
             .map(|provider| provider.display_name)
-            .unwrap_or("Selected"),
-        StepKind::Prepare => "Sign-in link ready",
-        StepKind::Approve if state.authorized => "Approved in browser",
-        StepKind::Approve => "Approved",
-        StepKind::Connect => "Connected",
-        StepKind::EnterKey => "Key received",
-        StepKind::SaveKey => "Saved",
+            .unwrap_or(crate::i18n::tr("Selected")),
+        StepKind::Prepare => crate::i18n::tr("Sign-in link ready"),
+        StepKind::Approve if state.authorized => crate::i18n::tr("Approved in browser"),
+        StepKind::Approve => crate::i18n::tr("Approved"),
+        StepKind::Connect => crate::i18n::tr("Connected"),
+        StepKind::EnterKey => crate::i18n::tr("Key received"),
+        StepKind::SaveKey => crate::i18n::tr("Saved"),
     }
 }
 
@@ -324,7 +324,10 @@ impl Panel {
         match kind {
             StepKind::Provider => {}
             StepKind::Prepare if state.error.is_none() => {
-                body.push(status_line("Creating a private sign-in link…", state.busy));
+                body.push(status_line(
+                    crate::i18n::tr("Creating a private sign-in link…"),
+                    state.busy,
+                ));
             }
             StepKind::Prepare => {}
             StepKind::Approve => {
@@ -335,13 +338,19 @@ impl Panel {
                 if state.error.is_none() {
                     body.push(status_line(
                         if state.busy && !device {
-                            "Checking your code…"
+                            crate::i18n::tr("Checking your code…")
                         } else if device {
-                            "Enter the code below on the sign-in page. This window continues automatically."
+                            crate::i18n::tr(
+                                "Enter the code below on the sign-in page. This window continues automatically.",
+                            )
                         } else if state.callback_waiting {
-                            "We opened the sign-in page in your browser. Approve access there and this step completes automatically."
+                            crate::i18n::tr(
+                                "We opened the sign-in page in your browser. Approve access there and this step completes automatically.",
+                            )
                         } else {
-                            "Approve access in your browser, then paste the code it shows."
+                            crate::i18n::tr(
+                                "Approve access in your browser, then paste the code it shows.",
+                            )
                         },
                         state.busy,
                     ));
@@ -355,7 +364,11 @@ impl Panel {
                         .gap_2()
                         .flex_wrap()
                         .child(
-                            login_button("login-open-browser", "Open sign-in page again").on_click(
+                            login_button(
+                                "login-open-browser",
+                                crate::i18n::tr("Open sign-in page again"),
+                            )
+                            .on_click(
                                 move |_, _, cx| {
                                     if !preview {
                                         cx.open_url(&url);
@@ -363,7 +376,9 @@ impl Panel {
                                 },
                             ),
                         )
-                        .child(login_button("login-copy-link", "Copy link").on_click(
+                        .child(
+                            login_button("login-copy-link", crate::i18n::tr("Copy link"))
+                                .on_click(
                             move |_, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     copy_url.clone(),
@@ -372,7 +387,10 @@ impl Panel {
                         ));
                     if state.callback_waiting && !state.manual_entry {
                         actions = actions.child(
-                            login_button("login-manual-entry", "Paste callback URL instead")
+                            login_button(
+                                "login-manual-entry",
+                                crate::i18n::tr("Paste callback URL instead"),
+                            )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(state) = this.login.as_mut() {
                                         state.manual_entry = true;
@@ -394,9 +412,11 @@ impl Panel {
                             .child(
                                 div()
                                     .font_family(theme.FONT_MONO)
-                                    .child(format!("Device code: {code}")),
+                                    .child(crate::i18n::tr_fmt("Device code: {}", &[&code])),
                             )
-                            .child(login_button("login-copy-code", "Copy code").on_click(
+                            .child(
+                                login_button("login-copy-code", crate::i18n::tr("Copy code"))
+                                    .on_click(
                                 move |_, _, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                         code.clone(),
@@ -412,11 +432,17 @@ impl Panel {
                             .text_size(px(12.))
                             .text_color(theme.TEXT_DIM)
                             .child(if state.callback_waiting {
-                                "Paste the full address your browser ended on. It stays private."
+                                crate::i18n::tr(
+                                    "Paste the full address your browser ended on. It stays private.",
+                                )
                             } else if prompt.input_kind == AuthInputKind::CallbackUrl {
-                                "Automatic return is unavailable here. After approving, paste the full localhost address from your browser. It stays private."
+                                crate::i18n::tr(
+                                    "Automatic return is unavailable here. After approving, paste the full localhost address from your browser. It stays private.",
+                                )
                             } else {
-                                "The code stays private and is never sent to chat."
+                                crate::i18n::tr(
+                                    "The code stays private and is never sent to chat.",
+                                )
                             })
                             .into_any_element(),
                     );
@@ -427,12 +453,16 @@ impl Panel {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                login_button("login-paste", "Paste from clipboard").on_click(
+                                login_button(
+                                    "login-paste",
+                                    crate::i18n::tr("Paste from clipboard"),
+                                )
+                                .on_click(
                                     cx.listener(|this, _, window, cx| this.paste_login(window, cx)),
                                 ),
                             )
                             .child(
-                                login_button("login-submit", "Finish sign-in")
+                                login_button("login-submit", crate::i18n::tr("Finish sign-in"))
                                     .on_click(cx.listener(|this, _, _, cx| this.submit_login(cx))),
                             )
                             .into_any_element(),
@@ -441,7 +471,9 @@ impl Panel {
             }
             StepKind::Connect => {
                 body.push(status_line(
-                    "Saving your credentials and testing the connection…",
+                    crate::i18n::tr(
+                        "Saving your credentials and testing the connection…",
+                    ),
                     state.busy,
                 ));
             }
@@ -449,9 +481,9 @@ impl Panel {
                 body.push(
                     div()
                         .text_color(theme.TEXT_DIM)
-                        .child(
+                        .child(crate::i18n::tr(
                             "Your key is saved in Jcode's private credential store, never in chat.",
-                        )
+                        ))
                         .into_any_element(),
                 );
                 body.push(state.input.clone().into_any_element());
@@ -461,26 +493,36 @@ impl Panel {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            login_button("login-paste", "Paste from clipboard").on_click(
+                            login_button(
+                                "login-paste",
+                                crate::i18n::tr("Paste from clipboard"),
+                            )
+                            .on_click(
                                 cx.listener(|this, _, window, cx| this.paste_login(window, cx)),
                             ),
                         )
                         .child(
-                            login_button("login-submit", "Connect account")
+                            login_button(
+                                "login-submit",
+                                crate::i18n::tr("Connect account"),
+                            )
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_login(cx))),
                         )
                         .into_any_element(),
                 );
             }
             StepKind::SaveKey => {
-                body.push(status_line("Saving your API key securely…", state.busy));
+                body.push(status_line(
+                    crate::i18n::tr("Saving your API key securely…"),
+                    state.busy,
+                ));
             }
         }
         // A failed attempt can always restart from a fresh link, except when
         // the only problem was an empty field the user can fix in place.
         if state.error.is_some() && !(kind == StepKind::EnterKey && !state.busy) {
             body.push(
-                login_button("login-retry", "Start a new sign-in")
+                login_button("login-retry", crate::i18n::tr("Start a new sign-in"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.select_login_provider(provider, cx)),
                     )
