@@ -182,11 +182,15 @@ impl Workspace {
                         // Helper phases and SSH results use separate channels.
                         // A buffered wake-success phase must not erase an SSH
                         // failure. Retry gets a fresh ID and resets the status.
-                        if !failed && panel.status.starts_with("Session creation failed:") {
+                        if !failed
+                            && panel
+                                .status
+                                .starts_with(crate::i18n::tr("Session creation failed"))
+                        {
                             return;
                         }
                         panel.status = if failed {
-                            format!("Session creation failed: {message}")
+                            crate::i18n::tr_fmt("Session creation failed: {}", &[message])
                         } else {
                             message.to_owned()
                         };
@@ -215,7 +219,7 @@ impl Workspace {
             let request_id = pending::next_remote_draft_id(&host);
             panel.update(cx, |panel, cx| {
                 panel.session_id = request_id.clone();
-                panel.status = format!("Retrying connection to {host}…");
+                panel.status = crate::i18n::tr_fmt("Retrying connection to {}…", &[host.as_str()]);
                 cx.notify();
             });
             self.create_remote_draft_session(host.clone(), request_id, cx);
@@ -223,7 +227,11 @@ impl Workspace {
             self.remotes
                 .cloud_progress
                 .remove(Panel::STARTUP_SESSION_ID);
-            self.update_startup_status("Retrying connection to the default machine…", false, cx);
+            self.update_startup_status(
+                crate::i18n::tr("Retrying connection to the default machine…"),
+                false,
+                cx,
+            );
             self.create_default_session(
                 self.default_working_dir(),
                 Some(Panel::STARTUP_SESSION_ID.into()),
@@ -251,8 +259,8 @@ impl Workspace {
             panel.update(cx, |panel, cx| {
                 panel.session_id = request_id.clone();
                 panel.working_dir = directory.clone();
-                panel.title = "New local session".into();
-                panel.status = "Connecting to this computer…".into();
+                panel.title = crate::i18n::tr("New local session").into();
+                panel.status = crate::i18n::tr("Connecting to this computer…").into();
                 cx.notify();
             });
             self.bridge.send(Command::CreateSession {
@@ -280,7 +288,10 @@ impl Workspace {
         let failed = if startup {
             self.remotes.startup_failed
         } else {
-            panel.read(cx).status.starts_with("Session creation failed")
+            panel
+                .read(cx)
+                .status
+                .starts_with(crate::i18n::tr("Session creation failed"))
         };
         let theme = Theme::global();
         div()
@@ -325,9 +336,9 @@ impl Workspace {
                         div()
                             .text_color(if failed { theme.ERROR } else { theme.TEXT_DIM })
                             .child(if !remote && !failed && !self.connected {
-                                format!("Local server: {}", self.status)
+                                crate::i18n::tr_fmt("Local server: {}", &[self.status.as_str()])
                             } else {
-                                panel.read(cx).status.clone()
+                                crate::i18n::tr_dyn(&panel.read(cx).status).to_owned()
                             }),
                     )
                     .when_some(
@@ -341,9 +352,13 @@ impl Workspace {
                         |el, progress| el.child(progress.render()),
                     )
                     .child(div().text_color(theme.TEXT_DIM).child(if failed {
-                        "Not sent. Your draft and queued prompts are preserved."
+                        crate::i18n::tr("Not sent. Your draft and queued prompts are preserved.")
+                    } else if cloud {
+                        crate::i18n::tr(
+                            "This panel shares your cloud VM. Enter queues your prompt until connected.",
+                        )
                     } else {
-                        if cloud { "This panel shares your cloud VM. Enter queues your prompt until connected." } else { "Enter queues your prompt until the connection is ready." }
+                        crate::i18n::tr("Enter queues your prompt until the connection is ready.")
                     }))
                     .child(
                         div()
@@ -546,7 +561,7 @@ impl Workspace {
                     && slot.panel.read(cx).is_pending_session()
                 {
                     slot.panel.update(cx, |panel, cx| {
-                        panel.title = "Jcode Cloud".into();
+                        panel.title = crate::i18n::tr("Jcode Cloud").into();
                         cx.notify();
                     });
                 }
@@ -663,7 +678,7 @@ impl Workspace {
             let panel = cx.new(|cx| {
                 let mut panel = Panel::new(
                     Panel::MACHINES_SESSION_ID.into(),
-                    Some("New session destination".into()),
+                    Some(crate::i18n::tr("New session destination").into()),
                     None,
                     self.bridge.clone(),
                     cx,
@@ -736,7 +751,10 @@ impl Workspace {
         let weak = cx.weak_entity();
         let cancel = weak.clone();
         cx.new(|cx| {
-            PromptInput::new(cx, "SSH alias or user@hostname", move |host, _, _, app| {
+            PromptInput::new(
+                cx,
+                crate::i18n::tr("SSH alias or user@hostname"),
+                move |host, _, _, app| {
                 let _ = weak.update(app, |this, cx| this.connect_machine(Some(host), cx));
             })
             .with_on_overlay_cancel(move |app| {
@@ -810,8 +828,8 @@ impl Workspace {
             }
             self.remotes.notice = crate::config::persist_remote_hosts(&self.remotes.hosts)
                 .err()
-                .map(|error| format!("Could not save machines: {error}"));
-            self.remotes.status = Some(format!("Connecting to {host}…"));
+                .map(|error| crate::i18n::tr_fmt("Could not save machines: {}", &[&error.to_string()]));
+            self.remotes.status = Some(crate::i18n::tr_fmt("Connecting to {}…", &[&host]));
             self.open_remote_draft(host, cx);
         } else {
             self.remotes.notice = None;
@@ -837,7 +855,12 @@ impl Workspace {
                 self.remotes.default_host = host;
                 self.remotes.notice = None;
             }
-            Err(error) => self.remotes.notice = Some(format!("Could not save default: {error}")),
+            Err(error) => {
+                self.remotes.notice = Some(crate::i18n::tr_fmt(
+                    "Could not save default: {}",
+                    &[&error.to_string()],
+                ))
+            }
         }
         cx.notify();
     }
@@ -919,23 +942,35 @@ impl Workspace {
             .pinned_working_dir
             .clone()
             .or_else(|| self.default_working_dir())
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| crate::i18n::tr("Not set").into());
         div().flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().gap_2()
-                .child(mode("machine-destination-local", "This computer", host.is_none())
+                .child(mode(
+                    "machine-destination-local",
+                    crate::i18n::tr("This computer"),
+                    host.is_none(),
+                )
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.set_default_machine(None, cx);
                     })))
-                .child(mode("machine-destination-cloud", "Cloud", host.is_some_and(managed_destination))
+                .child(mode(
+                    "machine-destination-cloud",
+                    crate::i18n::tr("Cloud"),
+                    host.is_some_and(managed_destination),
+                )
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.set_default_machine(Some(MANAGED_CLOUD_HOST.into()), cx);
                     }))))
             .child(div().text_color(theme.TEXT_DIM).child(match host {
-                None => "Default directory on this computer".to_owned(),
-                Some(host) if managed_destination(host) => "Cloud directory: ~ (remote home)".into(),
-                Some(host) => format!("SSH · {host} · ~ (remote home)"),
+                None => crate::i18n::tr("Default directory on this computer").to_owned(),
+                Some(host) if managed_destination(host) => {
+                    crate::i18n::tr("Cloud directory: ~ (remote home)").into()
+                }
+                Some(host) => {
+                    crate::i18n::tr_fmt("SSH · {} · ~ (remote home)", &[host])
+                }
             }))
             .when(host.is_some(), |el| el.child(
                 div().text_color(theme.TEXT_DIM)
@@ -945,9 +980,9 @@ impl Workspace {
                 .px_3().py_2().rounded_full().bg(theme.TOOL_BG)
                 .cursor_pointer().hover(|el| el.bg(theme.ACCENT_DIM))
                 .child(if host.is_none() {
-                    format!("{path} · Change directory…")
+                    crate::i18n::tr_fmt("{} · Change directory…", &[&path])
                 } else {
-                    format!("Local directory: {path} · Change…")
+                    crate::i18n::tr_fmt("Local directory: {} · Change…", &[&path])
                 })
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
@@ -1061,16 +1096,20 @@ impl Workspace {
     ) -> gpui::AnyElement {
         let is_default = self.remotes.default_host == host;
         let label = match host.as_deref() {
-            Some(MANAGED_CLOUD_HOST) => "Jcode Cloud".into(),
-            Some(cloud_alpha::HOST) => "Personal cloud alpha (existing sessions only)".into(),
+            Some(MANAGED_CLOUD_HOST) => crate::i18n::tr("Jcode Cloud").into(),
+            Some(cloud_alpha::HOST) => {
+                crate::i18n::tr("Personal cloud alpha (existing sessions only)").into()
+            }
             Some(host) => host.to_owned(),
-            None => "This computer".into(),
+            None => crate::i18n::tr("This computer").into(),
         };
         let default_host = host.clone();
         let cloud_status = host
             .as_deref()
             .is_some_and(managed_destination)
-            .then(|| "Your own machine, run by Jcode. Sleeps when idle.".to_owned());
+            .then(|| {
+                crate::i18n::tr("Your own machine, run by Jcode. Sleeps when idle.").to_owned()
+            });
         div()
             .px_2()
             .py_2()
@@ -1145,9 +1184,9 @@ impl Workspace {
                                 }),
                             )
                             .child(if is_default {
-                                "✓ Default"
+                                crate::i18n::tr("✓ Default")
                             } else {
-                                "Set default"
+                                crate::i18n::tr("Set default")
                             }),
                     ),
             )
