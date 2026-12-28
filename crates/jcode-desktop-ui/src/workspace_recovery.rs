@@ -234,9 +234,13 @@ pub(crate) fn install(workspace: &Entity<Workspace>, window: &Window, app: &mut 
         if let Err(error) = quit_writer.clean_quit() {
             eprintln!("failed to disarm desktop crash recovery: {error:#}");
         }
+        // The on-device voice engine is a helper process owned by this app.
+        crate::voice_local::shutdown_engine();
         std::future::ready(())
     })
     .detach();
+    // Load the speech model now so the first recording streams immediately.
+    crate::voice_local::warm_engine();
     let workspace = workspace.downgrade();
     let window = window.window_handle();
     app.spawn(async move |cx| {

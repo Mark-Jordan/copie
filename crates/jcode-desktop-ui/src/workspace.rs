@@ -7540,6 +7540,11 @@ impl Workspace {
                             if let Err(error) = crate::config::set_voice(!current.enabled, model) {
                                 eprintln!("failed to persist voice setting: {error}");
                             }
+                            if current.enabled {
+                                crate::voice_local::shutdown_engine();
+                            } else {
+                                crate::voice_local::warm_engine();
+                            }
                             cx.notify();
                         }),
                     )
@@ -7595,6 +7600,9 @@ impl Workspace {
                                 if let Err(error) = crate::config::set_voice(true, model_id) {
                                     eprintln!("failed to persist voice model: {error}");
                                 }
+                                // A different model needs a fresh engine process.
+                                crate::voice_local::shutdown_engine();
+                                crate::voice_local::warm_engine();
                                 cx.notify();
                             }),
                         )

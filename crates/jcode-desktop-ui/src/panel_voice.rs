@@ -240,7 +240,9 @@ impl Panel {
     }
 
     pub(crate) fn supports_voice(&self) -> bool {
-        if !crate::config::voice().enabled {
+        // Voice input is opt-in, so the microphone stays hidden until Settings
+        // turns it on. Tests exercise the voice surface with the preference on.
+        if !crate::config::voice().enabled && !cfg!(test) {
             return false;
         }
         // Transcription runs on this computer and only the text is sent, so
@@ -851,11 +853,21 @@ impl Panel {
         cx.notify();
     }
 
-    /// While Jev routes a finished utterance, show it above the composer as a
-    /// prompt that is on its way. Coding-agent routes then land as a normal
-    /// prompt card, so the wait is visible from release to send.
+    /// While speech is captured, transcribed, or routed, show the live
+    /// transcript above the composer so words appear as they are spoken.
+    /// Coding-agent routes then land as a normal prompt card, so the wait is
+    /// visible from release to send.
     pub(super) fn render_voice_pending(&self) -> Option<gpui::AnyElement> {
-        if self.voice.phase != Phase::Routing || self.voice.live_transcript.trim().is_empty() {
+        let status = match self.voice.phase {
+            Phase::Recording => "Listening…",
+            Phase::Transcribing => "Transcribing…",
+            Phase::Routing => "Jev routing…",
+            _ => return None,
+        };
+        let live = self.voice.live_transcript.trim().to_string();
+        // Nothing to preview until the engine has produced words, except while
+        // listening where the label alone confirms capture is running.
+        if live.is_empty() && self.voice.phase != Phase::Recording {
             return None;
         }
         let theme = Theme::global();
@@ -882,19 +894,22 @@ impl Panel {
                         .debug_selector(|| "voice-pending-status".into())
                         .flex_none()
                         .text_color(theme.ACCENT)
-                        .child("Jev routing…"),
+                        .child(status),
                     "voice-pending-pulse",
                     pulse,
                     |el, opacity| el.opacity(opacity),
                 ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(theme.TEXT_USER)
-                        .child(self.voice.live_transcript.clone()),
-                )
+                .when(!live.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "voice-pending-text".into())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.TEXT_USER)
+                            .child(live.clone()),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -1374,7 +1389,9 @@ mod tests {
         )));
         #[cfg(target_os = "macos")]
         assert!(text.contains("Command+Shift+M") && !text.contains("Copilot"));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        assert!(text.contains("Ctrl+Shift+Space") && !text.contains("Copilot"));
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         assert!(text.contains("Copilot key"));
     }
 

@@ -6,11 +6,12 @@
 //! it in Settings.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jcode_voice::{NariEvent, VoiceError};
 
@@ -332,6 +333,7 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
         .ok_or_else(|| format!("转写失败：引擎没有返回文本（退出码 {:?}）", output.status.code()))
 }
 
+
 #[derive(Default)]
 struct LocalEvents {
     queue: VecDeque<NariEvent>,
@@ -360,13 +362,452 @@ impl LocalEvents {
     }
 }
 
-/// One local dictation attempt: microphone capture on a worker thread, then
-/// on-device transcription when the user stops. Mirrors `NariRecording`'s
-/// interface so the composer keeps its existing push-to-talk flow.
+fn publish(events: &Mutex<LocalEvents>, event: NariEvent) {
+    LocalEvents::lock(events).push(event);
+}
+
+/// One `sherpa-onnx-online-websocket-server` process, kept alive while pi-gui
+/// runs so a recording streams partial text without reloading the model.
+struct EngineServer {
+    child: std::process::Child,
+    port: u16,
+    model: &'static str,
+}
+
+static ENGINE: OnceLock<Mutex<Option<EngineServer>>> = OnceLock::new();
+
+fn lock_engine() -> std::sync::MutexGuard<'static, Option<EngineServer>> {
+    let mutex = ENGINE.get_or_init(|| Mutex::new(None));
+    mutex.lock().unwrap_or_else(|poisoned| {
+        mutex.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
+/// Stop the local streaming engine. Called when pi-gui quits and when voice
+/// input is turned off, so no helper process outlives the app.
+pub(crate) fn shutdown_engine() {
+    let mut slot = lock_engine();
+    if let Some(mut server) = slot.take() {
+        let _ = server.child.kill();
+        let _ = server.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .unwrap_or(6016)
+}
+
+fn model_file(model: &VoiceModel, name: &str) -> Result<String, String> {
+    find_file(&model_dir(model), name)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| format!("模型文件缺失：{name}"))
+}
+
+/// Start the streaming engine for `model` unless it is already running, and
+/// return the localhost port it listens on.
+fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
+    let mut slot = lock_engine();
+    if let Some(server) = slot.as_mut() {
+        let running = server.child.try_wait().ok().flatten().is_none();
+        if running && server.model == model.id {
+            return Ok(server.port);
+        }
+    }
+    if let Some(mut old) = slot.take() {
+        let _ = old.child.kill();
+        let _ = old.child.wait();
+    }
+    ensure_installed(model)?;
+    let exe = find_file(&engine_dir(), "sherpa-onnx-online-websocket-server.exe")
+        .ok_or_else(|| "语音引擎未安装".to_string())?;
+    let port = free_port();
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get().clamp(2, 4))
+        .unwrap_or(2);
+    let mut child = Command::new(exe)
+        .arg(format!("--tokens={}", model_file(model, "tokens.txt")?))
+        .arg(format!(
+            "--zipformer2-ctc-model={}",
+            model_file(model, "model.int8.onnx")?
+        ))
+        .arg(format!("--num-threads={threads}"))
+        .arg(format!("--port={port}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("无法启动语音引擎：{error}"))?;
+    // The server loads the model before it accepts connections.
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    if !ready {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("语音引擎未能启动".into());
+    }
+    *slot = Some(EngineServer {
+        child,
+        port,
+        model: model.id,
+    });
+    Ok(port)
+}
+
+/// Pre-load the streaming engine so the first recording streams text right
+/// away instead of waiting for the model to load.
+pub(crate) fn warm_engine() {
+    let model = selected_model();
+    if model.kind != Kind::StreamingCtc || !model_ready(model) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _ = ensure_server(selected_model());
+    });
+}
+
+fn mask_key() -> [u8; 4] {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = nanos ^ 0x9E37_79B9_7F4A_7C15;
+    let mut key = [0u8; 4];
+    for byte in &mut key {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *byte = state as u8;
+    }
+    key
+}
+
+/// `(opcode, payload, consumed)` for the first complete frame in `data`.
+fn parse_frame(data: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
+    if data.len() < 2 {
+        return None;
+    }
+    let opcode = data[0] & 0x0f;
+    let masked = data[1] & 0x80 != 0;
+    let mut length = (data[1] & 0x7f) as usize;
+    let mut offset = 2;
+    if length == 126 {
+        if data.len() < 4 {
+            return None;
+        }
+        length = u16::from_be_bytes([data[2], data[3]]) as usize;
+        offset = 4;
+    } else if length == 127 {
+        if data.len() < 10 {
+            return None;
+        }
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&data[2..10]);
+        length = u64::from_be_bytes(bytes) as usize;
+        offset = 10;
+    }
+    if masked {
+        if data.len() < offset + 4 {
+            return None;
+        }
+        let key = [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
+        offset += 4;
+        if data.len() < offset + length {
+            return None;
+        }
+        let payload = data[offset..offset + length]
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ key[index % 4])
+            .collect();
+        return Some((opcode, payload, offset + length));
+    }
+    if data.len() < offset + length {
+        return None;
+    }
+    Some((opcode, data[offset..offset + length].to_vec(), offset + length))
+}
+
+/// Minimal blocking WebSocket client for the local sherpa-onnx server. Only
+/// loopback text and binary frames are needed, so there is no TLS or extension
+/// negotiation here.
+struct LocalSocket {
+    stream: std::net::TcpStream,
+    inbox: Vec<u8>,
+}
+
+impl LocalSocket {
+    fn connect(port: u16) -> Result<Self, String> {
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))
+            .map_err(|error| format!("无法连接语音引擎：{error}"))?;
+        let _ = stream.set_nodelay(true);
+        let mut socket = Self {
+            stream,
+            inbox: Vec::new(),
+        };
+        socket.handshake()?;
+        socket
+            .stream
+            .set_nonblocking(true)
+            .map_err(|error| format!("语音引擎连接失败：{error}"))?;
+        Ok(socket)
+    }
+
+    fn handshake(&mut self) -> Result<(), String> {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(mask_key());
+        let request = format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        self.stream
+            .set_nonblocking(false)
+            .map_err(|error| error.to_string())?;
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(|error| error.to_string())?;
+        self.stream
+            .write_all(request.as_bytes())
+            .map_err(|error| format!("语音引擎握手失败：{error}"))?;
+        let mut response = Vec::new();
+        let mut byte = [0u8; 1];
+        while !response.ends_with(b"\r\n\r\n") {
+            let read = self
+                .stream
+                .read(&mut byte)
+                .map_err(|error| format!("语音引擎握手失败：{error}"))?;
+            if read == 0 {
+                return Err("语音引擎连接被关闭".into());
+            }
+            response.push(byte[0]);
+            if response.len() > 8192 {
+                return Err("语音引擎握手响应过长".into());
+            }
+        }
+        let _ = self.stream.set_read_timeout(None);
+        if !response.starts_with(b"HTTP/1.1 101") {
+            return Err(format!(
+                "语音引擎握手失败：{}",
+                String::from_utf8_lossy(&response)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+            ));
+        }
+        Ok(())
+    }
+
+    fn send_frame(&mut self, opcode: u8, payload: &[u8]) -> Result<(), String> {
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x80 | opcode);
+        let length = payload.len();
+        if length < 126 {
+            frame.push(0x80 | length as u8);
+        } else if length <= u16::MAX as usize {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(length as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(length as u64).to_be_bytes());
+        }
+        let key = mask_key();
+        frame.extend_from_slice(&key);
+        frame.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(index, byte)| byte ^ key[index % 4]),
+        );
+        // Writes stay blocking so a large frame is never half sent.
+        let _ = self.stream.set_nonblocking(false);
+        let result = self
+            .stream
+            .write_all(&frame)
+            .map_err(|error| format!("语音引擎发送失败：{error}"));
+        let _ = self.stream.set_nonblocking(true);
+        result
+    }
+
+    /// The engine reads mono 16 kHz float samples from binary frames.
+    fn send_audio(&mut self, samples: &[i16]) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(samples.len() * 4);
+        for sample in samples {
+            bytes.extend_from_slice(&(*sample as f32 / 32768.0).to_le_bytes());
+        }
+        self.send_frame(0x2, &bytes)
+    }
+
+    fn send_done(&mut self) -> Result<(), String> {
+        self.send_frame(0x1, b"Done")
+    }
+
+    /// Collect every text message the server has sent so far.
+    fn poll_text(&mut self) -> Result<Vec<String>, String> {
+        let mut chunk = [0u8; 16384];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => self.inbox.extend_from_slice(&chunk[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(format!("语音引擎读取失败：{error}")),
+            }
+        }
+        let mut texts = Vec::new();
+        while let Some((opcode, payload, used)) = parse_frame(&self.inbox) {
+            self.inbox.drain(..used);
+            match opcode {
+                0x1 => texts.push(String::from_utf8_lossy(&payload).into_owned()),
+                0x9 => self.send_frame(0xA, &payload)?,
+                0x8 => break,
+                _ => {}
+            }
+        }
+        Ok(texts)
+    }
+}
+
+/// Partial transcripts arrive per utterance: after a pause the engine resets
+/// its stream and starts a new segment. Keep finished segments and show the
+/// current one as the live tail.
+#[derive(Default)]
+struct Transcript {
+    committed: String,
+    current: String,
+}
+
+fn needs_space(head: &str, tail: &str) -> bool {
+    let last = head.chars().last();
+    let first = tail.chars().next();
+    match (last, first) {
+        (Some(a), Some(b)) => {
+            (a.is_ascii_alphanumeric() || matches!(a, '.' | ',' | '?' | '!' | ';' | ':'))
+                && b.is_ascii_alphanumeric()
+        }
+        _ => false,
+    }
+}
+
+impl Transcript {
+    fn text(&self) -> String {
+        let mut text = self.committed.clone();
+        if !self.current.is_empty() {
+            if needs_space(&text, &self.current) {
+                text.push(' ');
+            }
+            text.push_str(&self.current);
+        }
+        text
+    }
+
+    /// Feed one engine message. Returns true when the visible text changed.
+    fn apply(&mut self, message: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
+            return false;
+        };
+        let segment = value
+            .get("text")
+            .and_then(|text| text.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let is_final = value
+            .get("is_final")
+            .and_then(|flag| flag.as_bool())
+            .unwrap_or(false);
+        let is_eof = value
+            .get("is_eof")
+            .and_then(|flag| flag.as_bool())
+            .unwrap_or(false);
+        let before = self.text();
+        if is_final && !is_eof {
+            if !segment.is_empty() {
+                if needs_space(&self.committed, &segment) {
+                    self.committed.push(' ');
+                }
+                self.committed.push_str(&segment);
+            }
+            self.current.clear();
+        } else {
+            self.current = segment;
+        }
+        self.text() != before
+    }
+}
+
+fn wav_from_samples(samples: &[i16]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + samples.len() * 2);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&(16000u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
+}
+
+fn wav_samples(wav: &[u8]) -> Vec<i16> {
+    let start = wav
+        .windows(4)
+        .position(|window| window == b"data")
+        .map(|index| index + 8)
+        .unwrap_or(44)
+        .min(wav.len());
+    wav[start..]
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect()
+}
+
+/// Recent input loudness for the composer's level meter.
+fn level_bits(samples: &[i16]) -> u32 {
+    let recent = &samples[samples.len().saturating_sub(1600)..];
+    if recent.is_empty() {
+        return 0f32.to_bits();
+    }
+    let sum: f64 = recent
+        .iter()
+        .map(|sample| {
+            let value = *sample as f64;
+            value * value
+        })
+        .sum();
+    let rms = (sum / recent.len() as f64).sqrt() / 32768.0;
+    ((rms * 4.0).min(1.0) as f32).to_bits()
+}
+
+/// One local dictation attempt: microphone capture on a worker thread, streamed
+/// to the on-device engine so text appears in the composer while speaking.
+/// Mirrors `NariRecording`'s interface so the composer keeps its push-to-talk
+/// flow.
 pub(crate) struct LocalRecording {
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     events: Arc<Mutex<LocalEvents>>,
+    level: Arc<AtomicU32>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -377,51 +818,22 @@ impl LocalRecording {
         }
         let events = Arc::new(Mutex::new(LocalEvents::default()));
         let stop = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
+        let level = Arc::new(AtomicU32::new(0));
         let worker_stop = stop.clone();
+        let worker_cancel = cancel.clone();
         let worker_events = events.clone();
+        let worker_level = level.clone();
         let worker = std::thread::Builder::new()
             .name("pi-voice".into())
             .spawn(move || {
-                let mut mic = match jcode_voice::MicrophoneRecording::start_cancellable(
-                    worker_cancel.clone(),
-                ) {
-                    Ok(mic) => mic,
-                    Err(error) => {
-                        LocalEvents::lock(&worker_events).push(NariEvent::Finished(Err(error)));
-                        return;
-                    }
-                };
-                while !worker_stop.load(Ordering::SeqCst) && !worker_cancel.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                let wav = match mic.stop() {
-                    Ok(wav) => wav,
-                    Err(error) => {
-                        LocalEvents::lock(&worker_events).push(NariEvent::Finished(Err(error)));
-                        return;
-                    }
-                };
-                if worker_cancel.load(Ordering::SeqCst) {
-                    LocalEvents::lock(&worker_events)
-                        .push(NariEvent::Finished(Err(VoiceError::Cancelled)));
-                    return;
-                }
-                let model = selected_model();
-                let result = ensure_installed(model).and_then(|_| transcribe_wav(&wav, model));
-                let mut events = LocalEvents::lock(&worker_events);
-                if let Ok(text) = &result {
-                    events.push(NariEvent::Transcript(text.clone()));
-                }
-                events.push(NariEvent::Finished(
-                    result.map_err(|_| VoiceError::CaptureFailed),
-                ));
+                run_worker(worker_cancel, worker_stop, worker_events, worker_level);
             })
             .map_err(|_| VoiceError::CaptureFailed)?;
         Ok(Self {
             stop,
             cancel,
             events,
+            level,
             worker: Some(worker),
         })
     }
@@ -448,7 +860,7 @@ impl LocalRecording {
     }
 
     pub(crate) fn audio_level(&self) -> f32 {
-        0.0
+        f32::from_bits(self.level.load(Ordering::SeqCst))
     }
 
     pub(crate) fn is_finished(&self) -> bool {
@@ -461,6 +873,127 @@ impl Drop for LocalRecording {
         self.cancel.store(true, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
     }
+}
+
+fn run_worker(
+    cancel: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    events: Arc<Mutex<LocalEvents>>,
+    level: Arc<AtomicU32>,
+) {
+    let model = selected_model();
+    let (pcm, mut rx) = match jcode_voice::MicrophoneRecording::start_pcm_cancellable(cancel.clone())
+    {
+        Ok(pair) => pair,
+        Err(error) => {
+            publish(&events, NariEvent::Finished(Err(error)));
+            return;
+        }
+    };
+    let mut pcm = Some(pcm);
+    // The streaming model talks to the warm engine server; the other models
+    // still transcribe the finished recording in one shot.
+    let mut socket = if model.kind == Kind::StreamingCtc && model_ready(model) {
+        ensure_server(model)
+            .ok()
+            .and_then(|port| LocalSocket::connect(port).ok())
+    } else {
+        None
+    };
+    let mut samples: Vec<i16> = Vec::new();
+    let mut transcript = Transcript::default();
+    let mut draining = false;
+    loop {
+        let mut captured = false;
+        while let Ok(chunk) = rx.try_recv() {
+            captured = true;
+            if let Some(active) = socket.as_mut()
+                && active.send_audio(&chunk).is_err()
+            {
+                // Fall back to the one-shot path for the finished recording.
+                socket = None;
+            }
+            samples.extend_from_slice(&chunk);
+        }
+        if captured {
+            level.store(level_bits(&samples), Ordering::SeqCst);
+        }
+        if let Some(active) = socket.as_mut() {
+            match active.poll_text() {
+                Ok(texts) => {
+                    for text in texts {
+                        if transcript.apply(&text) {
+                            publish(&events, NariEvent::Transcript(transcript.text()));
+                        }
+                    }
+                }
+                Err(_) => socket = None,
+            }
+        }
+        if cancel.load(Ordering::SeqCst) {
+            publish(&events, NariEvent::Finished(Err(VoiceError::Cancelled)));
+            return;
+        }
+        if stop.load(Ordering::SeqCst) && !draining {
+            draining = true;
+            // Releasing the microphone drops the sender, so the next pass
+            // drains the last buffered chunks and then reports disconnection.
+            if let Some(pcm) = pcm.take() {
+                let _ = pcm.finish();
+            }
+            continue;
+        }
+        if draining
+            && matches!(
+                rx.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            )
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if cancel.load(Ordering::SeqCst) {
+        publish(&events, NariEvent::Finished(Err(VoiceError::Cancelled)));
+        return;
+    }
+    if let Some(mut active) = socket.take() {
+        let _ = active.send_done();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut done = false;
+        while Instant::now() < deadline && !done {
+            match active.poll_text() {
+                Ok(texts) => {
+                    for text in texts {
+                        if text == "Done!" {
+                            done = true;
+                        } else if transcript.apply(&text) {
+                            publish(&events, NariEvent::Transcript(transcript.text()));
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+            if !done {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let text = transcript.text();
+        if !text.trim().is_empty() {
+            publish(&events, NariEvent::Transcript(text.clone()));
+            publish(&events, NariEvent::Finished(Ok(text)));
+            return;
+        }
+    }
+    let wav = wav_from_samples(&samples);
+    let result = ensure_installed(model).and_then(|_| transcribe_wav(&wav, model));
+    if let Ok(text) = &result {
+        publish(&events, NariEvent::Transcript(text.clone()));
+    }
+    publish(
+        &events,
+        NariEvent::Finished(result.map_err(|_| VoiceError::CaptureFailed)),
+    );
 }
 
 #[cfg(test)]
@@ -480,5 +1013,105 @@ mod tests {
             text.contains("对我做了介绍"),
             "unexpected transcript: {text}"
         );
+    }
+
+    /// Real streaming check: play the archive's test wav through the engine the
+    /// way the microphone does and confirm partial text arrives while audio is
+    /// still being sent, then a final transcript at the end.
+    #[test]
+    #[ignore = "downloads the sherpa-onnx engine and model from GitHub"]
+    fn streaming_engine_shows_partial_text_before_the_recording_ends() {
+        let model = super::default_model();
+        super::ensure_installed(model).expect("engine and model install");
+        let port = super::ensure_server(model).expect("engine server");
+        let mut socket = super::LocalSocket::connect(port).expect("socket");
+        let wav = super::find_file(&super::model_dir(model), "0.wav").expect("test wav");
+        let samples = super::wav_samples(&std::fs::read(&wav).expect("read wav"));
+        let mut transcript = super::Transcript::default();
+        let mut partials: Vec<String> = Vec::new();
+        let mut done = false;
+        for chunk in samples.chunks(3200) {
+            socket.send_audio(chunk).expect("send audio");
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            for text in socket.poll_text().expect("poll") {
+                if text == "Done!" {
+                    done = true;
+                    continue;
+                }
+                if transcript.apply(&text) {
+                    let live = transcript.text();
+                    if !live.is_empty() && partials.last() != Some(&live) {
+                        partials.push(live);
+                    }
+                }
+            }
+        }
+        assert!(
+            partials.len() > 1,
+            "expected several live updates while speaking, got {partials:?}"
+        );
+        assert!(
+            partials.iter().any(|text| text.contains("对我")),
+            "expected partial text before the recording ended, got {partials:?}"
+        );
+        socket.send_done().expect("done");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline && !done {
+            for text in socket.poll_text().expect("poll") {
+                if text == "Done!" {
+                    done = true;
+                } else {
+                    transcript.apply(&text);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let final_text = transcript.text();
+        eprintln!("partials: {partials:#?}");
+        eprintln!("final: {final_text}");
+        assert!(done, "engine never finished");
+        assert!(
+            final_text.contains("对我做了介绍"),
+            "unexpected final transcript: {final_text}"
+        );
+        super::shutdown_engine();
+    }
+
+    #[test]
+    fn frames_parse_across_partial_buffers() {
+        // 130 bytes of payload forces the 16-bit extended length.
+        let payload = vec![b'x'; 130];
+        let mut frame = vec![0x81, 126];
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        frame.extend_from_slice(&payload);
+        assert!(super::parse_frame(&frame[..3]).is_none());
+        let (opcode, body, used) = super::parse_frame(&frame).expect("frame");
+        assert_eq!(opcode, 0x1);
+        assert_eq!(body, payload);
+        assert_eq!(used, frame.len());
+    }
+
+    #[test]
+    fn segments_join_chinese_without_spaces_and_english_with_them() {
+        let mut transcript = super::Transcript::default();
+        // A partial is the whole current utterance; a final repeats it whole.
+        transcript.apply(r#"{"text": "对我做了", "is_final": false}"#);
+        assert_eq!(transcript.text(), "对我做了");
+        transcript.apply(r#"{"text": "对我做了介绍", "is_final": true}"#);
+        assert_eq!(transcript.text(), "对我做了介绍");
+        transcript.apply(r#"{"text": "hello", "is_final": false}"#);
+        assert_eq!(transcript.text(), "对我做了介绍hello");
+        transcript.apply(r#"{"text": "hello world", "is_final": true}"#);
+        assert_eq!(transcript.text(), "对我做了介绍hello world");
+        transcript.apply(r#"{"text": "next", "is_final": false}"#);
+        assert_eq!(transcript.text(), "对我做了介绍hello world next");
+    }
+
+    #[test]
+    fn wav_round_trips_captured_samples() {
+        let samples: Vec<i16> = (0..1600).map(|index| (index % 1000) as i16).collect();
+        let wav = super::wav_from_samples(&samples);
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(super::wav_samples(&wav), samples);
     }
 }

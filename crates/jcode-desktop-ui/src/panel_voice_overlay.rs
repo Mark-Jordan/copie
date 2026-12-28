@@ -832,7 +832,11 @@ mod tests {
                 );
                 assert!(card.left() >= px(0.) && card.right() <= px(width));
                 assert!(card.top() >= px(0.));
-                assert_eq!(vcx.debug_bounds("prompt-input").unwrap(), original_input);
+                // Listening shows the live transcript area, which grows the
+                // composer upward. Other phases keep the composer still.
+                if phase != Phase::Recording {
+                    assert_eq!(vcx.debug_bounds("prompt-input").unwrap(), original_input);
+                }
                 assert!(vcx.debug_bounds("voice-live-transcript").is_none());
                 assert_eq!(
                     vcx.debug_bounds("voice-waveform").is_some(),
