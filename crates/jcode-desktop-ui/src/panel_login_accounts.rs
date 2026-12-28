@@ -186,14 +186,14 @@ fn usage_summary(report: &UsageReport) -> (Option<String>, Option<String>) {
     if let Some(spend) = value("Local spend (this machine)") {
         return (Some(spend.to_owned()), plan);
     }
-    let period = |key: &str| {
+    let period = |key: &'static str| {
         value(key).map(|text| {
             let amount = if text.starts_with("No recorded usage") {
                 "$0.00".to_owned()
             } else {
-                dollars(text).unwrap_or_else(|| "n/a".into())
+                dollars(text).unwrap_or_else(|| crate::i18n::tr("n/a").into())
             };
-            format!("{} {amount}", key.to_lowercase())
+            format!("{} {amount}", crate::i18n::tr(key).to_lowercase())
         })
     };
     let parts: Vec<String> = [period("Today"), period("Lifetime")]
