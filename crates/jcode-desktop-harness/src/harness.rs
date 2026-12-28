@@ -1246,9 +1246,9 @@ fn create_remote_session(
         let _ = updates.send(Update::RemoteStatus {
             host: host.clone(),
             message: if managed {
-                "Connected. Creating Jcode session…".into()
+                tr("Connected. Creating Jcode session…").into()
             } else {
-                "SSH connected. Creating Jcode session...".into()
+                tr("SSH connected. Creating Jcode session...").into()
             },
             request_id: request_id.clone(),
             failed: false,
@@ -1288,7 +1288,7 @@ fn create_remote_session(
         Ok((session, client)) => {
             let _ = updates.send(Update::RemoteStatus {
                 host: host.trim().to_owned(),
-                message: format!("Connected to {}", host.trim()),
+                message: tr_fmt("Connected to {}", &[host.trim()]),
                 request_id: request_id.clone(),
                 failed: false,
             });
@@ -1301,7 +1301,7 @@ fn create_remote_session(
         Err(error) => {
             let _ = updates.send(Update::RemoteStatus {
                 host,
-                message: format!("Remote session failed: {error}"),
+                message: tr_fmt("Remote session failed: {}", &[&error.to_string()]),
                 request_id,
                 failed: true,
             });
