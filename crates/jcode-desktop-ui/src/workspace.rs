@@ -5654,14 +5654,14 @@ impl Workspace {
             .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| {
-            let is_file = entry.file_type().map_or(true, |kind| !kind.is_dir());
+            let is_file = !entry_is_directory(entry);
             (is_file, entry.file_name().to_ascii_lowercase())
         });
 
         let mut rows = Vec::new();
         for entry in entries.into_iter().take(500) {
             let path = entry.path();
-            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let is_dir = entry_is_directory(&entry);
             let expanded = is_dir && self.expanded_directories.contains(&path);
             let row_path = path.clone();
             let label = entry.file_name().to_string_lossy().into_owned();
@@ -9776,15 +9776,23 @@ fn directory_entries(path: &Path) -> Result<Vec<PathBuf>, String> {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 return None;
             }
-            entry
-                .file_type()
-                .ok()
-                .filter(|kind| kind.is_dir())
-                .map(|_| entry.path())
+            entry_is_directory(&entry).then(|| entry.path())
         })
         .collect::<Vec<_>>();
     entries.sort_by_key(|path| path.file_name().map(|name| name.to_ascii_lowercase()));
     Ok(entries)
+}
+
+/// Windows directory junctions and symlinks report `is_dir() == false` on the
+/// raw directory entry file type. Follow links so a drive or folder shows every
+/// directory the user can actually open.
+fn entry_is_directory(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(kind) if kind.is_dir() => true,
+        Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
+        Ok(_) => false,
+        Err(_) => entry.path().is_dir(),
+    }
 }
 
 fn ranked_folder_matches_for_sessions(
@@ -13310,6 +13318,52 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(names, ["Alpha", "zeta"]);
         assert!(directory_entries(&root.join("missing")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn directory_browser_follows_directory_links() {
+        let root = std::env::temp_dir().join(format!(
+            "jcode-picker-links-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let target = root.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.join("linked");
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&target, &link).is_ok();
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link).is_ok();
+        #[cfg(not(any(windows, unix)))]
+        let created = false;
+        if !created {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        let names = directory_entries(&root)
+            .unwrap()
+            .into_iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["linked", "target"]);
+        assert!(entry_is_directory(
+            &std::fs::read_dir(&root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .find(|entry| entry.file_name() == "linked")
+                .unwrap()
+        ));
+
+        #[cfg(windows)]
+        let _ = std::fs::remove_dir(&link);
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&link);
         std::fs::remove_dir_all(root).unwrap();
     }
 
