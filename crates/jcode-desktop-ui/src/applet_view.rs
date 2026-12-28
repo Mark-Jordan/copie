@@ -793,7 +793,9 @@ fn node(
                 node_ref
                     .fallback
                     .clone()
-                    .unwrap_or_else(|| format!("Unsupported applet element: {type_name}")),
+                    .unwrap_or_else(|| {
+                        crate::i18n::tr_fmt("Unsupported applet element: {}", &[type_name])
+                    }),
             )
             .into_any_element(),
     }

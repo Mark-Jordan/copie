@@ -142,7 +142,7 @@ impl Panel {
                                     image
                                         .label
                                         .clone()
-                                        .unwrap_or_else(|| "Image preview".into()),
+                                        .unwrap_or_else(|| crate::i18n::tr("Image preview").into()),
                                 ),
                         )
                         .children(

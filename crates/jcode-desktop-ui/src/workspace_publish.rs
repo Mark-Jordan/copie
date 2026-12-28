@@ -44,7 +44,7 @@ impl Workspace {
         let panel = self.slots[self.active].panel.clone();
         panel.update(cx, |panel, cx| {
             panel.set_publish_tracker(true);
-            panel.status = "Starting publish…".into();
+            panel.status = crate::i18n::tr("Starting publish…").into();
             cx.notify();
         });
         self.bridge.send(Command::CreateSession {

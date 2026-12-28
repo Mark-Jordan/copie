@@ -73,7 +73,7 @@ impl InlineImage {
             key: format!("inline-diagram-{key}").into(),
             fit_size: Some((diagram.width() * scale, diagram.height() * scale)),
             media: Media::Diagram(diagram),
-            metadata: Some("Mermaid diagram".into()),
+            metadata: Some(crate::i18n::tr("Mermaid diagram").into()),
             fit_scroll: None,
             on_gesture: None,
         }

@@ -142,7 +142,11 @@ impl Workspace {
             .text_color(Theme::global().TEXT_DIM)
             .occlude()
             .tooltip(|_, cx| {
-                cx.new(|_| super::remotes::HeaderTooltip("Show sidebar (Ctrl+B)".into()))
+                cx.new(|_| {
+                    super::remotes::HeaderTooltip(
+                        crate::i18n::tr("Show sidebar (Ctrl+B)").into(),
+                    )
+                })
                     .into()
             })
             .hover(|el| {

@@ -113,9 +113,9 @@ impl Panel {
             }
             .into(),
             title: if observe {
-                "Observe tool context"
+                crate::i18n::tr("Observe tool context")
             } else {
-                "Live conversation mirror"
+                crate::i18n::tr("Live conversation mirror")
             }
             .into(),
             file_path: String::new(),

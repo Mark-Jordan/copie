@@ -1445,6 +1445,14 @@ zh_hans_table! {
     "Sidebar sections · {}. Click to open or scroll to switch sections." => "侧边栏分区 · {}。点击可打开，滚动可切换分区。",
     "[process exited]" => "[进程已退出]",
     "{} session" => "{} 个会话",
+    "Starting publish…" => "正在开始发布…",
+    "Dismiss notification" => "关闭通知",
+    "Show sidebar (Ctrl+B)" => "显示侧边栏（Ctrl+B）",
+    "Mermaid diagram" => "Mermaid 图表",
+    "Image preview" => "图片预览",
+    "Unsupported applet element: {}" => "不支持的小程序元素：{}",
+    "Observe tool context" => "查看工具上下文",
+    "Live conversation mirror" => "实时对话镜像",
 }
 
 #[cfg(test)]

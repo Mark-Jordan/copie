@@ -133,7 +133,11 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|style| style.bg(theme.ACCENT.opacity(0.15)))
                     .tooltip(|_, cx| {
-                        cx.new(|_| super::remotes::HeaderTooltip("Dismiss notification".into()))
+                        cx.new(|_| {
+                            super::remotes::HeaderTooltip(
+                                crate::i18n::tr("Dismiss notification").into(),
+                            )
+                        })
                             .into()
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
