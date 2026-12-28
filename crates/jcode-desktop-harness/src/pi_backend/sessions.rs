@@ -302,6 +302,11 @@ fn parent_session_id_from_header(header: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())?;
     let path = Path::new(raw);
+    if !path.is_file() {
+        // The parent session file is gone (deleted or archived elsewhere).
+        // Treat the child as a root so it is not orphaned in the sidebar.
+        return None;
+    }
     if path.is_file()
         && let Ok(file) = File::open(path)
     {
@@ -600,5 +605,30 @@ mod tests {
     fn encodes_windows_and_unix_usage() {
         let usage = json!({"input": 10, "output": 3, "cacheRead": 4, "cacheWrite": 2});
         assert_eq!(usage_counters(&usage), (10, 3, 4, 2));
+    }
+
+    #[test]
+    fn missing_parent_file_treats_child_as_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("2026_parent-id.jsonl");
+        std::fs::write(
+            &parent,
+            format!(
+                "{}\n",
+                json!({"type": "session", "id": "parent-id", "cwd": "/tmp"})
+            ),
+        )
+        .unwrap();
+        let header = json!({
+            "type": "session",
+            "id": "child-id",
+            "parentSession": parent.to_string_lossy(),
+        });
+        assert_eq!(
+            parent_session_id_from_header(&header).as_deref(),
+            Some("parent-id")
+        );
+        std::fs::remove_file(&parent).unwrap();
+        assert_eq!(parent_session_id_from_header(&header), None);
     }
 }

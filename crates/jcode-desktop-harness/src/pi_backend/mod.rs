@@ -41,6 +41,13 @@ enum InjectMode {
     FollowUp,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunTrigger {
+    Task,
+    ParentMessage,
+    Resume,
+}
+
 enum PiSessionCommand {
     Watch,
     Send {
@@ -53,6 +60,7 @@ enum PiSessionCommand {
         mode: InjectMode,
         display: bool,
         reply: Option<Sender<Result<(), String>>>,
+        trigger: RunTrigger,
     },
     Cancel,
     SetModel(String),
@@ -84,6 +92,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
         updates: updates.clone(),
         subagents: Arc::new(SubagentStore::default()),
         control,
+        starting: Arc::new(Mutex::new(HashSet::new())),
     };
     let control_server: Option<ControlServer> = listener
         .map(|listener| subagents::serve_control(listener, context.clone()));
@@ -135,10 +144,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 spawn_resume(context.clone(), session_id);
             }
             Command::Unwatch { session_id } => {
-                let mut map = lock_workers(&workers);
-                if let Some(worker) = map.remove(&session_id) {
-                    let _ = worker.send(PiSessionCommand::Stop);
-                }
+                unwatch_session(&workers, &session_id);
             }
             Command::Send {
                 session_id,
@@ -250,6 +256,12 @@ fn route(workers: &SharedWorkers, session_id: &str, command: PiSessionCommand) -
     }
 }
 
+/// Detach the UI view without stopping the worker. Subagents and resumed
+/// sessions keep their pi process; explicit shutdown/termination stops them.
+fn unwatch_session(workers: &SharedWorkers, session_id: &str) {
+    let _ = lock_workers(workers).contains_key(session_id);
+}
+
 fn default_cwd() -> PathBuf {
     if let Ok(cwd) = std::env::current_dir()
         && cwd.is_dir()
@@ -292,23 +304,30 @@ fn spawn_create(
                 .map(PathBuf::from)
                 .filter(|path| path.is_dir())
                 .unwrap_or_else(default_cwd);
-            let options = subagents::base_options(&context, None);
+            let session_token = context.control.issue_token();
+            let options = subagents::base_options(&context, None, &session_token);
             let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
                 Ok(rpc) => rpc,
-                Err(error) => return fail(error),
+                Err(error) => {
+                    context.control.revoke_token(&session_token);
+                    return fail(error);
+                }
             };
             let state = match fetch_state(&rpc) {
                 Ok(state) => state,
                 Err(error) => {
                     rpc.shutdown();
+                    context.control.revoke_token(&session_token);
                     return fail(error);
                 }
             };
             let Some(session_id) = state.get("sessionId").and_then(Value::as_str) else {
                 rpc.shutdown();
+                context.control.revoke_token(&session_token);
                 return fail(tr("pi did not report a session id").into());
             };
             let session_id = session_id.to_string();
+            context.control.bind_token(&session_token, &session_id);
             let session = session_info_from_state(&session_id, &state, Some(&cwd));
             let (tx, rx) = channel();
             lock_workers(&context.workers).insert(session_id.clone(), tx);
@@ -392,6 +411,7 @@ struct WorkerState {
     provider: Option<String>,
     model_id: Option<String>,
     thinking_level: Option<String>,
+    run_trigger: RunTrigger,
 }
 
 impl WorkerState {
@@ -415,6 +435,7 @@ impl WorkerState {
             provider: None,
             model_id: None,
             thinking_level: None,
+            run_trigger: RunTrigger::Resume,
         }
     }
 
@@ -556,6 +577,7 @@ impl WorkerState {
                 }
                 match rpc.request_default(prompt) {
                     Ok(_) => {
+                        self.run_trigger = RunTrigger::Resume;
                         self.emit(ApiEvent::MessageAccepted {
                             session_id: self.session_id.clone(),
                         });
@@ -575,6 +597,7 @@ impl WorkerState {
                 mode,
                 display,
                 reply,
+                trigger,
             } => {
                 let mut prompt = json!({"type": "prompt", "message": content});
                 if self.streaming {
@@ -586,6 +609,7 @@ impl WorkerState {
                 }
                 match rpc.request_default(prompt) {
                     Ok(_) => {
+                        self.run_trigger = trigger;
                         if display {
                             self.emit(ApiEvent::PeerUserMessage {
                                 session_id: self.session_id.clone(),
@@ -602,10 +626,7 @@ impl WorkerState {
                         }
                         if let Some(binding) = self.subagent.clone() {
                             binding.set_status("error", Some(reason.clone()));
-                            binding.deliver(tr_fmt(
-                                "[subagent \"{}\" error]\n{}",
-                                &[&binding.label, &reason],
-                            ));
+                            binding.deliver_report("error", &reason);
                         } else {
                             let _ = self.updates.send(Update::SendFailed {
                                 session_id: self.session_id.clone(),
@@ -921,18 +942,18 @@ impl WorkerState {
                     };
                     let output = self.last_assistant.clone();
                     binding.set_status(status, Some(output.clone()));
-                    let detail = if let Some(error) = &self.last_error {
-                        error.clone()
-                    } else if output.trim().is_empty() {
-                        tr("(no output)").to_string()
-                    } else {
-                        output
-                    };
-                    binding.deliver(tr_fmt(
-                        "[subagent \"{}\" {}]\n{}",
-                        &[&binding.label, status, &detail],
-                    ));
+                    if self.run_trigger == RunTrigger::Task {
+                        let detail = if let Some(error) = &self.last_error {
+                            error.clone()
+                        } else if output.trim().is_empty() {
+                            tr("(no output)").to_string()
+                        } else {
+                            output
+                        };
+                        binding.deliver_report(status, &detail);
+                    }
                 }
+                self.run_trigger = RunTrigger::Resume;
             }
             "auto_retry_start" => {
                 let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
@@ -1169,6 +1190,36 @@ fn tool_result_text(value: &Value) -> String {
     }
 }
 
+const WORKER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+const WORKER_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+struct WorkerActivity {
+    last_event: Instant,
+    next_check: Instant,
+}
+
+impl WorkerActivity {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_event: now,
+            next_check: now + WORKER_HEARTBEAT_INTERVAL,
+        }
+    }
+
+    fn note_event(&mut self, now: Instant) {
+        self.last_event = now;
+    }
+
+    fn timed_out(&mut self, now: Instant) -> bool {
+        if now < self.next_check {
+            return false;
+        }
+        self.next_check = now + WORKER_HEARTBEAT_INTERVAL;
+        now.checked_duration_since(self.last_event)
+            .is_some_and(|elapsed| elapsed >= WORKER_INACTIVITY_TIMEOUT)
+    }
+}
+
 fn session_worker(
     session_id: &str,
     rpc: PiRpc,
@@ -1184,6 +1235,10 @@ fn session_worker(
         None => match fetch_state(&rpc) {
             Ok(state) => state,
             Err(error) => {
+                if let Some(binding) = state.subagent.clone() {
+                    binding.set_status("crashed", Some(error.clone()));
+                    binding.deliver_report("crashed", &error);
+                }
                 let _ = updates.send(Update::SessionLost {
                     session_id: session_id.to_string(),
                     reason: error,
@@ -1230,15 +1285,18 @@ fn session_worker(
                 mode: InjectMode::FollowUp,
                 display: true,
                 reply: None,
+                trigger: RunTrigger::ParentMessage,
             },
             &rpc,
         );
     }
 
     let mut detached = false;
+    let mut activity = WorkerActivity::new(Instant::now());
     loop {
         let mut stop = false;
         while let Ok(command) = commands.try_recv() {
+            activity.note_event(Instant::now());
             if state.handle_command(command, &rpc) {
                 stop = true;
                 break;
@@ -1252,15 +1310,32 @@ fn session_worker(
             break;
         }
         if let Some(record) = rpc.next_event(EVENT_POLL) {
+            activity.note_event(Instant::now());
             state.handle_event(record);
+        }
+        if activity.timed_out(Instant::now()) {
+            let reason = "terminated after 30 minutes without activity";
+            if let Some(binding) = state.subagent.clone() {
+                binding.set_status("stopped", Some(reason.to_string()));
+                binding.deliver_report("stopped", reason);
+            }
+            lock_workers(&context.workers).remove(session_id);
+            detached = true;
+            break;
         }
     }
 
     if !detached && rpc.is_closed() {
+        let reason = rpc.exit_message();
+        if let Some(binding) = state.subagent.clone() {
+            binding.set_status("crashed", Some(reason.clone()));
+            binding.deliver_report("crashed", &reason);
+        }
         let _ = updates.send(Update::SessionLost {
             session_id: session_id.to_string(),
-            reason: rpc.exit_message(),
+            reason,
         });
+        lock_workers(&context.workers).remove(session_id);
     }
     rpc.shutdown();
 }
@@ -1269,6 +1344,90 @@ fn session_worker(
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    fn subagent_test_context(directory: &std::path::Path) -> BridgeContext {
+        let updates = crate::harness::test_update_sender();
+        BridgeContext {
+            workers: Arc::new(Mutex::new(HashMap::new())),
+            updates,
+            subagents: Arc::new(SubagentStore::with_directory(directory.to_path_buf())),
+            control: subagents::disabled_control(),
+            starting: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    #[test]
+    fn subagent_settle_only_auto_relays_task_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagent_test_context(directory.path());
+        ctx.subagents.put(subagents::SubagentRecord {
+            session_id: "child".into(),
+            parent_session_id: "parent-a".into(),
+            label: "probe".into(),
+            task: "work".into(),
+            status: "running".into(),
+            last_output: String::new(),
+            session_file: None,
+            cwd: None,
+            updated_at_ms: 1,
+            swarm_id: None,
+            task_id: None,
+        });
+        let (parent_tx, parent_rx) = channel();
+        lock_workers(&ctx.workers).insert("parent-a".into(), parent_tx);
+        let binding = SubagentBinding {
+            parent_session_id: "parent-a".into(),
+            label: "probe".into(),
+            child_id: "child".into(),
+            workers: ctx.workers.clone(),
+            updates: ctx.updates.clone(),
+            store: ctx.subagents.clone(),
+        };
+        let mut state = WorkerState::new("child".into(), ctx.updates.clone(), Some(binding));
+        state.last_assistant = format!("HEAD{}TAIL", "x".repeat(5000));
+        state.run_trigger = RunTrigger::ParentMessage;
+        state.handle_event(json!({"type": "agent_settled"}));
+        assert!(
+            parent_rx.try_recv().is_err(),
+            "parent-message runs must not echo a report back"
+        );
+        assert_eq!(ctx.subagents.get("child").unwrap().status, "done");
+        state.run_trigger = RunTrigger::Task;
+        state.handle_event(json!({"type": "agent_settled"}));
+        let PiSessionCommand::Inject { content, .. } = parent_rx.recv().unwrap() else {
+            panic!("expected an auto report");
+        };
+        assert!(content.contains("TAIL"), "{content}");
+        assert!(content.contains("subagent_status"), "{content}");
+        assert!(!content.contains("HEAD"), "{content}");
+    }
+
+    #[test]
+    fn worker_activity_reaps_only_after_inactivity_timeout() {
+        let t0 = Instant::now();
+        let mut activity = WorkerActivity::new(t0);
+        assert!(!activity.timed_out(t0 + WORKER_HEARTBEAT_INTERVAL));
+        activity.note_event(t0 + Duration::from_secs(60));
+        assert!(!activity.timed_out(t0 + Duration::from_secs(60)));
+        assert!(!activity.timed_out(
+            t0 + Duration::from_secs(60) + WORKER_INACTIVITY_TIMEOUT - Duration::from_secs(1)
+        ));
+        assert!(activity.timed_out(
+            t0 + Duration::from_secs(60)
+                + WORKER_INACTIVITY_TIMEOUT
+                + WORKER_HEARTBEAT_INTERVAL
+        ));
+    }
+
+    #[test]
+    fn unwatch_detaches_without_stopping_the_worker() {
+        let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = channel();
+        lock_workers(&workers).insert("session-a".into(), tx);
+        unwatch_session(&workers, "session-a");
+        assert!(lock_workers(&workers).contains_key("session-a"));
+        assert!(rx.try_recv().is_err());
+    }
 
     fn wait_for(
         bridge: &Bridge,
@@ -1430,7 +1589,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let child_done = child
                 .as_ref()
-                .is_some_and(|record| record.status != "running");
+                .is_some_and(|record| subagents::is_terminal_status(&record.status));
             if child_done
                 && reports
                     .iter()
@@ -1550,10 +1709,12 @@ mod tests {
             let alpha = children.iter().find(|record| record.label == "alpha");
             let beta = children.iter().find(|record| record.label == "beta");
             let alpha_done = alpha.is_some_and(|record| {
-                record.status != "running" && record.last_output.contains("ALPHA_OK")
+                subagents::is_terminal_status(&record.status)
+                    && record.last_output.contains("ALPHA_OK")
             });
             let beta_done = beta.is_some_and(|record| {
-                record.status != "running" && record.last_output.contains("BETA_OK")
+                subagents::is_terminal_status(&record.status)
+                    && record.last_output.contains("BETA_OK")
             });
             let reports = updates
                 .iter()
@@ -1610,6 +1771,18 @@ mod tests {
         assert!(
             reports.iter().any(|content| content.contains("BETA_OK")),
             "parent did not receive the beta result: {reports:?}"
+        );
+        let boards = SubagentStore::default().swarms_for(&session_id);
+        assert!(!boards.is_empty(), "swarm did not persist a board");
+        assert!(
+            boards.iter().any(|board| {
+                board.tasks.len() == 2
+                    && board
+                        .tasks
+                        .iter()
+                        .all(|task| subagents::is_terminal_status(&task.status))
+            }),
+            "swarm board did not record both workers as finished: {boards:#?}"
         );
         for record in [alpha, beta] {
             let file = record.session_file.clone().expect("worker session file");

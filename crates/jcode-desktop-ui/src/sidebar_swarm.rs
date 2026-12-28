@@ -76,6 +76,7 @@ pub(super) fn status(session: &SessionInfo) -> (&str, bool) {
     match status {
         "running" | "working" | "active" | "busy" | "thinking" | "streaming" => ("working", true),
         "waiting_network" => ("blocked", false),
+        "blocked" => ("blocked", false),
         "completed" | "done" => ("done", false),
         "failed" | "error" | "crashed" => ("failed", false),
         "stopped" | "closed" | "aborted" => ("stopped", false),
@@ -217,6 +218,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn blocked_swarm_status_maps_to_blocked() {
+        let mut child = session("child", Some("root"));
+        child.swarm_status = Some("blocked".into());
+        assert_eq!(status(&child), ("blocked", false));
+        child.swarm_status = Some("crashed".into());
+        assert_eq!(status(&child), ("failed", false));
     }
 
     #[test]

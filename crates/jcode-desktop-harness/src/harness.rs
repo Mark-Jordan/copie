@@ -481,6 +481,14 @@ pub(crate) fn update_channel() -> (UpdateSender, UpdateReceiver) {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn test_update_sender() -> UpdateSender {
+    let (sender, receiver) = update_channel();
+    // Keep the queue open for tests that only assert on worker side effects.
+    std::mem::forget(receiver);
+    sender
+}
+
 impl UpdateSender {
     pub(crate) fn send(&self, update: Update) -> Result<(), async_channel::SendError<Update>> {
         let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());

@@ -5,10 +5,11 @@
 // receive subagent_report so they can talk back to their parent at any time.
 
 const CONTROL_PORT = process.env.PI_GUI_CONTROL_PORT || "";
-const CONTROL_TOKEN = process.env.PI_GUI_CONTROL_TOKEN || "";
+const SESSION_TOKEN = process.env.PI_GUI_SESSION_TOKEN || "";
 const PARENT_SESSION_ID = process.env.PI_GUI_PARENT_SESSION_ID || "";
 const AGENT_LABEL = process.env.PI_GUI_AGENT_LABEL || "";
-const SWARM_MAX_TASKS = 8;
+const SWARM_TASK_ID = process.env.PI_GUI_SWARM_TASK_ID || "";
+const SWARM_MAX_TASKS = 4;
 
 const TOOL_NAMES = [
   "subagent",
@@ -17,6 +18,7 @@ const TOOL_NAMES = [
   "subagent_status",
   "subagent_abort",
   "subagent_report",
+  "swarm_post",
 ];
 
 async function control(method, params = {}, signal) {
@@ -34,7 +36,7 @@ async function control(method, params = {}, signal) {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-pi-gui-token": CONTROL_TOKEN,
+        "x-pi-gui-token": SESSION_TOKEN,
       },
       body: JSON.stringify({ method, params }),
       signal: combined,
@@ -88,6 +90,18 @@ export default function piGuiSubagents(pi) {
     }
     const active = new Set(pi.getActiveTools());
     for (const name of TOOL_NAMES) active.delete(name);
+    // Tool matrix:
+    // - Root session, subagents enabled: subagent + send/status/abort.
+    // - Root session, swarm enabled: swarm + send/status/abort.
+    // - Child session: only subagent_report, plus swarm_post when this child
+    //   is a swarm worker. Child sessions never receive subagent, swarm, or
+    //   management tools, so nesting is impossible from the extension.
+    if (PARENT_SESSION_ID) {
+      active.add("subagent_report");
+      if (SWARM_TASK_ID) active.add("swarm_post");
+      pi.setActiveTools(Array.from(active));
+      return;
+    }
     const management = ["subagent_send", "subagent_status", "subagent_abort"];
     if (config.subagents) {
       active.add("subagent");
@@ -97,7 +111,6 @@ export default function piGuiSubagents(pi) {
       active.add("swarm");
       for (const name of management) active.add(name);
     }
-    if (PARENT_SESSION_ID) active.add("subagent_report");
     pi.setActiveTools(Array.from(active));
   }
 
@@ -216,7 +229,7 @@ export default function piGuiSubagents(pi) {
     name: "swarm",
     label: "Swarm",
     description:
-      "Start several background subagent sessions at once under this session. Each task runs in its own pi session, appears under this session in the pi-gui sidebar, and reports back when it finishes. Use subagent_send, subagent_status, and subagent_abort with the returned session ids to coordinate them.",
+      "Start up to 4 background subagent sessions at once under this session. Each task runs in its own pi session, appears under this session in the pi-gui sidebar, joins a shared task board, and reports back when it finishes. Use subagent_send, subagent_status, and subagent_abort with the returned session ids to coordinate them.",
     promptSnippet:
       "Start multiple parallel subagent sessions at once; returns their session ids",
     promptGuidelines: [
@@ -273,40 +286,24 @@ export default function piGuiSubagents(pi) {
         const label = value.label ? String(value.label).trim() : undefined;
         return { task, label: label || undefined };
       });
-      const settled = await Promise.allSettled(
-        tasks.map((task) =>
-          control(
-            "spawn",
-            {
-              parent_session_id: session.id,
-              parent_session_file: session.file,
-              cwd: session.cwd,
-              model: session.model,
-              thinking: session.thinking,
-              task: task.task,
-              label: task.label,
-            },
-            signal,
-          ),
-        ),
+      const result = await control(
+        "swarm",
+        {
+          parent_session_id: session.id,
+          parent_session_file: session.file,
+          cwd: session.cwd,
+          model: session.model,
+          thinking: session.thinking,
+          tasks,
+        },
+        signal,
       );
-      const spawned = [];
-      const failed = [];
-      settled.forEach((outcome, index) => {
-        if (outcome.status === "fulfilled") {
-          spawned.push({ index, ...outcome.value });
-        } else {
-          failed.push({
-            index,
-            label: tasks[index].label || "",
-            error: String(outcome.reason?.message || outcome.reason),
-          });
-        }
-      });
+      const spawned = Array.isArray(result.spawned) ? result.spawned : [];
+      const failed = Array.isArray(result.failed) ? result.failed : [];
       const lines = [];
       if (spawned.length > 0) {
         lines.push(
-          `Swarm started ${spawned.length} worker${spawned.length === 1 ? "" : "s"}. Each runs in the background, appears under this session in the sidebar, and reports back when it finishes.`,
+          `Swarm ${result.swarm_id} started ${spawned.length} worker${spawned.length === 1 ? "" : "s"}. Each runs in the background, appears under this session in the sidebar, shares the swarm board, and reports back when it finishes.`,
         );
         for (const child of spawned) {
           lines.push(`- ${child.session_id} "${child.label}"`);
@@ -321,13 +318,13 @@ export default function piGuiSubagents(pi) {
         );
         for (const failure of failed) {
           lines.push(
-            `- task ${failure.index + 1}${failure.label ? ` ("${failure.label}")` : ""}: ${failure.error}`,
+            `- ${failure.task_id || "task"}${failure.label ? ` ("${failure.label}")` : ""}: ${failure.error}`,
           );
         }
       }
       return {
         content: [{ type: "text", text: lines.join("\n") }],
-        details: { spawned, failed },
+        details: { swarm_id: result.swarm_id, spawned, failed },
       };
     },
   });
@@ -359,16 +356,36 @@ export default function piGuiSubagents(pi) {
         signal,
       );
       const rows = result.children || (result.child ? [result.child] : []);
-      const text = rows.length
-        ? rows
-            .map((child) => {
-              const output = compact(child.last_output, 1200);
-              return `- ${child.session_id} [${child.status}] ${child.label || "subagent"}${
-                output ? `\n  latest: ${output.replace(/\n/g, "\n  ")}` : ""
-              }`;
-            })
-            .join("\n")
-        : "No subagents have been started from this session.";
+      const boards = Array.isArray(result.boards)
+        ? result.boards
+        : result.board
+          ? [result.board]
+          : [];
+      const lines = rows.length
+        ? rows.map((child) => {
+            const output = compact(child.last_output, 1200);
+            return `- ${child.session_id} [${child.status}] ${child.label || "subagent"}${
+              output ? `\n  latest: ${output.replace(/\n/g, "\n  ")}` : ""
+            }`;
+          })
+        : ["No subagents have been started from this session."];
+      for (const board of boards) {
+        lines.push(`Swarm board ${board.swarm_id || ""}:`);
+        for (const task of board.tasks || []) {
+          const owner = task.owner ? ` owner=${task.owner}` : "";
+          const deps =
+            Array.isArray(task.dependencies) && task.dependencies.length
+              ? ` deps=${task.dependencies.join(",")}`
+              : "";
+          lines.push(`- ${task.id} [${task.status}] ${task.label || "task"}${owner}${deps}`);
+          for (const message of (task.messages || []).slice(-3)) {
+            lines.push(
+              `  ${message.kind || "note"}: ${compact(message.message, 300).replace(/\n/g, " ")}`,
+            );
+          }
+        }
+      }
+      const text = lines.join("\n");
       return {
         content: [{ type: "text", text }],
         details: result,
@@ -400,7 +417,54 @@ export default function piGuiSubagents(pi) {
         signal,
       );
       return {
-        content: [{ type: "text", text: `Abort requested for subagent ${params.session_id}.` }],
+        content: [
+          {
+            type: "text",
+            text: `Subagent ${params.session_id}: ${result.status || "requested"}.`,
+          },
+        ],
+        details: result,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "swarm_post",
+    label: "Post To Swarm Board",
+    description:
+      "Append a progress note, question, blocked status, or result to your task on the shared swarm board.",
+    parameters: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "The note to append to your swarm task." },
+        kind: {
+          type: "string",
+          enum: ["progress", "question", "blocked", "result"],
+          description: "Optional note kind. question/blocked also mark the task blocked.",
+        },
+      },
+      required: ["message"],
+      additionalProperties: false,
+    },
+    defaultActive: false,
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      if (!SWARM_TASK_ID) {
+        throw new Error("This session is not a swarm worker.");
+      }
+      const session = currentSession(ctx);
+      const result = await control(
+        "swarm_post",
+        {
+          session_id: session.id,
+          message: params.message,
+          kind: params.kind || "progress",
+        },
+        signal,
+      );
+      return {
+        content: [
+          { type: "text", text: `Posted to swarm task ${result.task_id} on board ${result.swarm_id}.` },
+        ],
         details: result,
       };
     },
