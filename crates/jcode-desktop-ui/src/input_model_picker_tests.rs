@@ -201,7 +201,7 @@ fn model_picker_virtualizes_thousand_routes_and_clicks_exact_last_route(
 
     input.update_in(vcx, |input, window, cx| {
         input.command_selection = 998;
-        input.history_next(&HistoryNext, window, cx);
+        input.down(&Down, window, cx);
         assert_eq!(input.command_selection, 999);
     });
     vcx.run_until_parked();

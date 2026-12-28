@@ -870,6 +870,14 @@ impl Workspace {
                 this.move_resume_selection("down", cx);
                 cx.stop_propagation();
             }))
+            .capture_action(cx.listener(|this, _: &crate::input::Up, _, cx| {
+                this.move_resume_selection("up", cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &crate::input::Down, _, cx| {
+                this.move_resume_selection("down", cx);
+                cx.stop_propagation();
+            }))
             .child(
                 div()
                     .flex()

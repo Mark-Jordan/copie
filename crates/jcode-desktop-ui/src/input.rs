@@ -52,6 +52,8 @@ actions!(
         Delete,
         Left,
         Right,
+        Up,
+        Down,
         SelectLeft,
         SelectRight,
         SelectAll,
@@ -140,8 +142,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-j", HistoryNext, Some("PromptInput")),
         KeyBinding::new("ctrl-[", HistoryPrev, Some("PromptInput")),
         KeyBinding::new("ctrl-]", HistoryNext, Some("PromptInput")),
-        KeyBinding::new("up", HistoryPrev, Some("PromptInput")),
-        KeyBinding::new("down", HistoryNext, Some("PromptInput")),
+        KeyBinding::new("ctrl-up", HistoryPrev, Some("PromptInput")),
+        KeyBinding::new("ctrl-down", HistoryNext, Some("PromptInput")),
+        KeyBinding::new("up", Up, Some("PromptInput")),
+        KeyBinding::new("down", Down, Some("PromptInput")),
         KeyBinding::new("escape", Clear, Some("PromptInput")),
         KeyBinding::new("home", Home, Some("PromptInput")),
         KeyBinding::new("end", End, Some("PromptInput")),
@@ -1050,6 +1054,40 @@ impl PromptInput {
         }
     }
 
+    /// Plain Up/Down jump to the start/end of the draft. While a slash-command
+    /// or model menu is open they keep stepping its highlight instead. History
+    /// recall lives on Ctrl+Up/Down.
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        if self.step_command_suggestions(false, cx) {
+            return;
+        }
+        self.move_to(0, cx);
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        if self.step_command_suggestions(true, cx) {
+            return;
+        }
+        self.move_to(self.content.len(), cx);
+    }
+
+    /// Step the highlight inside an open suggestion menu. Returns false when
+    /// no menu is showing, so the caller can fall back to caret motion.
+    fn step_command_suggestions(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let suggestions = self.command_suggestions();
+        if suggestions.is_empty() {
+            return false;
+        }
+        self.command_selection = if down {
+            (self.command_selection + 1).min(suggestions.len() - 1)
+        } else {
+            self.command_selection.saturating_sub(1)
+        };
+        self.reveal_command(self.command_selection);
+        cx.notify();
+        true
+    }
+
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.previous_boundary(self.cursor_offset()), cx);
     }
@@ -1214,13 +1252,6 @@ impl PromptInput {
     }
 
     fn history_prev(&mut self, _: &HistoryPrev, _: &mut Window, cx: &mut Context<Self>) {
-        let suggestions = self.command_suggestions();
-        if !suggestions.is_empty() {
-            self.command_selection = self.command_selection.saturating_sub(1);
-            self.reveal_command(self.command_selection);
-            cx.notify();
-            return;
-        }
         if self.history.is_empty() {
             return;
         }
@@ -1236,13 +1267,6 @@ impl PromptInput {
     }
 
     fn history_next(&mut self, _: &HistoryNext, _: &mut Window, cx: &mut Context<Self>) {
-        let suggestions = self.command_suggestions();
-        if !suggestions.is_empty() {
-            self.command_selection = (self.command_selection + 1).min(suggestions.len() - 1);
-            self.reveal_command(self.command_selection);
-            cx.notify();
-            return;
-        }
         let Some(index) = self.history_index else {
             return;
         };
@@ -2482,6 +2506,8 @@ impl Render for PromptInput {
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_all))
@@ -3420,7 +3446,42 @@ mod tests {
         cx.simulate_input(*window, "first");
         cx.simulate_keystrokes(*window, "enter");
         cx.simulate_input(*window, "draft");
-        cx.simulate_keystrokes(*window, "ctrl-[ ctrl-] up escape");
+        // Plain Up/Down move the caret inside the draft instead of recalling
+        // history, and collapse any selection.
+        window
+            .update(cx, |input, _, cx| {
+                input.move_to(2, cx);
+                input.select_to(4, cx);
+            })
+            .unwrap();
+        cx.simulate_keystrokes(*window, "up");
+        window
+            .update(cx, |input, _, _| {
+                assert_eq!(input.content.as_ref(), "draft");
+                assert_eq!(input.selected_range, 0..0);
+            })
+            .unwrap();
+        cx.simulate_keystrokes(*window, "down");
+        window
+            .update(cx, |input, _, _| {
+                assert_eq!(input.content.as_ref(), "draft");
+                assert_eq!(input.selected_range, 5..5);
+            })
+            .unwrap();
+        // Ctrl+Up/Down browse submitted history. Ctrl+[ and Ctrl+] keep doing
+        // the same for layouts where the brackets are easier to reach.
+        cx.simulate_keystrokes(*window, "ctrl-up");
+        window
+            .update(cx, |input, _, _| {
+                assert_eq!(input.content.as_ref(), "first");
+                assert_eq!(input.selected_range, 5..5);
+            })
+            .unwrap();
+        cx.simulate_keystrokes(*window, "ctrl-down");
+        window
+            .update(cx, |input, _, _| assert_eq!(input.content.as_ref(), "draft"))
+            .unwrap();
+        cx.simulate_keystrokes(*window, "ctrl-[ ctrl-] escape");
 
         assert_eq!(&*submitted.lock().unwrap(), &["first"]);
         window
