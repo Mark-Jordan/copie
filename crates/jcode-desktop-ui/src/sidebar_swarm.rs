@@ -69,6 +69,63 @@ pub(super) fn groups(sessions: &[SessionInfo]) -> Groups {
     result
 }
 
+/// Map a child session's status to the compact sidebar vocabulary.
+/// The bool is true when the child is actively working.
+pub(super) fn status(session: &SessionInfo) -> (&str, bool) {
+    let status = session.swarm_status.as_deref().unwrap_or(&session.status);
+    match status {
+        "running" | "working" | "active" | "busy" | "thinking" | "streaming" => ("working", true),
+        "waiting_network" => ("blocked", false),
+        "completed" | "done" => ("done", false),
+        "failed" | "error" | "crashed" => ("failed", false),
+        "stopped" | "closed" | "aborted" => ("stopped", false),
+        "" => ("idle", false),
+        other => (other, false),
+    }
+}
+
+/// Prefer the subagent label set by the parent over the session title.
+pub(super) fn title(session: &SessionInfo) -> String {
+    session
+        .agent_label
+        .as_deref()
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| sidebar_session_title(session).1)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One-line rollup for a parent's subagent badge tooltip.
+pub(super) fn summary(children: &[Child]) -> String {
+    let mut counts = [0usize; 6];
+    for child in children {
+        counts[match status(&child.session).0 {
+            "working" => 0,
+            "failed" | "blocked" => 1,
+            "done" => 2,
+            "ready" => 3,
+            "waiting" => 4,
+            _ => 5,
+        }] += 1;
+    }
+    counts
+        .into_iter()
+        .zip([
+            "working",
+            "need attention",
+            "done",
+            "ready",
+            "waiting",
+            "inactive",
+        ])
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| format!("{count} {label}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,27 +422,29 @@ mod tests {
             cx.notify();
         });
         vcx.run_until_parked();
-        for selector in [
-            "swarm-child-child",
-            "swarm-toggle-root",
-            "swarm-lead-root",
-            "sidebar-session-1",
-        ] {
+        for selector in ["swarm-child-child", "swarm-toggle-root", "swarm-lead-root"] {
             assert!(
                 vcx.debug_bounds(selector).is_none(),
                 "{selector} must not render"
             );
         }
-        assert_eq!(
-            vcx.debug_bounds("sidebar-session-0").unwrap().size.height,
-            normal
+        let root_bounds = vcx.debug_bounds("sidebar-session-0").unwrap();
+        let child_bounds = vcx
+            .debug_bounds("sidebar-session-1")
+            .expect("nested subagent row renders under its parent");
+        assert_eq!(root_bounds.size.height, normal);
+        assert!(
+            child_bounds.size.height < root_bounds.size.height,
+            "subagent row must be smaller than its parent: {child_bounds:?}"
         );
+        assert!(vcx.debug_bounds("sidebar-session-status-1").is_some());
         workspace.update(vcx, |w, cx| {
             w.apply(Update::Sessions { sessions }, cx);
             cx.notify();
         });
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("swarm-child-child").is_none());
+        assert!(vcx.debug_bounds("sidebar-session-1").is_some());
         assert_eq!(
             vcx.debug_bounds("sidebar-session-0").unwrap().size.height,
             normal
@@ -445,7 +504,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn sidebar_swarm_children_never_expand_the_session_row(cx: &mut gpui::TestAppContext) {
+    fn sidebar_swarm_children_render_as_nested_rows_without_expanding_parent(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (workspace, vcx) =
             cx.add_window_view(|_, cx| Workspace::for_test(learning::Coach::new(), cx));
         workspace.update(vcx, |w, cx| {
@@ -470,7 +531,10 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(vcx.debug_bounds("sidebar-session-0").unwrap(), root);
-        assert_eq!(vcx.debug_bounds("sidebar-session-1").unwrap(), other);
+        assert_eq!(
+            vcx.debug_bounds("sidebar-session-5").unwrap().size,
+            other.size
+        );
         assert_eq!(vcx.debug_bounds("sidebar-navigation-tabs").unwrap(), header);
         assert_eq!(vcx.debug_bounds("sidebar-session-list").unwrap(), list);
         for selector in [
@@ -480,12 +544,21 @@ mod tests {
             "swarm-child-grandchild",
             "swarm-toggle-root",
             "swarm-lead-root",
-            "sidebar-session-2",
         ] {
             assert!(
                 vcx.debug_bounds(selector).is_none(),
                 "{selector} must not render"
             );
         }
+        let child1 = vcx.debug_bounds("sidebar-session-1").unwrap();
+        let child2 = vcx.debug_bounds("sidebar-session-2").unwrap();
+        let child3 = vcx.debug_bounds("sidebar-session-3").unwrap();
+        let grandchild = vcx.debug_bounds("sidebar-session-4").unwrap();
+        assert!(child1.size.height < root.size.height);
+        assert!(child2.size.height < root.size.height);
+        assert!(child3.size.height < root.size.height);
+        assert!(grandchild.size.height < root.size.height);
+        assert!(child1.left() > root.left());
+        assert!(grandchild.left() > child3.left());
     }
 }

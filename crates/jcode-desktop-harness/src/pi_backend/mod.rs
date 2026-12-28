@@ -8,6 +8,7 @@
 mod launch;
 mod rpc;
 mod sessions;
+mod subagents;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -24,11 +25,20 @@ use serde_json::{Value, json};
 use crate::harness::{Bridge, Command, SessionOperation, Update, UpdateSender};
 use launch::PiLaunch;
 use rpc::PiRpc;
+use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
 const EVENT_POLL: Duration = Duration::from_millis(15);
 const STATE_TIMEOUT: Duration = Duration::from_secs(15);
 
 type SharedWorkers = Arc<Mutex<HashMap<String, Sender<PiSessionCommand>>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InjectMode {
+    /// Steer a streaming turn; start a normal turn when idle.
+    Auto,
+    Steer,
+    FollowUp,
+}
 
 enum PiSessionCommand {
     Watch,
@@ -36,6 +46,12 @@ enum PiSessionCommand {
         client_id: Option<String>,
         content: String,
         images: Vec<(String, String)>,
+    },
+    Inject {
+        content: String,
+        mode: InjectMode,
+        display: bool,
+        reply: Option<Sender<Result<(), String>>>,
     },
     Cancel,
     SetModel(String),
@@ -53,7 +69,23 @@ pub(crate) fn spawn(requested: Option<String>) -> Bridge {
 
 fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Option<String>) {
     let _ = updates.send(Update::Status("connecting to pi…".into()));
+    subagents::reset_stale_running();
     let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
+    let (control, listener) = match subagents::bind_control() {
+        Ok((listener, info)) => (info, Some(listener)),
+        Err(error) => {
+            eprintln!("pi-gui: {error}; subagents are unavailable");
+            (subagents::disabled_control(), None)
+        }
+    };
+    let context = BridgeContext {
+        workers: workers.clone(),
+        updates: updates.clone(),
+        subagents: Arc::new(SubagentStore::default()),
+        control,
+    };
+    let control_server: Option<ControlServer> = listener
+        .map(|listener| subagents::serve_control(listener, context.clone()));
 
     // Announce the catalog and connected state off the command loop.
     {
@@ -83,7 +115,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 working_dir,
                 request_id,
             } => {
-                spawn_create(workers.clone(), updates.clone(), working_dir, request_id);
+                spawn_create(context.clone(), working_dir, request_id);
             }
             Command::CreateRemoteSession {
                 host,
@@ -99,7 +131,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 if route(&workers, &session_id, PiSessionCommand::Watch) {
                     continue;
                 }
-                spawn_resume(workers.clone(), updates.clone(), session_id);
+                spawn_resume(context.clone(), session_id);
             }
             Command::Unwatch { session_id } => {
                 let mut map = lock_workers(&workers);
@@ -194,6 +226,10 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
     for (_, worker) in map.drain() {
         let _ = worker.send(PiSessionCommand::Stop);
     }
+    drop(map);
+    if let Some(server) = control_server {
+        server.shutdown();
+    }
 }
 
 fn lock_workers(workers: &SharedWorkers) -> std::sync::MutexGuard<'_, HashMap<String, Sender<PiSessionCommand>>> {
@@ -228,17 +264,19 @@ fn default_cwd() -> PathBuf {
 }
 
 fn spawn_create(
-    workers: SharedWorkers,
-    updates: UpdateSender,
+    context: BridgeContext,
     working_dir: Option<String>,
     request_id: Option<String>,
 ) {
     let _ = std::thread::Builder::new()
         .name("pi-create-session".into())
         .spawn(move || {
+            let updates = context.updates.clone();
+            let fail_updates = updates.clone();
+            let fail_request_id = request_id.clone();
             let fail = |reason: String| {
-                let _ = updates.send(Update::CommandFailed {
-                    session_id: request_id.clone().unwrap_or_default(),
+                let _ = fail_updates.send(Update::CommandFailed {
+                    session_id: fail_request_id.clone().unwrap_or_default(),
                     reason,
                 });
             };
@@ -253,7 +291,8 @@ fn spawn_create(
                 .map(PathBuf::from)
                 .filter(|path| path.is_dir())
                 .unwrap_or_else(default_cwd);
-            let rpc = match PiRpc::spawn(&launch, &cwd, None) {
+            let options = subagents::base_options(&context, None);
+            let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
                 Ok(rpc) => rpc,
                 Err(error) => return fail(error),
             };
@@ -271,48 +310,26 @@ fn spawn_create(
             let session_id = session_id.to_string();
             let session = session_info_from_state(&session_id, &state, Some(&cwd));
             let (tx, rx) = channel();
-            lock_workers(&workers).insert(session_id.clone(), tx);
+            lock_workers(&context.workers).insert(session_id.clone(), tx);
             // Notify before the worker emits history so the panel exists first.
             let _ = updates.send(Update::SessionCreated { session, request_id });
-            let thread_updates = updates.clone();
+            let thread_context = context.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("pi-session-{session_id}"))
                 .spawn(move || {
-                    session_worker(&session_id, rpc, Some(state), rx, thread_updates);
+                    session_worker(&session_id, rpc, Some(state), rx, thread_context, None);
                 });
         });
 }
 
-fn spawn_resume(workers: SharedWorkers, updates: UpdateSender, session_id: String) {
+fn spawn_resume(context: BridgeContext, session_id: String) {
     let _ = std::thread::Builder::new()
         .name("pi-resume-session".into())
         .spawn(move || {
-            let lost = |reason: String| {
-                let _ = updates.send(Update::SessionLost {
-                    session_id: session_id.clone(),
-                    reason,
-                });
-            };
-            let launch = match PiLaunch::resolve() {
-                Ok(launch) => launch,
-                Err(error) => return lost(error),
-            };
-            let Some(meta) = sessions::find_session(&session_id) else {
-                return lost("session file not found".into());
-            };
-            let cwd = meta
-                .cwd
-                .as_deref()
-                .map(PathBuf::from)
-                .filter(|path| path.is_dir())
-                .unwrap_or_else(default_cwd);
-            let rpc = match PiRpc::spawn(&launch, &cwd, Some(&meta.path)) {
-                Ok(rpc) => rpc,
-                Err(error) => return lost(error),
-            };
-            let (tx, rx) = channel();
-            lock_workers(&workers).insert(session_id.clone(), tx);
-            session_worker(&session_id, rpc, None, rx, updates);
+            let updates = context.updates.clone();
+            if let Err(reason) = subagents::start_resume(&context, &session_id) {
+                let _ = updates.send(Update::SessionLost { session_id, reason });
+            }
         });
 }
 
@@ -362,6 +379,9 @@ fn session_info_from_state(session_id: &str, state: &Value, cwd: Option<&PathBuf
 struct WorkerState {
     session_id: String,
     updates: UpdateSender,
+    subagent: Option<SubagentBinding>,
+    last_assistant: String,
+    last_error: Option<String>,
     streaming: bool,
     started_tools: HashSet<String>,
     tool_input: HashMap<String, String>,
@@ -374,10 +394,17 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(session_id: String, updates: UpdateSender) -> Self {
+    fn new(
+        session_id: String,
+        updates: UpdateSender,
+        subagent: Option<SubagentBinding>,
+    ) -> Self {
         Self {
             session_id,
             updates,
+            subagent,
+            last_assistant: String::new(),
+            last_error: None,
             streaming: false,
             started_tools: HashSet::new(),
             tool_input: HashMap::new(),
@@ -540,6 +567,53 @@ impl WorkerState {
                             client_id,
                             reason,
                         });
+                    }
+                }
+                false
+            }
+            PiSessionCommand::Inject {
+                content,
+                mode,
+                display,
+                reply,
+            } => {
+                let mut prompt = json!({"type": "prompt", "message": content});
+                if self.streaming {
+                    let behavior = match mode {
+                        InjectMode::FollowUp => "followUp",
+                        InjectMode::Steer | InjectMode::Auto => "steer",
+                    };
+                    prompt["streamingBehavior"] = json!(behavior);
+                }
+                match rpc.request_default(prompt) {
+                    Ok(_) => {
+                        if display {
+                            self.emit(ApiEvent::PeerUserMessage {
+                                session_id: self.session_id.clone(),
+                                content: content.clone(),
+                            });
+                        }
+                        if let Some(reply) = reply {
+                            let _ = reply.send(Ok(()));
+                        }
+                    }
+                    Err(reason) => {
+                        if let Some(reply) = reply {
+                            let _ = reply.send(Err(reason.clone()));
+                        }
+                        if let Some(binding) = self.subagent.clone() {
+                            binding.set_status("error", Some(reason.clone()));
+                            binding.deliver(format!(
+                                "[subagent \"{}\" error]\n{reason}",
+                                binding.label
+                            ));
+                        } else {
+                            let _ = self.updates.send(Update::SendFailed {
+                                session_id: self.session_id.clone(),
+                                client_id: None,
+                                reason,
+                            });
+                        }
                     }
                 }
                 false
@@ -709,6 +783,11 @@ impl WorkerState {
         match kind {
             "agent_start" => {
                 self.streaming = true;
+                self.last_assistant.clear();
+                self.last_error = None;
+                if let Some(binding) = self.subagent.clone() {
+                    binding.set_status("running", None);
+                }
                 self.emit_status("generating");
             }
             "message_update" => self.handle_message_update(&record),
@@ -833,6 +912,28 @@ impl WorkerState {
                     pending_soft_interrupts: Some(0),
                 });
                 self.emit_status("idle");
+                if let Some(binding) = self.subagent.clone() {
+                    let status = if aborted {
+                        "aborted"
+                    } else if self.last_error.is_some() {
+                        "error"
+                    } else {
+                        "done"
+                    };
+                    let output = self.last_assistant.clone();
+                    binding.set_status(status, Some(output.clone()));
+                    let detail = if let Some(error) = &self.last_error {
+                        error.clone()
+                    } else if output.trim().is_empty() {
+                        "(no output)".to_string()
+                    } else {
+                        output
+                    };
+                    binding.deliver(format!(
+                        "[subagent \"{}\" {status}]\n{detail}",
+                        binding.label
+                    ));
+                }
             }
             "auto_retry_start" => {
                 let attempt = record.get("attempt").and_then(Value::as_u64).unwrap_or(1);
@@ -1014,6 +1115,7 @@ impl WorkerState {
                     .get("errorMessage")
                     .and_then(Value::as_str)
                     .unwrap_or("provider request failed");
+                self.last_error = Some(error.to_string());
                 self.emit(ApiEvent::Error {
                     code: ErrorCode::Internal,
                     message: error.to_string(),
@@ -1021,6 +1123,12 @@ impl WorkerState {
             }
             "aborted" => {}
             _ => {}
+        }
+        let (text, _) = sessions::content_text_and_images(
+            message.get("content").unwrap_or(&Value::Null),
+        );
+        if !text.trim().is_empty() {
+            self.last_assistant = text;
         }
         if let Some(usage) = message.get("usage").filter(|usage| usage.is_object()) {
             let (input, output, cache_read, cache_write) = sessions::usage_counters(usage);
@@ -1067,9 +1175,11 @@ fn session_worker(
     rpc: PiRpc,
     initial: Option<Value>,
     commands: Receiver<PiSessionCommand>,
-    updates: UpdateSender,
+    context: BridgeContext,
+    subagent: Option<SubagentBinding>,
 ) {
-    let mut state = WorkerState::new(session_id.to_string(), updates.clone());
+    let updates = context.updates.clone();
+    let mut state = WorkerState::new(session_id.to_string(), updates.clone(), subagent);
     let initial_state = match initial {
         Some(state) => state,
         None => match fetch_state(&rpc) {
@@ -1114,6 +1224,17 @@ fn session_worker(
         });
     }
     state.emit_status(if state.streaming { "generating" } else { "idle" });
+    for content in context.subagents.take_pending(session_id) {
+        state.handle_command(
+            PiSessionCommand::Inject {
+                content,
+                mode: InjectMode::FollowUp,
+                display: true,
+                reply: None,
+            },
+            &rpc,
+        );
+    }
 
     let mut detached = false;
     loop {
@@ -1235,5 +1356,133 @@ mod tests {
         eprintln!("streamed text: {text:?}");
         assert!(text.contains("pong"), "streamed text was {text:?}");
         bridge.send(Command::Unwatch { session_id });
+    }
+
+    /// Opt-in end-to-end check: a real parent session calls the built-in
+    /// subagent tool, the child reports progress and finishes, and the parent
+    /// receives both messages. Run with:
+    /// `cargo test -p jcode-desktop-harness live_subagent_roundtrip -- --ignored --nocapture`
+    #[test]
+    #[ignore = "requires a local pi install and model credentials"]
+    #[allow(unsafe_code)]
+    fn live_subagent_roundtrip() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = temp.path().join("config.toml");
+        std::fs::write(&config, "[agents]\nsubagents = true\nswarm = false\n").unwrap();
+        // SAFETY: this ignored test runs alone against a dedicated temp config.
+        unsafe {
+            std::env::set_var("PI_GUI_CONFIG", &config);
+        }
+        let workdir = temp.path().join("work");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let bridge = spawn(None);
+        let mut updates = Vec::new();
+        wait_for(&bridge, &mut updates, Duration::from_secs(15), |updates| {
+            updates.iter().any(|u| matches!(u, Update::Connected))
+        });
+        assert!(
+            updates.iter().any(|u| matches!(u, Update::Connected)),
+            "bridge did not connect"
+        );
+        bridge.send(Command::CreateSession {
+            working_dir: Some(workdir.to_string_lossy().into_owned()),
+            request_id: Some("startup://draft/subagent-live".into()),
+        });
+        wait_for(&bridge, &mut updates, Duration::from_secs(40), |updates| {
+            updates
+                .iter()
+                .any(|u| matches!(u, Update::SessionCreated { .. }))
+        });
+        let session_id = updates
+            .iter()
+            .find_map(|u| match u {
+                Update::SessionCreated { session, .. } => Some(session.session_id.clone()),
+                _ => None,
+            })
+            .expect("session created");
+        wait_for(&bridge, &mut updates, Duration::from_secs(20), |updates| {
+            updates.iter().any(|u| {
+                matches!(u, Update::History { session_id: id, .. } if id == &session_id)
+            })
+        });
+        bridge.send(Command::Send {
+            session_id: session_id.clone(),
+            client_id: Some("c1".into()),
+            content: "Call the subagent tool exactly once with label \"probe\" and task \"Call subagent_report with kind progress and message pong-from-child, then reply with exactly CHILD_OK and stop.\" After the subagent starts, reply with exactly PARENT_OK and stop. Do not call any other tools.".into(),
+            images: Vec::new(),
+        });
+
+        let mut child = None;
+        let deadline = Instant::now() + Duration::from_secs(240);
+        while Instant::now() < deadline {
+            updates.extend(bridge.drain());
+            child = subagents::all_records()
+                .into_iter()
+                .find(|record| record.parent_session_id == session_id);
+            let reports = updates
+                .iter()
+                .filter_map(|u| match u {
+                    Update::Event {
+                        event: ApiEvent::PeerUserMessage { content, .. },
+                        ..
+                    } => Some(content.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let child_done = child
+                .as_ref()
+                .is_some_and(|record| record.status != "running");
+            if child_done
+                && reports
+                    .iter()
+                    .any(|content| content.contains("pong-from-child"))
+                && reports.iter().any(|content| content.contains("CHILD_OK"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let child = child.expect("parent never spawned a child subagent");
+        eprintln!(
+            "child: id={} label={} status={} file={:?}",
+            child.session_id, child.label, child.status, child.session_file
+        );
+        eprintln!("child output: {:?}", child.last_output);
+        let reports = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Event {
+                    event: ApiEvent::PeerUserMessage { content, .. },
+                    ..
+                } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        eprintln!("parent reports: {reports:#?}");
+        assert_eq!(child.status, "done");
+        assert_eq!(child.label, "probe");
+        assert!(child.last_output.contains("CHILD_OK"));
+        assert!(
+            reports
+                .iter()
+                .any(|content| content.contains("pong-from-child")),
+            "parent did not receive the child progress report: {reports:?}"
+        );
+        assert!(
+            reports.iter().any(|content| content.contains("CHILD_OK")),
+            "parent did not receive the child final result: {reports:?}"
+        );
+        let child_file = child.session_file.expect("child session file");
+        let header = std::fs::read_to_string(&child_file).unwrap();
+        assert!(
+            header.lines().next().unwrap_or_default().contains("parentSession"),
+            "child session header must point at its parent"
+        );
+        bridge.send(Command::Unwatch {
+            session_id: session_id.clone(),
+        });
+        unsafe {
+            std::env::remove_var("PI_GUI_CONFIG");
+        }
     }
 }

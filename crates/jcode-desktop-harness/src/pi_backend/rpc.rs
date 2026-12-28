@@ -18,6 +18,20 @@ use serde_json::{Value, json};
 
 use super::launch::PiLaunch;
 
+#[derive(Clone, Debug, Default)]
+pub struct PiSpawnOptions {
+    /// Built-in or user extension loaded with `--extension`.
+    pub extension: Option<std::path::PathBuf>,
+    /// Extra instructions appended to pi's system prompt for this process.
+    pub append_system_prompt: Option<String>,
+    /// Optional model override, for example `provider/id`.
+    pub model: Option<String>,
+    /// Optional thinking level override.
+    pub thinking: Option<String>,
+    /// Extra environment variables for the child pi process.
+    pub env: Vec<(String, String)>,
+}
+
 /// Keep pi's console window hidden when the desktop runs on Windows.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -39,11 +53,12 @@ pub struct PiRpc {
 }
 
 impl PiRpc {
-    /// Start `pi --mode rpc` in `cwd`, optionally resuming `session_file`.
-    pub fn spawn(
+    /// Start `pi --mode rpc` with pi-gui's extension, prompt and environment.
+    pub fn spawn_with(
         launch: &PiLaunch,
         cwd: &Path,
         session_file: Option<&Path>,
+        options: &PiSpawnOptions,
     ) -> Result<Self, String> {
         if !cwd.is_dir() {
             return Err(format!("working directory does not exist: {}", cwd.display()));
@@ -53,6 +68,21 @@ impl PiRpc {
         command.arg("--mode").arg("rpc");
         if let Some(session) = session_file {
             command.arg("--session").arg(session);
+        }
+        if let Some(extension) = &options.extension {
+            command.arg("--extension").arg(extension);
+        }
+        if let Some(prompt) = &options.append_system_prompt {
+            command.arg("--append-system-prompt").arg(prompt);
+        }
+        if let Some(model) = &options.model {
+            command.arg("--model").arg(model);
+        }
+        if let Some(thinking) = &options.thinking {
+            command.arg("--thinking").arg(thinking);
+        }
+        for (key, value) in &options.env {
+            command.env(key, value);
         }
         command.current_dir(cwd);
         command.stdin(Stdio::piped());

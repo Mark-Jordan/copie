@@ -286,9 +286,12 @@ mod tests {
             cx.notify();
         });
         vcx.run_until_parked();
-        assert!(vcx.debug_bounds("sidebar-edits-child").is_none());
+        assert!(vcx.debug_bounds("sidebar-edits-child").is_some());
         assert!(vcx.debug_bounds("swarm-child-child").is_none());
-        assert!(vcx.debug_bounds("sidebar-session-1").is_none());
+        let child_row = vcx
+            .debug_bounds("sidebar-session-1")
+            .expect("nested subagent row renders");
+        assert!(child_row.size.height < root_row.size.height);
         assert_eq!(vcx.debug_bounds("sidebar-edits-root").unwrap(), root_badge);
         assert_eq!(vcx.debug_bounds("sidebar-session-0").unwrap(), root_row);
         let mut root = root;

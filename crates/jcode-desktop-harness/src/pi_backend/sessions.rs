@@ -57,6 +57,7 @@ pub struct SessionMeta {
     pub cwd: Option<String>,
     pub name: Option<String>,
     pub first_user: Option<String>,
+    pub parent_session_id: Option<String>,
     pub updated_at_ms: i64,
     pub bytes: u64,
 }
@@ -74,13 +75,33 @@ impl SessionMeta {
     }
 
     pub fn info(&self, status: &str) -> SessionInfo {
+        let record = self
+            .parent_session_id
+            .as_ref()
+            .and_then(|_| super::subagents::meta_for(&self.id));
+        let agent_label = record
+            .as_ref()
+            .map(|record| record.label.clone())
+            .filter(|label| !label.trim().is_empty())
+            .or_else(|| self.name.clone());
+        let swarm_status = record.as_ref().map(|record| {
+            match record.status.as_str() {
+                "running" => "running",
+                "done" => "done",
+                "error" => "error",
+                "aborted" => "stopped",
+                "idle" => "idle",
+                other => other,
+            }
+            .to_string()
+        });
         SessionInfo {
             user_connected: false,
             edit_stats: None,
             session_id: self.id.clone(),
-            parent_session_id: None,
-            agent_label: None,
-            swarm_status: None,
+            parent_session_id: self.parent_session_id.clone(),
+            agent_label,
+            swarm_status,
             working_dir: self.cwd.clone(),
             title: self.title(),
             status: status.to_string(),
@@ -216,6 +237,7 @@ fn parse_session_meta(path: &Path, bytes: u64, updated_at_ms: i64) -> Option<Ses
         .get("cwd")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let parent_session_id = parent_session_id_from_header(&header);
     let mut name: Option<String> = None;
     let mut first_user: Option<String> = None;
 
@@ -264,9 +286,44 @@ fn parse_session_meta(path: &Path, bytes: u64, updated_at_ms: i64) -> Option<Ses
         cwd,
         name,
         first_user,
+        parent_session_id,
         updated_at_ms,
         bytes,
     })
+}
+
+/// pi records `parentSession` as the parent session file path. Resolve it to
+/// the parent's session id, preferring the parent header and falling back to
+/// the `<timestamp>_<id>.jsonl` filename convention.
+fn parent_session_id_from_header(header: &Value) -> Option<String> {
+    let raw = header
+        .get("parentSession")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let path = Path::new(raw);
+    if path.is_file()
+        && let Ok(file) = File::open(path)
+    {
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        if reader.read_line(&mut line).is_ok()
+            && let Ok(parent) = serde_json::from_str::<Value>(line.trim())
+            && let Some(id) = parent.get("id").and_then(Value::as_str)
+            && !id.is_empty()
+        {
+            return Some(id.to_string());
+        }
+    }
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        let stem = name.strip_suffix(".jsonl").unwrap_or(name);
+        if let Some((_, id)) = stem.rsplit_once('_')
+            && !id.is_empty()
+        {
+            return Some(id.to_string());
+        }
+    }
+    Some(raw.to_string())
 }
 
 fn observe_meta_entry(entry: &Value, name: &mut Option<String>, first_user: &mut Option<String>) {

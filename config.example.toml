@@ -32,3 +32,11 @@ enabled = false
 # On-device speech-to-text is opt-in. Models are downloaded from Settings.
 enabled = false
 model = ""
+
+[agents]
+# Built-in pi subagents are opt-in. When enabled, the main session can start
+# real child pi sessions that appear nested under it in the sidebar, exchange
+# messages with them, and receive their progress and final results.
+subagents = false
+# Reserved for the upcoming swarm workflow.
+swarm = false

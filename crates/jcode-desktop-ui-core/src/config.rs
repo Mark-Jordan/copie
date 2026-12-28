@@ -908,6 +908,23 @@ fn parse(text: &str, standalone: bool) -> Result<DesktopConfig, toml::de::Error>
 #[cfg(test)]
 mod tests {
     #[test]
+    fn agents_default_off_and_persist_as_standalone_section() {
+        let defaults = super::DesktopConfig::default();
+        assert!(!defaults.agents.subagents);
+        assert!(!defaults.agents.swarm);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, "[appearance]\ntheme = \"pure_black\"\n").unwrap();
+        super::persist_value_at(&path, true, "agents", "subagents", "true").unwrap();
+        super::persist_value_at(&path, true, "agents", "swarm", "false").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("theme = \"pure_black\""));
+        let config = super::parse(&text, true).unwrap();
+        assert!(config.agents.subagents);
+        assert!(!config.agents.swarm);
+    }
+
+    #[test]
     fn display_settings_validate_every_supported_mode() {
         let defaults = super::DisplayConfig::default();
         for mode in ["off", "inline", "full", "pinned", "file"] {

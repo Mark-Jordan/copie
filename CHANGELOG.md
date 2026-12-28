@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Built-in subagents are available behind an off-by-default **Built-in subagents** setting. The main pi session can start real child pi sessions, message them at any time, and receive their progress and final results; children appear as smaller nested rows under the parent session in the sidebar and can be resumed or opened like any other session.
 - The project folder picker now lists every Windows drive, navigates folders with mouse clicks, lets you select a folder directly from its row, and shows a clear error for paths that do not exist.
 - The project folder picker now includes directory symlinks and Windows junctions, so linked folders such as Documents and Settings or mapped project folders appear when browsing a drive.
 - On Windows, the project folder picker also lists dot-prefixed folders such as .git and .cargo instead of hiding them.

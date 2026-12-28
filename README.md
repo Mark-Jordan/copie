@@ -98,6 +98,30 @@ cargo test -p jcode-desktop-harness pi_backend
 cargo test -p jcode-desktop-harness pi_backend -- --include-ignored --nocapture
 ```
 
+## Built-in subagents (opt-in)
+
+Settings has a **Built-in subagents** toggle, off by default, and the same
+switch lives in `config.toml`:
+
+```toml
+[agents]
+subagents = true
+```
+
+When enabled, the main pi session can call the `subagent` tool to start a
+child pi session in the background. Each child is a real pi session whose
+`parentSession` header points at the parent, so it is persisted like any
+other session and shows as a smaller nested row under the parent in the
+sidebar with its own status (`working`, `done`, `failed`, and so on). The
+main session can steer a child at any time with `subagent_send`, check it
+with `subagent_status`, and stop it with `subagent_abort`; the child reports
+progress and questions back through `subagent_report`, and its final result
+is delivered to the parent automatically. Messages from either direction are
+visible in the corresponding session transcript.
+
+The toggle takes effect on the next turn; no restart is needed. The `swarm`
+field under `[agents]` is reserved for the upcoming swarm workflow.
+
 ## Voice input (local, opt-in)
 
 Settings has a **Voice input (on-device)** toggle, off by default. While it is

@@ -141,6 +141,7 @@ mod tests {
             checkout_header: false,
             section: None,
             agents: (0, 0),
+            depth: 0,
         }
     }
 

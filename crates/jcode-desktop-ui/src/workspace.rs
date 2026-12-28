@@ -6526,12 +6526,17 @@ impl Workspace {
                                 .copied()
                                 .flatten()
                                 .or_else(|| this.sidebar_todo_progress.get(&session.session_id).copied());
+                            // Child rows stay one line: the status sits inline
+                            // next to the title and the session meta moves to
+                            // its tooltip, so a child is visibly smaller than
+                            // its parent row.
+                            let child_meta_tooltip = if is_child {
+                                sidebar_session_meta(session)
+                            } else {
+                                None
+                            };
                             let meta = if is_child {
-                                let (status_label, _) = sidebar_swarm::status(session);
-                                match sidebar_session_meta(session) {
-                                    Some(meta) => Some(format!("{status_label} · {meta}")),
-                                    None => Some(status_label.to_string()),
-                                }
+                                None
                             } else {
                                 sidebar_session_meta(session)
                             };
@@ -6725,6 +6730,14 @@ impl Workspace {
                                                         "failed" | "blocked" => Theme::global().ERROR,
                                                         "done" => Theme::global().OK,
                                                         _ => Theme::global().TEXT_DIM,
+                                                    })
+                                                    .when_some(child_meta_tooltip, |el, tip| {
+                                                        el.tooltip(move |_, cx| {
+                                                            cx.new(|_| {
+                                                                remotes::HeaderTooltip(tip.clone().into())
+                                                            })
+                                                            .into()
+                                                        })
                                                     })
                                                     .child(status),
                                             ))
