@@ -9982,6 +9982,7 @@ fn directory_entries(path: &Path) -> Result<Vec<PathBuf>, String> {
         .map_err(|error| format!("could not open {}: {error}", path.display()))?
         .filter_map(Result::ok)
         .filter_map(|entry| {
+            #[cfg(not(windows))]
             if entry.file_name().to_string_lossy().starts_with('.') {
                 return None;
             }
@@ -13528,6 +13529,9 @@ mod tests {
             .into_iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect::<Vec<_>>();
+        #[cfg(windows)]
+        assert_eq!(names, [".hidden", "Alpha", "zeta"]);
+        #[cfg(not(windows))]
         assert_eq!(names, ["Alpha", "zeta"]);
         assert!(directory_entries(&root.join("missing")).is_err());
         std::fs::remove_dir_all(root).unwrap();
