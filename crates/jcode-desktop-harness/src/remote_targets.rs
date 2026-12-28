@@ -4,6 +4,7 @@
 //! depth, directory entries, and target counts. Call it off the UI thread since
 //! even local filesystem metadata may be slow on network-mounted home folders.
 
+use jcode_desktop_i18n::tr;
 use std::{
     collections::HashSet,
     fs::{self, OpenOptions},
@@ -26,18 +27,18 @@ const MAX_HOSTS: usize = 512;
 /// and an optional `user@` prefix. Returned spelling and case are preserved.
 pub fn validate_host(value: &str) -> Result<String, String> {
     if value.chars().any(char::is_control) {
-        return Err("SSH host must not contain control characters".into());
+        return Err(tr("SSH host must not contain control characters").into());
     }
     let value = value.trim();
     if value.is_empty() {
-        return Err("Enter an SSH host or alias".into());
+        return Err(tr("Enter an SSH host or alias").into());
     }
     if value.len() > 1024 || !value.is_ascii() || value.bytes().any(|c| c.is_ascii_whitespace()) {
-        return Err("SSH host must be a single ASCII destination".into());
+        return Err(tr("SSH host must be a single ASCII destination").into());
     }
     let host = if let Some((user, host)) = value.split_once('@') {
         if !safe_name(user) || host.contains('@') {
-            return Err("Invalid SSH username".into());
+            return Err(tr("Invalid SSH username").into());
         }
         host
     } else {
@@ -47,24 +48,25 @@ pub fn validate_host(value: &str) -> Result<String, String> {
         let address = if host.starts_with('[') {
             host.strip_prefix('[')
                 .and_then(|h| h.strip_suffix(']'))
-                .ok_or_else(|| "Invalid bracketed IPv6 address".to_string())?
+                .ok_or_else(|| tr("Invalid bracketed IPv6 address").to_string())?
         } else {
             host
         };
         let ip = if let Some((ip, scope)) = address.split_once('%') {
             if !safe_name(scope) {
-                return Err("Invalid IPv6 scope ID".into());
+                return Err(tr("Invalid IPv6 scope ID").into());
             }
             ip
         } else {
             address
         };
         if ip.parse::<Ipv6Addr>().is_err() {
-            return Err("Invalid IPv6 address".into());
+            return Err(tr("Invalid IPv6 address").into());
         }
     } else if !safe_name(host) {
         return Err(
-            "Use an SSH alias, hostname, or IP address, without options or shell characters".into(),
+            tr("Use an SSH alias, hostname, or IP address, without options or shell characters")
+                .into(),
         );
     }
     Ok(value.into())
