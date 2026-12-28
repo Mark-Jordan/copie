@@ -233,11 +233,11 @@ fn counts(file: &FileDiff) -> gpui::Div {
 
 fn source_label(done: bool, failed: bool) -> &'static str {
     if failed {
-        "Failed · requested changes"
+        crate::i18n::tr("Failed · requested changes")
     } else if done {
-        "Completed · requested changes"
+        crate::i18n::tr("Completed · requested changes")
     } else {
-        "Running · proposed changes"
+        crate::i18n::tr("Running · proposed changes")
     }
 }
 
@@ -303,7 +303,7 @@ pub(super) fn inline_result_files(name: &str, input: &str, output: &str) -> Arc<
                                 new.first().copied().unwrap_or(0),
                                 new.len(),
                                 if hunk.header.contains("snippet-relative") {
-                                    " (snippet-relative lines)"
+                                    crate::i18n::tr(" (snippet-relative lines)")
                                 } else {
                                     ""
                                 }
@@ -674,7 +674,11 @@ impl Panel {
                     .child(div().truncate().text_size(px(10.)).text_color(theme.TEXT_DIM).child(review.source.clone())))
                 .child(div().id("diff-close").debug_selector(|| "diff-close".into()).px_2().py_1().rounded_md()
                     .text_size(px(11.)).text_color(theme.TEXT_DIM).cursor_pointer().hover(|s| s.bg(theme.QUOTE_BG))
-                    .child(if self.is_change_review() { "Close review · Esc" } else { "Back to chat · Esc" })
+                    .child(if self.is_change_review() {
+                        crate::i18n::tr("Close review · Esc")
+                    } else {
+                        crate::i18n::tr("Back to chat · Esc")
+                    })
                     .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
                         this.close_diff_review(window, cx); cx.stop_propagation();
@@ -691,7 +695,7 @@ impl Panel {
                 .child(div().min_w_0().flex_1().flex().flex_col()
                     .when(review.rich.is_none(), |el| el.child(div().flex_none().p_3().flex().flex_col().gap_2().border_b_1().border_color(theme.CODE_BORDER)
                         .child(div().debug_selector(|| "diff-selected-path".into()).text_size(px(12.)).font_family(theme.FONT_MONO).text_color(theme.TEXT).child(file.path.clone()))
-                        .when_some(file.previous_path.clone(), |el, path| el.child(div().text_size(px(10.)).text_color(theme.TEXT_DIM).child(format!("Previously {path}"))))
+                        .when_some(file.previous_path.clone(), |el, path| el.child(div().text_size(px(10.)).text_color(theme.TEXT_DIM).child(crate::i18n::tr_fmt("Previously {}", &[&path]))))
                         .child(div().flex().items_center().gap_3().text_size(px(11.))
                             .child(div().text_color(theme.TEXT_DIM).child(file.kind.clone())).child(counts(file))
                             .child(div().id("diff-copy")

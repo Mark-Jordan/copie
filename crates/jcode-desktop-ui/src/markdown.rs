@@ -1480,10 +1480,14 @@ fn code_block_with_selection(
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(format!(
-                                "{line_count} line{}",
-                                if line_count == 1 { "" } else { "s" }
-                            ))
+                            .child({
+                                let count = line_count.to_string();
+                                if line_count == 1 {
+                                    crate::i18n::tr_fmt("{} line", &[&count])
+                                } else {
+                                    crate::i18n::tr_fmt("{} lines", &[&count])
+                                }
+                            })
                             .child(
                                 div()
                                     .id(copy_id)

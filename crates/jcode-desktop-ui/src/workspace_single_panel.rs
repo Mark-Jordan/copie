@@ -49,7 +49,10 @@ impl Workspace {
             });
             if let Err(error) = result {
                 eprintln!("new session: could not open window: {error}");
-                self.status = format!("Could not open a new session window: {error}");
+                self.status = crate::i18n::tr_fmt(
+                    "Could not open a new session window: {}",
+                    &[&error.to_string()],
+                );
                 _cx.notify();
             }
         }
