@@ -139,7 +139,9 @@ pub(super) fn native_error_message(message: &str) -> String {
             "The provider's usage or rate limit was reached. Choose another model or log in to a different account.",
         ),
         RecoveryKind::Failover => unreachable!("parsed above"),
-        RecoveryKind::Other => return crate::friendly_error::summarize(message),
+        RecoveryKind::Other => {
+            return crate::i18n::tr_dyn(&crate::friendly_error::summarize(message)).to_owned();
+        }
     }.to_string()
 }
 

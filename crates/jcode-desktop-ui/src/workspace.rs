@@ -2673,9 +2673,9 @@ impl Workspace {
             }
             Update::Disconnected { reason } => {
                 self.connected = false;
-                self.status = format!(
+                self.status = crate::i18n::tr_fmt(
                     "{} Reconnecting…",
-                    crate::friendly_error::summarize(&reason)
+                    &[crate::i18n::tr_dyn(&crate::friendly_error::summarize(&reason))],
                 );
             }
             Update::SessionLost { session_id, reason } => {
@@ -8006,10 +8006,54 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("settings-swarm")
+                    .debug_selector(|| "settings-swarm".into())
+                    .px_2()
+                    .py_2()
+                    .rounded_sm()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .bg(Theme::global().PANEL_BG)
+                    .hover(|el| el.bg(Theme::global().TOOL_BG))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|_this, _, _, cx| {
+                            let current = crate::config::agents();
+                            if let Err(error) =
+                                crate::config::set_agents(current.subagents, !current.swarm)
+                            {
+                                eprintln!("failed to persist agent settings: {error}");
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(crate::i18n::tr("Swarm mode"))
+                    .child(
+                        div()
+                            .text_color(if agents.swarm {
+                                Theme::global().ACCENT
+                            } else {
+                                Theme::global().TEXT_DIM
+                            })
+                            .child(if agents.swarm { "On" } else { "Off" }),
+                    ),
+            )
+            .child(
+                div()
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
                         "Subagents run as real child pi sessions under the parent session.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Swarm starts several subagents in parallel under the parent session.",
                     )),
             )
             .into_any_element()
@@ -13536,6 +13580,82 @@ mod tests {
             _ => panic!("folder selection sent the wrong runtime command"),
         }
         assert!(vcx.debug_bounds("folder-picker-overlay").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn folder_picker_scrolls_back_up_after_scrolling_down(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::bind_workspace_keys(cx));
+        let (bridge, _commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(move |_window, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.bridge = bridge;
+            workspace
+        });
+        vcx.update(|window, cx| {
+            window.focus(&workspace.read(cx).focus_handle.clone(), cx);
+        });
+        vcx.run_until_parked();
+
+        let root = std::env::temp_dir().join(format!(
+            "jcode-picker-scroll-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for index in 0..40 {
+            std::fs::create_dir_all(root.join(format!("folder-{index:02}"))).unwrap();
+        }
+
+        vcx.simulate_keystrokes("ctrl-o");
+        vcx.run_until_parked();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.folder_picker_dir = Some(root.clone());
+            workspace.folder_picker_error = None;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+
+        let list = vcx
+            .debug_bounds("folder-picker-list")
+            .expect("the folder list should paint");
+        let before = vcx
+            .debug_bounds("folder-picker-entry-0")
+            .expect("the first folder row should paint")
+            .origin
+            .y;
+        let wheel = |delta: f32| gpui::ScrollWheelEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, delta)),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        };
+        vcx.simulate_event(wheel(-1.0));
+        vcx.run_until_parked();
+        let scrolled_down = vcx
+            .debug_bounds("folder-picker-entry-0")
+            .expect("the first row should remain visible after one wheel notch")
+            .origin
+            .y;
+        assert!(
+            scrolled_down < before,
+            "scrolling down should move the folder rows up"
+        );
+
+        vcx.simulate_event(wheel(1.0));
+        vcx.run_until_parked();
+        let scrolled_up = vcx
+            .debug_bounds("folder-picker-entry-0")
+            .expect("the first row should remain visible after scrolling back")
+            .origin
+            .y;
+        assert_eq!(
+            scrolled_up, before,
+            "scrolling up over the folder picker must not be consumed by the workspace"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
