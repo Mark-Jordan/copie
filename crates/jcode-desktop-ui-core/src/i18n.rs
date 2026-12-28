@@ -1453,6 +1453,17 @@ zh_hans_table! {
     "Unsupported applet element: {}" => "不支持的小程序元素：{}",
     "Observe tool context" => "查看工具上下文",
     "Live conversation mirror" => "实时对话镜像",
+    "Needs attention" => "需要处理",
+    "Status unavailable" => "状态不可用",
+    "Reading account status on this computer." => "正在此计算机上读取账户状态。",
+    "Sending a small live request through this account." => "正在通过此账户发送一个小的实时请求。",
+    "A live request through this account succeeded in the last 7 days." => "过去 7 天内已通过此账户成功完成一次实时请求。",
+    "Credentials are saved, but no live request has been sent in the last 7 days. Press Test to send one." => "凭据已保存，但过去 7 天内没有发送过实时请求。点击「测试」发送一次。",
+    "Your sign-in has expired. Connect again to continue." => "你的登录已过期。请重新连接以继续。",
+    "The latest live request failed. Test again or reconnect." => "最近的实时请求失败。请重新测试或重新连接。",
+    "Connect this account to make its models available." => "连接此账户以使用其模型。",
+    "Could not read account health. Reopen Accounts to try again." => "无法读取账户健康状态。请重新打开「账号」再试一次。",
+    "Device sign-in" => "设备登录",
 }
 
 #[cfg(test)]

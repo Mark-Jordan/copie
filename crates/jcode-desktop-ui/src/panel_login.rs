@@ -910,7 +910,7 @@ impl Panel {
                     div()
                         .text_size(px(12.))
                         .text_color(theme.TEXT_DIM)
-                        .child(status.detail()),
+                        .child(crate::i18n::tr(status.detail())),
                 );
             }
             body = body.child(self.render_login_steps(state, provider, cx));
@@ -1063,9 +1063,12 @@ impl Panel {
 
 fn login_method_icon(method: LoginMethod) -> gpui::AnyElement {
     let (icon, label) = match method {
-        LoginMethod::ApiKey => ("key", catalog::method_label(method)),
-        LoginMethod::OAuth => ("browser", catalog::method_label(method)),
-        LoginMethod::DeviceCode => ("computer", catalog::method_label(method)),
+        LoginMethod::ApiKey => ("key", crate::i18n::tr(catalog::method_label(method))),
+        LoginMethod::OAuth => ("browser", crate::i18n::tr(catalog::method_label(method))),
+        LoginMethod::DeviceCode => (
+            "computer",
+            crate::i18n::tr(catalog::method_label(method)),
+        ),
     };
     div()
         .debug_selector(move || format!("login-method-{icon}"))

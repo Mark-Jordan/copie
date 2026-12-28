@@ -1020,9 +1020,9 @@ impl Panel {
             )
             .child(text);
         if connected || status != ConnectionStatus::NotConnected {
-            let tip = status.detail();
+            let tip = crate::i18n::tr(status.detail());
             element = element.child(
-                status_chip(status.label(), color)
+                status_chip(crate::i18n::tr(status.label()), color)
                     .id(SharedString::from(format!("login-status-chip-{key}")))
                     .debug_selector(move || status_selector.clone())
                     .tooltip(move |_, cx| {
