@@ -87,13 +87,34 @@ pub(super) fn is_request_phase(phase: &str) -> bool {
 pub(super) fn phase_label(phase: &str) -> String {
     let phase = phase.replace('_', " ");
     match phase.as_str() {
-        "authenticating" => "Authenticating".into(),
-        "connecting" => "Connecting".into(),
-        "sending request" => "Sending request".into(),
-        "waiting for response" => "Waiting for model".into(),
-        _ if phase.starts_with("retrying") => phase.replacen("retrying", "Retrying", 1),
+        "authenticating" => crate::i18n::tr("Authenticating").into(),
+        "connecting" => crate::i18n::tr("Connecting").into(),
+        "sending request" => crate::i18n::tr("Sending request").into(),
+        "waiting for response" => crate::i18n::tr("Waiting for model").into(),
+        _ if phase.starts_with("retrying") => retry_label(&phase),
         _ => phase,
     }
+}
+
+/// `retrying in 5s (1/3)` and `retrying (1/3)` keep their numbers and read in
+/// the interface language.
+fn retry_label(phase: &str) -> String {
+    let rest = phase.trim_start_matches("retrying").trim();
+    if let Some(after) = rest.strip_prefix("in ") {
+        let (delay, attempt) = match after.split_once(' ') {
+            Some((delay, attempt)) => (delay, attempt.trim().trim_matches(['(', ')'])),
+            None => (after, ""),
+        };
+        let delay = delay.trim_end_matches('s');
+        if attempt.is_empty() {
+            return crate::i18n::tr_fmt("Retrying in {}s", &[delay]);
+        }
+        return crate::i18n::tr_fmt("Retrying in {}s ({})", &[delay, attempt]);
+    }
+    if let Some(attempt) = rest.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) {
+        return crate::i18n::tr_fmt("Retrying ({})", &[attempt]);
+    }
+    crate::i18n::tr("Retrying").into()
 }
 
 #[cfg(test)]

@@ -219,7 +219,10 @@ pub(super) fn probe_checkout(directory: &Path) -> Option<Checkout> {
                     .unwrap_or(reference)
                     .to_owned()
             }
-            None => format!("detached {}", head.chars().take(8).collect::<String>()),
+            None => crate::i18n::tr_fmt(
+                "detached {}",
+                &[&head.chars().take(8).collect::<String>()],
+            ),
         };
         return Some(Checkout {
             path: ancestor.to_string_lossy().into_owned(),

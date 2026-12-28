@@ -1535,6 +1535,22 @@ zh_hans_table! {
     "terminal session is no longer available" => "终端会话已不可用",
     "terminal unavailable" => "终端不可用",
     "Read-only document" => "只读文档",
+    "Testing…" => "测试中…",
+    "Untested" => "未测试",
+    "Expired" => "已过期",
+    "5-hour window" => "5 小时窗口",
+    "7-day window" => "7 天窗口",
+    "5h" => "5 小时",
+    "7d" => "7 天",
+    "Waiting for model" => "等待模型",
+    "Retrying in {}s" => "{} 秒后重试",
+    "Retrying in {}s ({})" => "{} 秒后重试（{}）",
+    "Retrying ({})" => "重试中（{}）",
+    "Retrying" => "重试中",
+    "Authenticating" => "正在验证身份",
+    "Connecting" => "正在连接",
+    "Sending request" => "正在发送请求",
+    "detached {}" => "分离提交 {}",
 }
 
 #[cfg(test)]

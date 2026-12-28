@@ -507,9 +507,9 @@ fn httpdate_rfc3339(at: std::time::SystemTime) -> String {
 fn short_limit_name(name: &str) -> String {
     let lower = name.to_lowercase();
     if lower.starts_with("5-hour") || lower.starts_with("5 hour") {
-        "5h".into()
+        crate::i18n::tr("5h").into()
     } else if lower.starts_with("7-day") || lower.starts_with("7 day") || lower.contains("week") {
-        "7d".into()
+        crate::i18n::tr("7d").into()
     } else {
         name.split_whitespace().next().unwrap_or(name).to_owned()
     }
