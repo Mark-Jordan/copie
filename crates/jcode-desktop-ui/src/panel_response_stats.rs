@@ -154,39 +154,45 @@ impl ResponseStats {
     fn labels(&self) -> Vec<String> {
         let mut labels = Vec::new();
         if let Some(duration) = self.duration_secs.and_then(duration_label) {
-            labels.push(format!("Worked {duration}"));
+            labels.push(crate::i18n::tr_fmt("Worked {}", &[&duration]));
         }
         if let Some(input) = self.input_tokens {
-            labels.push(format!("↑ {} in", tokens(input)));
+            labels.push(crate::i18n::tr_fmt("↑ {} in", &[&tokens(input)]));
         }
         if let Some(output) = self.output_tokens {
-            labels.push(format!("↓ {} out", tokens(output)));
+            labels.push(crate::i18n::tr_fmt("↓ {} out", &[&tokens(output)]));
         }
         if let Some(count) = self.tool_calls.filter(|count| *count > 0) {
-            labels.push(format!(
-                "{count} {}",
-                if count == 1 { "tool" } else { "tools" }
+            labels.push(crate::i18n::tr_fmt(
+                if count == 1 { "{} tool" } else { "{} tools" },
+                &[&count.to_string()],
             ));
         }
         labels
     }
 
     fn detail(&self) -> String {
-        let mut details = vec!["Provider-reported totals for this response across model requests. Input includes cache for OpenAI, but excludes cache reads/writes for Anthropic. Elapsed time includes tool work observed by Desktop.".to_string()];
+        let mut details = vec![crate::i18n::tr(
+            "Provider-reported totals for this response across model requests. Input includes cache for OpenAI, but excludes cache reads/writes for Anthropic. Elapsed time includes tool work observed by Desktop.",
+        )
+        .to_string()];
         if let Some(input) = self.input_tokens {
-            details.push(format!("Input: {input} tokens."));
+            details.push(crate::i18n::tr_fmt("Input: {} tokens.", &[&input.to_string()]));
         }
         if let Some(output) = self.output_tokens {
-            details.push(format!("Output: {output} tokens."));
+            details.push(crate::i18n::tr_fmt("Output: {} tokens.", &[&output.to_string()]));
         }
         if let Some(read) = self.cache_read_tokens {
-            details.push(format!("Cache read: {read} tokens."));
+            details.push(crate::i18n::tr_fmt("Cache read: {} tokens.", &[&read.to_string()]));
         }
         if let Some(created) = self.cache_creation_tokens {
-            details.push(format!("Cache write: {created} tokens."));
+            details.push(crate::i18n::tr_fmt(
+                "Cache write: {} tokens.",
+                &[&created.to_string()],
+            ));
         }
         if self.input_tokens.is_none() {
-            details.push("Token usage was not reported.".into());
+            details.push(crate::i18n::tr("Token usage was not reported.").into());
         }
         details.join(" ")
     }

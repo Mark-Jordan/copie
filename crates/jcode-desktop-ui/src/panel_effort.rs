@@ -42,16 +42,16 @@ impl Panel {
         }
         let ladder = self.effort_ladder();
         if ladder.is_empty() {
-            self.items.push(Item::Error(format!(
+            self.items.push(Item::Error(crate::i18n::tr_fmt(
                 "Reasoning effort is not available for {}.",
-                self.model.as_deref().unwrap_or("this model")
+                &[self.model.as_deref().unwrap_or(crate::i18n::tr("this model"))],
             )));
             return false;
         }
         let Some(level) = ladder.iter().copied().find(|candidate| *candidate == level) else {
-            self.items.push(Item::Error(format!(
+            self.items.push(Item::Error(crate::i18n::tr_fmt(
                 "Usage: `/effort <{}>`",
-                ladder.join("|")
+                &[&ladder.join("|")],
             )));
             return false;
         };
@@ -74,13 +74,19 @@ impl Panel {
     pub(super) fn step_effort(&mut self, direction: i8, cx: &mut Context<Self>) {
         let ladder = self.effort_ladder();
         if ladder.is_empty() {
-            self.effort_notice("Reasoning effort not available for this model".into(), cx);
+            self.effort_notice(
+                crate::i18n::tr("Reasoning effort not available for this model").into(),
+                cx,
+            );
             return;
         }
         match effort::step(&ladder, self.reasoning_effort.as_deref(), direction) {
             Some(next) => {
                 if self.request_effort(next, cx) {
-                    self.effort_notice(format!("Effort: {}", effort::label(next)), cx);
+                    self.effort_notice(
+                        crate::i18n::tr_fmt("Effort: {}", &[effort::label(next)]),
+                        cx,
+                    );
                 }
             }
             None => {
@@ -88,13 +94,16 @@ impl Panel {
                     .reasoning_effort
                     .as_deref()
                     .map(effort::label)
-                    .unwrap_or("default");
+                    .unwrap_or(crate::i18n::tr("default"));
                 let end = if direction > 0 {
-                    "strongest"
+                    crate::i18n::tr("strongest")
                 } else {
-                    "weakest"
+                    crate::i18n::tr("weakest")
                 };
-                self.effort_notice(format!("Effort: {current} (already {end})"), cx);
+                self.effort_notice(
+                    crate::i18n::tr_fmt("Effort: {} (already {})", &[current, end]),
+                    cx,
+                );
             }
         }
     }
@@ -114,8 +123,9 @@ impl Panel {
     ) {
         let Some(pending) = self.pending_effort.as_mut() else {
             if let Some(error) = error {
-                self.items.push(Item::Error(format!(
-                    "Failed to set effort `{effort}`: {error}"
+                self.items.push(Item::Error(crate::i18n::tr_fmt(
+                    "Failed to set effort `{}`: {}",
+                    &[effort, error],
                 )));
             }
             cx.notify();
@@ -126,8 +136,9 @@ impl Panel {
         }
         let settled = pending.requested.is_empty();
         if let Some(error) = error {
-            self.items.push(Item::Error(format!(
-                "Failed to set effort `{effort}`: {error}"
+            self.items.push(Item::Error(crate::i18n::tr_fmt(
+                "Failed to set effort `{}`: {}",
+                &[effort, error],
             )));
             crate::sounds::play(crate::sounds::Cue::Error, cx);
             if settled {
