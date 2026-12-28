@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod harness;
 pub mod managed_cloud;
 pub mod managed_cloud_parity;
+mod pi_backend;
 pub mod platform;
 pub mod remote_targets;
 pub mod todo_summary;

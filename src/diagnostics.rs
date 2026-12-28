@@ -26,12 +26,12 @@ pub fn install() -> io::Result<PathBuf> {
     }
     rotate_if_needed(&path)?;
     // Say where diagnostics go while stderr still reaches the launching
-    // terminal, so `RUST_LOG=debug jcode-desktop` users know where to look.
+    // terminal, so `RUST_LOG=debug pi-gui` users know where to look.
     eprintln!("desktop diagnostics: {}", path.display());
     redirect_stderr(&path)?;
     install_logger();
     eprintln!(
-        "{} jcode-desktop started pid={} version={} os={} arch={}",
+        "{} pi-gui started pid={} version={} os={} arch={}",
         timestamp(),
         std::process::id(),
         jcode_desktop_ui::build_version(),
@@ -42,14 +42,14 @@ pub fn install() -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `$XDG_STATE_HOME/jcode-desktop`, `%LOCALAPPDATA%\Jcode Desktop` on
-/// Windows, `~/Library/Application Support/Jcode` on macOS, and
-/// `~/.local/state/jcode-desktop` elsewhere. Windows sets no `HOME`, which
+/// `$XDG_STATE_HOME/pi-gui`, `%LOCALAPPDATA%\pi-gui` on
+/// Windows, `~/Library/Application Support/pi-gui` on macOS, and
+/// `~/.local/state/pi-gui` elsewhere. Windows sets no `HOME`, which
 /// used to put this log under `%TEMP%\.local\state` (#5).
 fn log_path() -> PathBuf {
     jcode_desktop_model::platform_dirs::state_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
-        .join("jcode-desktop.log")
+        .unwrap_or_else(|| std::env::temp_dir().join("pi-gui"))
+        .join("pi-gui.log")
 }
 
 fn rotate_if_needed(path: &Path) -> io::Result<()> {

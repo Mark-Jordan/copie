@@ -1,4 +1,4 @@
-//! Stable native GPUI host for Jcode Desktop.
+//! Stable native GPUI host for pi-gui.
 // A GUI app on Windows: launching from Explorer or a shortcut must not open a
 // console window beside the app. `--version` and `--update` reattach to the
 // invoking terminal (see `attach_parent_console`).
@@ -56,7 +56,7 @@ fn rebuild_ui(force: bool) -> anyhow::Result<()> {
     // Unify dependency features with the host build. Building only the plugin
     // can give shared GPUI event types different Rust TypeIds, so native mouse
     // events silently fail their downcast across the plugin boundary.
-    command.args(["build", "-p", "jcode-desktop", "-p", "jcode-desktop-ui"]);
+    command.args(["build", "-p", "pi-gui", "-p", "jcode-desktop-ui"]);
     // A hot reload only loads the UI cdylib, so relinking the host executable
     // is wasted work (about 2.5 s and ~2 GiB of linker RSS per Ctrl+R).
     // `--lib` keeps both packages selected, so feature resolution and GPUI
@@ -201,7 +201,7 @@ fn rebuild_and_reload(
                 Ok(()) => Ok(()),
                 Err(error) if is_host_incompatible_reload_error(&error) => {
                     eprintln!(
-                        "{source} UI reload hit host ABI mismatch ({error:#}); rebuilding host and restarting Jcode Desktop"
+                        "{source} UI reload hit host ABI mismatch ({error:#}); rebuilding host and restarting pi-gui"
                     );
                     let host_build = cx
                         .background_executor()
@@ -310,7 +310,7 @@ impl Render for HostFallback {
 /// Windows behavior while the tab row shares the caption row (#5).
 fn titlebar_options() -> TitlebarOptions {
     TitlebarOptions {
-        title: Some("Jcode".into()),
+        title: Some("pi-gui".into()),
         appears_transparent: true,
         traffic_light_position: Some(Point {
             x: px(16.0),
@@ -664,7 +664,7 @@ fn main() {
     // `--version` and `--update` too, so they describe what actually runs.
     jcode_desktop_ui::update_entry::redirect_to_newer_install_if_present();
     if env::args_os().any(|argument| argument == "--version" || argument == "-V") {
-        println!("Jcode Desktop {}", jcode_desktop_ui::build_version());
+        println!("pi-gui {}", jcode_desktop_ui::build_version());
         return;
     }
     // `--update` runs the same updater the app uses, without a window, so CI
@@ -686,7 +686,7 @@ fn main() {
     if let Some(command) = env::args_os().find_map(|argument| voice_cli_command(&argument)) {
         if let Err(error) = instance::notify_named(instance_name.as_deref(), command.clone()) {
             eprintln!(
-                "could not send desktop voice command {command:?}: {error}. Start an updated Jcode Desktop host first."
+                "could not send desktop voice command {command:?}: {error}. Start an updated pi-gui host first."
             );
             std::process::exit(1);
         }
@@ -711,7 +711,7 @@ fn main() {
     };
     let (commands, instance_socket) =
         match instance::acquire_named(instance_name.as_deref(), requested_command)
-            .expect("initialize Jcode Desktop instance socket")
+            .expect("initialize pi-gui instance socket")
         {
             Instance::Primary { commands, _socket } => (commands, _socket),
             Instance::Secondary => return,
@@ -771,7 +771,7 @@ fn main() {
                 },
                 |_, cx| cx.new(|_| HostFallback),
             )
-            .expect("failed to open native Jcode Desktop window");
+            .expect("failed to open native pi-gui window");
 
         checkpoint("window-open");
         let host = Rc::new(HostState::default());
@@ -964,7 +964,7 @@ fn main() {
             window.update(cx, |_, window, _| {
                 after_loading_frame(window, move |cx| {
                     manager.borrow_mut().activate_initial(cx)
-                        .expect("activate linked Jcode Desktop UI");
+                        .expect("activate linked pi-gui UI");
                     checkpoint("ui-activated");
                 });
             }).expect("schedule initial workspace activation");
@@ -975,7 +975,7 @@ fn main() {
         }
         if let Some(path) = plugin_path.as_ref() {
             eprintln!(
-                "Jcode Desktop hot reload enabled: Ctrl+R rebuilds and reloads the latest UI from {}; Ctrl+Shift+R does the same; F6 rolls back",
+                "pi-gui hot reload enabled: Ctrl+R rebuilds and reloads the latest UI from {}; Ctrl+Shift+R does the same; F6 rolls back",
                 path.display()
             );
             // Make the linked generation interactive immediately. The current

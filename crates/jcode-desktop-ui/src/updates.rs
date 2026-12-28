@@ -155,7 +155,15 @@ fn source_build() -> bool {
             && match components.as_slice() {
                 [profile, binary] | [_, profile, binary] => {
                     (*profile == "debug" || *profile == "release")
-                        && (*binary == "jcode-desktop" || *binary == "jcode-desktop.exe")
+                        && matches!(
+                            binary.to_str(),
+                            Some(
+                                "jcode-desktop"
+                                    | "jcode-desktop.exe"
+                                    | "pi-gui"
+                                    | "pi-gui.exe"
+                            )
+                        )
                 }
                 _ => false,
             }
@@ -226,7 +234,7 @@ pub fn ensure_release_check() {
     }
     // Render tests run from Cargo test executables, not a packaged release.
     // Never let a unit test start external network work.
-    if cfg!(test) || source_build() {
+    if cfg!(test) || source_build() || !crate::update_entry::updates_enabled() {
         *state = ReleaseStatus::Source;
         return;
     }
@@ -246,6 +254,10 @@ pub fn ensure_release_check() {
 /// runs in source builds, so a checkout can see whether a newer release
 /// exists. It never installs or rebuilds anything.
 pub fn check_release_now() {
+    if !cfg!(test) && !crate::update_entry::updates_enabled() {
+        store_release_status(ReleaseStatus::Source);
+        return;
+    }
     {
         let mut state = release_state()
             .lock()
@@ -305,6 +317,9 @@ fn spawn_release_check() {
 /// per version, honoring the user's telemetry opt-out. This is how we measure
 /// whether a release actually reaches users.
 fn report_active() {
+    if !crate::update_entry::updates_enabled() {
+        return;
+    }
     let _ = std::thread::Builder::new()
         .name("desktop-active".into())
         .spawn(|| {
@@ -478,6 +493,9 @@ fn call_action(action: &AtomicPtr<c_void>) -> bool {
 /// Check for an update, continue an active download, or install a staged build.
 /// This is the single entry point used by `/update`.
 pub fn request_now() -> UpdateRequest {
+    if !cfg!(test) && !crate::update_entry::updates_enabled() {
+        return UpdateRequest::Unavailable;
+    }
     // Claim the request before calling the platform. Callbacks may complete
     // synchronously, so setting Checking afterwards loses their final result.
     let previous = {

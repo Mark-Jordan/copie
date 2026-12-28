@@ -32,7 +32,7 @@ fn show_about(cx: &mut App) {
         return;
     };
     let detail = format!(
-        "Jcode Desktop {}\nRevision {}\n{}",
+        "pi-gui {}\nRevision {}\n{}",
         crate::build_info::version(),
         crate::build_info::revision(),
         crate::build_info::age(),
@@ -40,7 +40,7 @@ fn show_about(cx: &mut App) {
     let _ = window.update(cx, |_, window, cx| {
         let _response = window.prompt(
             gpui::PromptLevel::Info,
-            "About Jcode",
+            "About pi-gui",
             Some(&detail),
             &["OK"],
             cx,
@@ -107,7 +107,7 @@ pub fn init(cx: &mut App) {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Jcode").items([
-            MenuItem::action("About Jcode", About),
+            MenuItem::action("About pi-gui", About),
             MenuItem::separator(),
             MenuItem::action("New Session", workspace::NewPanel),
             MenuItem::action("Settings…", OpenSettings),
@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "About Jcode",
+                "About pi-gui",
                 "New Session",
                 "Settings…",
                 "Check for Updates…",

@@ -87,15 +87,15 @@ fn state_dir_from(
     platform: Platform,
 ) -> Option<PathBuf> {
     if let Some(base) = xdg_state.filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(base).join("jcode-desktop"));
+        return Some(PathBuf::from(base).join("pi-gui"));
     }
     match platform {
         Platform::Windows => local_app_data
             .filter(|value| !value.is_empty())
-            .map(|base| PathBuf::from(base).join("Jcode Desktop"))
-            .or_else(|| home.map(|home| home.join("AppData/Local/Jcode Desktop"))),
-        Platform::MacOs => home.map(|home| home.join("Library/Application Support/Jcode")),
-        Platform::Unix => home.map(|home| home.join(".local/state/jcode-desktop")),
+            .map(|base| PathBuf::from(base).join("pi-gui"))
+            .or_else(|| home.map(|home| home.join("AppData/Local/pi-gui"))),
+        Platform::MacOs => home.map(|home| home.join("Library/Application Support/pi-gui")),
+        Platform::Unix => home.map(|home| home.join(".local/state/pi-gui")),
     }
 }
 
@@ -152,23 +152,23 @@ mod tests {
         let home = Some(PathBuf::from("/h"));
         assert_eq!(
             state_dir_from(os("/xdg"), None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/xdg/jcode-desktop"))
+            Some(PathBuf::from("/xdg/pi-gui"))
         );
         assert_eq!(
             state_dir_from(None, os(r"C:\L"), home.clone(), Platform::Windows),
-            Some(PathBuf::from(r"C:\L").join("Jcode Desktop"))
+            Some(PathBuf::from(r"C:\L").join("pi-gui"))
         );
         assert_eq!(
             state_dir_from(None, None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/h/AppData/Local/Jcode Desktop"))
+            Some(PathBuf::from("/h/AppData/Local/pi-gui"))
         );
         assert_eq!(
             state_dir_from(None, os("/ignored"), home.clone(), Platform::Unix),
-            Some(PathBuf::from("/h/.local/state/jcode-desktop"))
+            Some(PathBuf::from("/h/.local/state/pi-gui"))
         );
         assert_eq!(
             state_dir_from(None, None, home, Platform::MacOs),
-            Some(PathBuf::from("/h/Library/Application Support/Jcode"))
+            Some(PathBuf::from("/h/Library/Application Support/pi-gui"))
         );
         assert_eq!(state_dir_from(None, None, None, Platform::Unix), None);
     }

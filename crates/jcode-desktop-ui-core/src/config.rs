@@ -324,7 +324,7 @@ pub fn set_display(key: &str, value: &str) -> Result<DisplayConfig, String> {
         let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
         persist_value_at(
             &path(),
-            std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+            true,
             "display",
             key,
             &values[key].to_string(),
@@ -348,7 +348,7 @@ pub fn account_sign_in_handled() -> bool {
 pub fn persist_account_sign_in_handled() -> std::io::Result<()> {
     persist_value_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         "workspace",
         "account_sign_in_handled",
         "true",
@@ -361,14 +361,13 @@ pub fn persist_account_sign_in_handled() -> std::io::Result<()> {
 }
 
 pub fn path() -> PathBuf {
-    if let Some(path) = std::env::var_os("JCODE_DESKTOP_CONFIG") {
+    if let Some(path) = std::env::var_os("PI_GUI_CONFIG")
+        .or_else(|| std::env::var_os("JCODE_DESKTOP_CONFIG"))
+    {
         return PathBuf::from(path);
     }
-    if let Some(home) = std::env::var_os("JCODE_HOME") {
-        return PathBuf::from(home).join("config.toml");
-    }
-    jcode_desktop_model::platform_dirs::jcode_home()
-        .unwrap_or_else(|| PathBuf::from(".jcode"))
+    jcode_desktop_model::platform_dirs::state_dir()
+        .unwrap_or_else(|| PathBuf::from(".pi-gui"))
         .join("config.toml")
 }
 
@@ -377,7 +376,7 @@ pub fn path() -> PathBuf {
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn persist_theme(theme: &str) -> std::io::Result<()> {
     let path = path();
-    let standalone = std::env::var_os("JCODE_DESKTOP_CONFIG").is_some();
+    let standalone = true;
     persist_theme_at(&path, standalone, theme)
 }
 
@@ -392,7 +391,7 @@ pub fn persist_theme(_theme: &str) -> std::io::Result<()> {
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn persist_layout_mode(layout_mode: LayoutMode) -> std::io::Result<()> {
     let path = path();
-    let standalone = std::env::var_os("JCODE_DESKTOP_CONFIG").is_some();
+    let standalone = true;
     persist_layout_mode_at(&path, standalone, layout_mode)
 }
 
@@ -429,7 +428,7 @@ fn persist_appearance_value_at(
 pub fn persist_pinned_working_dir(directory: &str) -> std::io::Result<()> {
     persist_pinned_working_dir_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         directory,
     )
 }
@@ -458,7 +457,7 @@ fn persist_pinned_working_dir_at(
 pub fn persist_default_remote_host(host: Option<&str>) -> std::io::Result<()> {
     persist_default_remote_host_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         host,
     )
 }
@@ -474,7 +473,7 @@ pub fn persist_default_remote_host(host: Option<&str>) -> std::io::Result<()> {
 pub fn persist_remote_hosts(hosts: &[String]) -> std::io::Result<()> {
     persist_remote_hosts_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         hosts,
     )
 }
@@ -629,7 +628,7 @@ fn persist_value_at(
 pub fn persist_sounds_enabled(enabled: bool) -> std::io::Result<()> {
     persist_sounds_enabled_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         enabled,
     )
 }
@@ -643,7 +642,7 @@ pub fn persist_sounds_enabled(_enabled: bool) -> std::io::Result<()> {
 pub fn persist_show_account_email(show: bool) -> std::io::Result<()> {
     persist_value_at(
         &path(),
-        std::env::var_os("JCODE_DESKTOP_CONFIG").is_some(),
+        true,
         "workspace",
         "show_account_email",
         if show { "true" } else { "false" },
@@ -680,7 +679,7 @@ fn load() -> DesktopConfig {
     }
     let path = path();
     match fs::read_to_string(&path) {
-        Ok(text) => match parse(&text, std::env::var_os("JCODE_DESKTOP_CONFIG").is_some()) {
+        Ok(text) => match parse(&text, true) {
             Ok(config) => config.normalize(),
             Err(error) => {
                 eprintln!(

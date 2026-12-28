@@ -282,12 +282,22 @@ fn run_poppler(
         if diagnostic.to_ascii_lowercase().contains("password") {
             bail!("Encrypted PDFs are not supported");
         }
+        let document_syntax_error = has_document_syntax_error(&diagnostic);
         ensure!(
-            status.success() && !diagnostic.contains("Syntax Error"),
+            status.success() && !document_syntax_error,
             "PDF renderer {program} rejected the document (corrupt or unsupported PDF)"
         );
     }
     read_bounded(&stdout_path, MAX_DIAGNOSTIC_BYTES)
+}
+
+/// Fontconfig-less Poppler builds (common on Windows) warn about missing
+/// display fonts such as Symbol while still rendering the page correctly.
+/// Those warnings are environment noise, not document corruption.
+fn has_document_syntax_error(diagnostic: &str) -> bool {
+    diagnostic
+        .lines()
+        .any(|line| line.contains("Syntax Error") && !line.contains("No display font"))
 }
 
 #[cfg(test)]
@@ -396,6 +406,16 @@ mod tests {
 
     fn document() -> PdfDocument {
         PdfDocument::from_base64(&STANDARD.encode(FIXTURE)).unwrap()
+    }
+
+    #[test]
+    fn missing_display_font_warnings_are_not_document_corruption() {
+        assert!(!has_document_syntax_error(
+            "Syntax Error: No display font for 'Symbol'\nSyntax Error: No display font for 'Arial'\n"
+        ));
+        assert!(has_document_syntax_error(
+            "Syntax Error: Couldn't find trailer dictionary\n"
+        ));
     }
 
     #[test]

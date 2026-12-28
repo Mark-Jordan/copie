@@ -4189,29 +4189,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jcode-desktop"
-version = "0.9.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "global-hotkey",
- "gpui",
- "gpui_platform",
- "handterm-common",
- "jcode-desktop-api",
- "jcode-desktop-harness",
- "jcode-desktop-model",
- "jcode-desktop-sys",
- "jcode-desktop-ui",
- "libc",
- "libloading",
- "log",
- "portable-pty",
- "tempfile",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "jcode-desktop-accounts-ui"
 version = "0.9.0"
 dependencies = [
@@ -4739,6 +4716,7 @@ name = "jcode-sys"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustversion",
  "windows-sys 0.59.0",
 ]
 
@@ -6423,6 +6401,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "pi-gui"
+version = "0.9.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "global-hotkey",
+ "gpui",
+ "gpui_platform",
+ "handterm-common",
+ "jcode-desktop-api",
+ "jcode-desktop-harness",
+ "jcode-desktop-model",
+ "jcode-desktop-sys",
+ "jcode-desktop-ui",
+ "libc",
+ "libloading",
+ "log",
+ "portable-pty",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

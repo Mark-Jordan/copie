@@ -79,7 +79,7 @@ pub(crate) fn init_harness() {
     jcode_desktop_harness::set_client_version(build_info::VERSION);
 }
 
-pub const APP_ID: &str = "jcode-desktop";
+pub const APP_ID: &str = "pi-gui";
 
 /// `jcode-desktop --restart-all-worker`: the detached process behind
 /// `/restart-all`. Returns `None` for every other launch.
@@ -386,10 +386,9 @@ unsafe extern "C-unwind" fn activate(
             window.replace_root(app, |window, cx| Workspace::new(window, cx, host, snapshot));
         workspace.update(app, |workspace, cx| {
             workspace.restore_focus(window, cx);
-            let fixture = harness::screenshot_mode();
-            let changelog_enabled = jcode_desktop_api::LaunchMode::from_args(std::env::args_os())
-                != jcode_desktop_api::LaunchMode::SinglePanel
-                && (!fixture || std::env::var_os("JCODE_DESKTOP_SCREENSHOT_CHANGELOG").is_some());
+            // pi-gui has no jcode-desktop release notes; a fresh launch opens
+            // straight into the startup draft instead of that panel.
+            let changelog_enabled = false;
             if changelog_enabled && changelog::should_open(snapshot_len != 0) {
                 if restored_workspace {
                     // Restoring from disk or a hot reload must never move the user. Offer the notes

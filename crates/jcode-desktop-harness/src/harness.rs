@@ -445,7 +445,7 @@ struct UpdateQueue {
 }
 
 #[derive(Clone)]
-struct UpdateSender {
+pub(crate) struct UpdateSender {
     queue: std::sync::Arc<std::sync::Mutex<UpdateQueue>>,
     wake: async_channel::Sender<()>,
     watch: Weak<()>,
@@ -457,7 +457,7 @@ struct UpdateReceiver {
     notify: async_channel::WeakSender<()>,
 }
 
-fn update_channel() -> (UpdateSender, UpdateReceiver) {
+pub(crate) fn update_channel() -> (UpdateSender, UpdateReceiver) {
     let queue = std::sync::Arc::new(std::sync::Mutex::new(UpdateQueue {
         receivers: 1,
         ..UpdateQueue::default()
@@ -481,7 +481,7 @@ fn update_channel() -> (UpdateSender, UpdateReceiver) {
 }
 
 impl UpdateSender {
-    fn send(&self, update: Update) -> Result<(), async_channel::SendError<Update>> {
+    pub(crate) fn send(&self, update: Update) -> Result<(), async_channel::SendError<Update>> {
         let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
         if self.wake.is_closed() {
             return Err(async_channel::SendError(update));
@@ -608,22 +608,21 @@ pub fn spawn_for_session(requested: Option<String>, socket: Option<PathBuf>) -> 
     if screenshot_mode() {
         return spawn_inert();
     }
+    let _ = socket;
+    crate::pi_backend::spawn(requested)
+}
+
+/// Build a bridge around a caller-provided runner thread.
+pub(crate) fn spawn_custom(
+    name: &'static str,
+    runner: impl FnOnce(UpdateSender, Receiver<Command>, Sender<Command>) + Send + 'static,
+) -> Bridge {
     let (update_tx, update_rx) = update_channel();
     let (command_tx, command_rx) = channel::<Command>();
-
+    let internal = command_tx.clone();
     std::thread::Builder::new()
-        .name("jcode-bridge".into())
-        .spawn({
-            let command_tx = command_tx.clone();
-            move || {
-                let resolve_socket = socket.is_none();
-                let transports = SessionTransports::for_launch(requested, socket);
-                if resolve_socket && let Some((_, path)) = &transports.live {
-                    let _ = update_tx.send(Update::SessionSocket(path.clone()));
-                }
-                run(update_tx, command_rx, command_tx, transports)
-            }
-        })
+        .name(name.into())
+        .spawn(move || runner(update_tx, command_rx, internal))
         .expect("spawn bridge thread");
 
     Bridge {

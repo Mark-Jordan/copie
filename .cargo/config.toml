@@ -6,11 +6,10 @@
 # wrapper it does not alter crate metadata, so hot-reload ABI identity and
 # cached artifacts are the same with or without it.
 #
-# The wrapper is a POSIX shell script. Native Windows builds disable it with
-# CARGO_BUILD_RUSTC_WRAPPER="" (set by the Windows CI jobs). Set
-# JCODE_PARALLEL_FRONTEND=0 to keep the wrapper but skip the extra threads.
+# The wrapper is a POSIX shell script. This Windows fork disables it so plain
+# `cargo build`/`cargo check` works from any shell.
 [build]
-rustc-wrapper = "scripts/rustc-parallel-frontend"
+# rustc-wrapper = "scripts/rustc-parallel-frontend"
 
 # mold is substantially faster than the system linker for this large GPUI
 # dependency graph. This setting is Linux-only, so macOS packaging is intact.

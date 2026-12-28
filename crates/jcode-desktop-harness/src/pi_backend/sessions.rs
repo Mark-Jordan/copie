@@ -1,0 +1,547 @@
+//! Read pi session files into the desktop's session catalog and transcript
+//! model.
+//!
+//! pi stores sessions as JSONL under
+//! `<agent-dir>/sessions/--<encoded-cwd>--/<timestamp>_<session-id>.jsonl`.
+//! Each file starts with a session header and continues with tree entries.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
+
+use jcode_sdk::{
+    HistoryMessage, HistoryTool, RenderedImage, RenderedImageAnchor, RenderedImageSource,
+    SessionInfo,
+};
+use serde_json::Value;
+
+const HEAD_WINDOW: u64 = 256 * 1024;
+const TAIL_WINDOW: u64 = 64 * 1024;
+const MAX_TITLE_CHARS: usize = 110;
+
+/// Resolve pi's agent directory, honoring `PI_CODING_AGENT_DIR`.
+pub fn agent_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    home_dir().join(".pi").join("agent")
+}
+
+/// Resolve pi's session storage, honoring `PI_CODING_AGENT_SESSION_DIR`.
+pub fn sessions_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    agent_dir().join("sessions")
+}
+
+pub fn home_dir() -> PathBuf {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionMeta {
+    pub id: String,
+    pub path: PathBuf,
+    pub cwd: Option<String>,
+    pub name: Option<String>,
+    pub first_user: Option<String>,
+    pub updated_at_ms: i64,
+    pub bytes: u64,
+}
+
+impl SessionMeta {
+    pub fn title(&self) -> Option<String> {
+        if let Some(name) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            return Some(truncate_title(name));
+        }
+        self.first_user
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(truncate_title)
+    }
+
+    pub fn info(&self, status: &str) -> SessionInfo {
+        SessionInfo {
+            user_connected: false,
+            edit_stats: None,
+            session_id: self.id.clone(),
+            parent_session_id: None,
+            agent_label: None,
+            swarm_status: None,
+            working_dir: self.cwd.clone(),
+            title: self.title(),
+            status: status.to_string(),
+            transcript_bytes: Some(self.bytes),
+            saved: false,
+            save_label: None,
+            updated_at_ms: Some(self.updated_at_ms),
+            last_active_at_ms: Some(self.updated_at_ms),
+            archived: false,
+            archived_at_ms: None,
+        }
+    }
+}
+
+fn truncate_title(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_TITLE_CHARS {
+        return collapsed;
+    }
+    let mut short: String = collapsed.chars().take(MAX_TITLE_CHARS).collect();
+    short.push('…');
+    short
+}
+
+type MetaCache = Mutex<HashMap<PathBuf, (u64, i64, SessionMeta)>>;
+
+fn meta_cache() -> &'static MetaCache {
+    static CACHE: OnceLock<MetaCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// List every stored pi session, newest first.
+pub fn list_sessions() -> Vec<SessionInfo> {
+    let mut sessions: Vec<SessionMeta> = Vec::new();
+    let root = sessions_dir();
+    let Ok(dirs) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    for dir in dirs.flatten() {
+        if !dir.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(dir.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
+                continue;
+            }
+            if let Some(meta) = session_meta(&path) {
+                sessions.push(meta);
+            }
+        }
+    }
+    sessions.sort_by(|a, b| {
+        b.updated_at_ms
+            .cmp(&a.updated_at_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    sessions.iter().map(|meta| meta.info("idle")).collect()
+}
+
+/// Find one session's metadata by pi session id.
+pub fn find_session(session_id: &str) -> Option<SessionMeta> {
+    let root = sessions_dir();
+    let dirs = std::fs::read_dir(&root).ok()?;
+    for dir in dirs.flatten() {
+        if !dir.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let files = match std::fs::read_dir(dir.path()) {
+            Ok(files) => files,
+            Err(_) => continue,
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".jsonl") || !name.contains(session_id) {
+                continue;
+            }
+            if let Some(meta) = session_meta(&path)
+                && meta.id == session_id
+            {
+                return Some(meta);
+            }
+        }
+    }
+    None
+}
+
+fn session_meta(path: &Path) -> Option<SessionMeta> {
+    let stat = std::fs::metadata(path).ok()?;
+    let modified_ms = stat
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or_default();
+    let bytes = stat.len();
+    {
+        let cache = meta_cache().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((cached_bytes, cached_ms, meta)) = cache.get(path)
+            && *cached_bytes == bytes
+            && *cached_ms == modified_ms
+        {
+            return Some(meta.clone());
+        }
+    }
+    let meta = parse_session_meta(path, bytes, modified_ms)?;
+    meta_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(path.to_path_buf(), (bytes, modified_ms, meta.clone()));
+    Some(meta)
+}
+
+fn parse_session_meta(path: &Path, bytes: u64, updated_at_ms: i64) -> Option<SessionMeta> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+
+    // Header
+    reader.read_line(&mut line).ok()?;
+    let header: Value = serde_json::from_str(line.trim()).ok()?;
+    if header.get("type").and_then(Value::as_str) != Some("session") {
+        return None;
+    }
+    let id = header.get("id").and_then(Value::as_str)?.to_string();
+    let cwd = header
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut name: Option<String> = None;
+    let mut first_user: Option<String> = None;
+
+    // Head window: first user prompt and any early session name.
+    let mut consumed = line.len() as u64;
+    while consumed < bytes.min(HEAD_WINDOW) {
+        line.clear();
+        let read = match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read as u64,
+        };
+        consumed += read;
+        if let Ok(entry) = serde_json::from_str::<Value>(line.trim()) {
+            observe_meta_entry(&entry, &mut name, &mut first_user);
+        }
+    }
+
+    // Tail window: the latest session name may have been set by `/name`.
+    if bytes > HEAD_WINDOW + TAIL_WINDOW {
+        if reader.seek(SeekFrom::Start(bytes - TAIL_WINDOW)).is_ok() {
+            // Drop the partial line at the window boundary.
+            let mut partial = String::new();
+            let _ = reader.read_line(&mut partial);
+            loop {
+                line.clear();
+                let read = match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => read as u64,
+                };
+                let _ = read;
+                if let Ok(entry) = serde_json::from_str::<Value>(line.trim()) {
+                    if entry.get("type").and_then(Value::as_str) == Some("session_info") {
+                        name = entry
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
+                }
+            }
+        }
+    }
+
+    Some(SessionMeta {
+        id,
+        path: path.to_path_buf(),
+        cwd,
+        name,
+        first_user,
+        updated_at_ms,
+        bytes,
+    })
+}
+
+fn observe_meta_entry(entry: &Value, name: &mut Option<String>, first_user: &mut Option<String>) {
+    match entry.get("type").and_then(Value::as_str) {
+        Some("session_info") => {
+            *name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+        Some("message") => {
+            let message = &entry["message"];
+            if first_user.is_none()
+                && message.get("role").and_then(Value::as_str) == Some("user")
+            {
+                let (text, _) = content_text_and_images(&message["content"]);
+                if !text.trim().is_empty() {
+                    *first_user = Some(text);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Convert pi `AgentMessage` values (from `get_messages` or session JSONL) into
+/// the desktop transcript rows.
+pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<RenderedImage>) {
+    let mut rows: Vec<HistoryMessage> = Vec::new();
+    let mut images: Vec<RenderedImage> = Vec::new();
+    let mut tool_rows: HashMap<String, usize> = HashMap::new();
+    let mut prompt_ordinal = 0usize;
+
+    for message in messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        match role {
+            "user" => {
+                let (text, attached) = content_text_and_images(&message["content"]);
+                if text.trim().is_empty() && attached.is_empty() {
+                    continue;
+                }
+                for (media_type, data) in attached {
+                    images.push(RenderedImage {
+                        media_type,
+                        data,
+                        label: None,
+                        source: RenderedImageSource::UserInput,
+                        anchor: Some(RenderedImageAnchor::UserPrompt {
+                            ordinal: prompt_ordinal,
+                        }),
+                        history_message_index: None,
+                    });
+                }
+                rows.push(HistoryMessage {
+                    response_stats: None,
+                    role: "user".into(),
+                    content: text,
+                    tool: None,
+                });
+                prompt_ordinal += 1;
+            }
+            "assistant" => {
+                let content = message
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut text = String::new();
+                for block in &content {
+                    if block.get("type").and_then(Value::as_str) == Some("text") {
+                        text.push_str(block.get("text").and_then(Value::as_str).unwrap_or(""));
+                    }
+                }
+                if !text.trim().is_empty() {
+                    rows.push(HistoryMessage {
+                        response_stats: None,
+                        role: "assistant".into(),
+                        content: text,
+                        tool: None,
+                    });
+                }
+                for block in &content {
+                    if block.get("type").and_then(Value::as_str) != Some("toolCall") {
+                        continue;
+                    }
+                    let id = block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let name = block
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let input = block.get("arguments").cloned().unwrap_or(Value::Null);
+                    let index = rows.len();
+                    tool_rows.insert(id.clone(), index);
+                    rows.push(HistoryMessage {
+                        response_stats: None,
+                        role: "tool".into(),
+                        content: String::new(),
+                        tool: Some(HistoryTool { id, name, input }),
+                    });
+                }
+            }
+            "toolResult" => {
+                let call_id = message
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let tool_name = message
+                    .get("toolName")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let (text, attached) = content_text_and_images(&message["content"]);
+                let is_error = message
+                    .get("isError")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let content = if is_error && !text.starts_with("Error") {
+                    format!("Error: {text}")
+                } else {
+                    text
+                };
+                match tool_rows.get(&call_id) {
+                    Some(&index) => rows[index].content = content,
+                    None => {
+                        let index = rows.len();
+                        tool_rows.insert(call_id.clone(), index);
+                        rows.push(HistoryMessage {
+                            response_stats: None,
+                            role: "tool".into(),
+                            content,
+                            tool: Some(HistoryTool {
+                                id: call_id.clone(),
+                                name: tool_name.clone(),
+                                input: Value::Null,
+                            }),
+                        });
+                    }
+                }
+                for (media_type, data) in attached {
+                    images.push(RenderedImage {
+                        media_type,
+                        data,
+                        label: None,
+                        source: RenderedImageSource::ToolResult {
+                            tool_name: tool_name.clone(),
+                        },
+                        anchor: Some(RenderedImageAnchor::ToolCall {
+                            id: call_id.clone(),
+                        }),
+                        history_message_index: None,
+                    });
+                }
+            }
+            "bashExecution" => {
+                let command = message
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let output = message
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                rows.push(HistoryMessage {
+                    response_stats: None,
+                    role: "tool".into(),
+                    content: output,
+                    tool: Some(HistoryTool {
+                        id: format!("bash-{}", rows.len()),
+                        name: "bash".into(),
+                        input: serde_json::json!({ "command": command }),
+                    }),
+                });
+            }
+            "custom" => {
+                if message.get("display").and_then(Value::as_bool) == Some(false) {
+                    continue;
+                }
+                let (text, _) = content_text_and_images(&message["content"]);
+                if !text.trim().is_empty() {
+                    rows.push(HistoryMessage {
+                        response_stats: None,
+                        role: "assistant".into(),
+                        content: text,
+                        tool: None,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    (rows, images)
+}
+
+/// Extract plain text and inline images from a pi message content value.
+pub fn content_text_and_images(content: &Value) -> (String, Vec<(String, String)>) {
+    match content {
+        Value::String(text) => (text.clone(), Vec::new()),
+        Value::Array(blocks) => {
+            let mut text = String::new();
+            let mut images = Vec::new();
+            for block in blocks {
+                match block.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        text.push_str(block.get("text").and_then(Value::as_str).unwrap_or(""));
+                    }
+                    Some("image") => {
+                        let mime = block
+                            .get("mimeType")
+                            .and_then(Value::as_str)
+                            .unwrap_or("image/png")
+                            .to_string();
+                        if let Some(data) = block.get("data").and_then(Value::as_str) {
+                            images.push((mime, data.to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (text, images)
+        }
+        _ => (String::new(), Vec::new()),
+    }
+}
+
+/// Convert pi's usage object into jcode token counters.
+pub fn usage_counters(usage: &Value) -> (u64, u64, u64, u64) {
+    let input = usage.get("input").and_then(Value::as_u64).unwrap_or(0);
+    let output = usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+    let cache_read = usage.get("cacheRead").and_then(Value::as_u64).unwrap_or(0);
+    let cache_write = usage.get("cacheWrite").and_then(Value::as_u64).unwrap_or(0);
+    (input, output, cache_read, cache_write)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn converts_pi_messages_to_history_rows() {
+        let messages = vec![
+            json!({"role":"system","content":"","sections":{}}),
+            json!({"role":"user","content":[{"type":"text","text":"Fix the build"}]}),
+            json!({"role":"assistant","content":[
+                {"type":"thinking","thinking":"hmm"},
+                {"type":"text","text":"Running tests."},
+                {"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"cargo test"}}
+            ]}),
+            json!({"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false}),
+            json!({"role":"assistant","content":[{"type":"text","text":"All green."}]}),
+        ];
+        let (rows, images) = history_from_messages(&messages);
+        assert!(images.is_empty());
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].role, "user");
+        assert_eq!(rows[0].content, "Fix the build");
+        assert_eq!(rows[1].role, "assistant");
+        assert_eq!(rows[1].content, "Running tests.");
+        assert_eq!(rows[2].role, "tool");
+        assert_eq!(rows[2].content, "ok");
+        assert_eq!(rows[2].tool.as_ref().unwrap().name, "bash");
+        assert_eq!(rows[3].content, "All green.");
+    }
+
+    #[test]
+    fn encodes_windows_and_unix_usage() {
+        let usage = json!({"input": 10, "output": 3, "cacheRead": 4, "cacheWrite": 2});
+        assert_eq!(usage_counters(&usage), (10, 3, 4, 2));
+    }
+}

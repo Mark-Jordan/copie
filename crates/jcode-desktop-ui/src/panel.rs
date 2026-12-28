@@ -2226,15 +2226,15 @@ impl Panel {
                     let request = crate::updates::request_now();
                     let message = match request {
                         crate::updates::UpdateRequest::Checking =>
-                            "Checking for Jcode Desktop updates…",
+                            "Checking for pi-gui updates…",
                         crate::updates::UpdateRequest::AlreadyChecking =>
-                            "Jcode Desktop is already checking for updates.",
+                            "pi-gui is already checking for updates.",
                         crate::updates::UpdateRequest::Downloading =>
-                            "A Jcode Desktop update is downloading in the background.",
+                            "A pi-gui update is downloading in the background.",
                         crate::updates::UpdateRequest::Restarting =>
-                            "Installing the update and restarting Jcode Desktop…",
+                            "Installing the update and restarting pi-gui…",
                         crate::updates::UpdateRequest::Unavailable =>
-                            "Automatic updates are unavailable in this build of Jcode Desktop.",
+                            "Automatic updates are unavailable in this build of pi-gui.",
                     };
                     self.items.push(Item::Assistant(message.into()));
                     #[cfg(not(target_os = "macos"))]
@@ -2247,7 +2247,7 @@ impl Panel {
                                     crate::updates::UpdateState::Finished { message } => Some(Ok(message)),
                                     crate::updates::UpdateState::Failed { message } => Some(Err(message)),
                                     crate::updates::UpdateState::ReadyToRestart { version } => Some(Ok(format!(
-                                        "Jcode Desktop {version} is installed. Run `/update` again or click the update chip to restart into it now, or it starts the next time you open Jcode Desktop."
+                                        "pi-gui {version} is installed. Run `/update` again or click the update chip to restart into it now, or it starts the next time you open pi-gui."
                                     ))),
                                     crate::updates::UpdateState::Idle => break,
                                     _ => None,
@@ -2525,6 +2525,20 @@ impl Panel {
                 );
             }
             if let Some(tool) = jcode_sdk::api::inline_html::completed_call(&message) {
+                items.push(Item::Tool {
+                    call_id: tool.id.clone(),
+                    name: tool.name.clone(),
+                    input: tool.input.to_string(),
+                    output: message.content,
+                    done: true,
+                    error: None,
+                });
+                continue;
+            }
+            if message.role == "tool"
+                && let Some(tool) = message.tool.as_ref()
+                && tool.name != jcode_sdk::api::inline_html::NAME
+            {
                 items.push(Item::Tool {
                     call_id: tool.id.clone(),
                     name: tool.name.clone(),
@@ -9471,7 +9485,7 @@ mod tests {
             assert!(matches!(
                 panel.items.last(),
                 Some(Item::Assistant(message))
-                    if message == "Automatic updates are unavailable in this build of Jcode Desktop."
+                    if message == "Automatic updates are unavailable in this build of pi-gui."
             ));
         });
         let bounds = vcx
