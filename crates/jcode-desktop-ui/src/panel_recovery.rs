@@ -147,7 +147,7 @@ pub(super) fn native_error_message(message: &str) -> String {
 
 /// A compact pill which copies the complete original text.
 pub(super) fn copy_pill(id: &'static str, index: usize, text: String) -> gpui::Stateful<gpui::Div> {
-    action_pill(id, index, "Copy").on_click(move |_, _, cx| {
+    action_pill(id, index, crate::i18n::tr("Copy")).on_click(move |_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
         cx.stop_propagation();
     })
@@ -335,7 +335,9 @@ impl Panel {
                     .child(copy_pill("recovery-copy", index, details))
                     .when(self.can_resume_error(index, message), |el| {
                         let message = message.to_owned();
-                        el.child(action_pill("recovery-resume", index, "Resume").on_click(
+                        el.child(
+                            action_pill("recovery-resume", index, crate::i18n::tr("Resume"))
+                                .on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.resume_failed_turn(index, &message, cx);
                                 cx.stop_propagation();
@@ -346,7 +348,11 @@ impl Panel {
                         !matches!(kind, RecoveryKind::Other | RecoveryKind::AccessCheck),
                         |el| {
                             el.child(
-                                action_pill("recovery-choose-model", index, "Choose model")
+                                action_pill(
+                                    "recovery-choose-model",
+                                    index,
+                                    crate::i18n::tr("Choose model"),
+                                )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_recovery_models(cx);
                                         cx.stop_propagation();

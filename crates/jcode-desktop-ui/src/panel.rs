@@ -924,7 +924,7 @@ impl Panel {
         let input = cx.new(|cx| {
             PromptInput::new_with_queue(
                 cx,
-                "Type something…",
+                crate::i18n::tr("Type something…"),
                 move |content, images, queued, _window, app| {
                     let _ = panel.update(app, |panel, cx| {
                         panel.submit_or_queue(content, images, queued, cx);
@@ -1842,7 +1842,7 @@ impl Panel {
             this.input = cx.new(|cx| {
                 PromptInput::new_with_queue(
                     cx,
-                    "Type something…",
+                    crate::i18n::tr("Type something…"),
                     move |content, images, queued, _window, app| {
                         if images.is_empty()
                             && let Some(panel) = weak.upgrade()
@@ -3349,28 +3349,28 @@ impl Panel {
             // Buffers may still contain an earlier block. The latest semantic
             // event remains authoritative even after ReasoningDone flushes it.
             match self.status.as_str() {
-                "thinking" => return "Thinking".into(),
-                "streaming" => return "Responding".into(),
+                "thinking" => return crate::i18n::tr("Thinking").into(),
+                "streaming" => return crate::i18n::tr("Responding").into(),
                 "running_tools" => return crate::i18n::tr("Running tools").into(),
                 "compacting" => return crate::i18n::tr("Compacting context").into(),
                 _ => {}
             }
             if !self.streaming_reasoning.is_empty() {
-                return "Thinking".into();
+                return crate::i18n::tr("Thinking").into();
             }
             if !self.streaming_text.is_empty() {
-                return "Responding".into();
+                return crate::i18n::tr("Responding").into();
             }
             if phase == "streaming" && self.status != "running_tools" {
-                return "Responding".into();
+                return crate::i18n::tr("Responding").into();
             }
         }
         match self.status.as_str() {
-            "idle" | "connected" => "Ready".into(),
-            "busy" | "running" => "Working".into(),
-            "generating" => "Working".into(),
-            "thinking" => "Thinking".into(),
-            "streaming" => "Responding".into(),
+            "idle" | "connected" => crate::i18n::tr("Ready").into(),
+            "busy" | "running" => crate::i18n::tr("Working").into(),
+            "generating" => crate::i18n::tr("Working").into(),
+            "thinking" => crate::i18n::tr("Thinking").into(),
+            "streaming" => crate::i18n::tr("Responding").into(),
             "running_tools" => crate::i18n::tr("Running tools").into(),
             "compacting" => crate::i18n::tr("Compacting context").into(),
             status => status.replace('_', " "),
@@ -3864,7 +3864,10 @@ impl Panel {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(Theme::global().TEXT_DIM)
-                                .child(format!("{label} (could not display {})", image.media_type)),
+                                .child(crate::i18n::tr_fmt(
+                                    "{} (could not display {})",
+                                    &[&label, &image.media_type],
+                                )),
                         )
                     })
                     .into_any_element()
@@ -5178,13 +5181,17 @@ impl Render for Panel {
                                                         .px_1()
                                                         .text_size(px(10.))
                                                         .text_color(Theme::global().TEXT_FAINT)
-                                                        .child(format!(
-                                                            "call {call_id} · {} · {input}",
-                                                            if *done {
-                                                                "finished"
-                                                            } else {
-                                                                "running"
-                                                            }
+                                                        .child(crate::i18n::tr_fmt(
+                                                            "call {} · {} · {}",
+                                                            &[
+                                                                call_id,
+                                                                crate::i18n::tr(if *done {
+                                                                    "finished"
+                                                                } else {
+                                                                    "running"
+                                                                }),
+                                                                input,
+                                                            ],
                                                         )),
                                                 )
                                             } else {
@@ -5601,7 +5608,7 @@ impl Render for Panel {
 /// Session tabs and sidebar rows share one label, never an internal session ID.
 pub(crate) fn folder_session_title(session_id: &str, title: &str) -> SharedString {
     custom_session_title(session_id, title)
-        .unwrap_or("New session")
+        .unwrap_or_else(|| crate::i18n::tr("New session"))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -5826,7 +5833,10 @@ fn context_usage_label(model: Option<&str>, context_tokens: Option<u64>) -> Opti
                     format_tokens(window)
                 ));
             }
-            None => parts.push(format!("{} tokens", format_tokens(used))),
+            None => parts.push(crate::i18n::tr_fmt(
+                "{} tokens",
+                &[&format_tokens(used)],
+            )),
         }
     }
     if parts.is_empty() {
@@ -5866,10 +5876,12 @@ fn tool_output_token_badge(output: &str) -> (String, gpui::Rgba) {
     // size. Show both, so the badge says what the server actually returned.
     if let Some(original) = trimmed_mcp_original_tokens(output) {
         return (
-            format!(
+            crate::i18n::tr_fmt(
                 "~{} of {}",
-                format_approx_token_count(tokens),
-                format_approx_token_count(original).trim_end_matches(" tok")
+                &[
+                    &format_approx_token_count(tokens),
+                    format_approx_token_count(original).trim_end_matches(" tok"),
+                ],
             ),
             theme.WARN,
         );
@@ -6116,7 +6128,7 @@ fn render_todo_marker(todo: &TodoCardItem, id: String) -> impl IntoElement {
                 .child(div().size_full().rounded_full().bg(dot))
         })
         .when_some(label, |marker, label| {
-            let tip = format!("Confidence: {label}");
+            let tip = crate::i18n::tr_fmt("Confidence: {}", &[&label]);
             marker.tooltip(move |_, cx| {
                 cx.new(|_| crate::panel::usage::MeterTooltip(tip.clone()))
                     .into()
@@ -6179,7 +6191,7 @@ fn todo_goal_gate_segments(goal: &jcode_base::todo::TodoGoal) -> Vec<TodoGateSeg
     let mut segments = Vec::new();
     if !t::feedback_loop_passes(goal.closed_feedback_loop) {
         segments.push(gate(
-            "Closed feedback loop",
+            crate::i18n::tr("Closed feedback loop"),
             goal.closed_feedback_loop,
             |s| s.as_str(),
             |s| s <= t::FeedbackLoopState::Weak,
@@ -6187,7 +6199,7 @@ fn todo_goal_gate_segments(goal: &jcode_base::todo::TodoGoal) -> Vec<TodoGateSeg
     }
     if !t::feedback_loop_relevance_passes(goal) {
         segments.push(gate(
-            "Relevance",
+            crate::i18n::tr("Relevance"),
             goal.feedback_loop_relevance,
             |s| s.as_str(),
             |s| s == t::FeedbackLoopRelevance::Indirect,
@@ -6195,7 +6207,7 @@ fn todo_goal_gate_segments(goal: &jcode_base::todo::TodoGoal) -> Vec<TodoGateSeg
     }
     if !t::feedback_loop_coverage_passes(goal) {
         segments.push(gate(
-            "Coverage",
+            crate::i18n::tr("Coverage"),
             goal.feedback_loop_coverage,
             |s| s.as_str(),
             |s| s == t::FeedbackLoopCoverage::Narrow,
@@ -6203,7 +6215,7 @@ fn todo_goal_gate_segments(goal: &jcode_base::todo::TodoGoal) -> Vec<TodoGateSeg
     }
     if !t::feedback_loop_traceability_passes(goal) {
         segments.push(gate(
-            "Traceability",
+            crate::i18n::tr("Traceability"),
             goal.feedback_loop_traceability,
             |s| s.as_str(),
             |s| s == t::FeedbackLoopTraceability::Unmapped,
@@ -6212,13 +6224,13 @@ fn todo_goal_gate_segments(goal: &jcode_base::todo::TodoGoal) -> Vec<TodoGateSeg
     if segments.is_empty() {
         segments.push(TodoGateSegment {
             label: "",
-            state: "✓ All quality gates passing".into(),
+            state: crate::i18n::tr("✓ All quality gates passing").into(),
             tone: TodoTone::Ok,
         });
     }
     if let Some(state) = goal.delivery_state {
         segments.push(TodoGateSegment {
-            label: "Delivery",
+            label: crate::i18n::tr("Delivery"),
             state: state.as_str().into(),
             tone: if state >= t::DeliveryState::Delivered {
                 TodoTone::Ok
@@ -6397,7 +6409,7 @@ fn render_transcript_todo(
                                 .child(text_selection::plain(
                                     selection.clone(),
                                     format!("{key}-group-{group_index}"),
-                                    group.unwrap_or("Other").to_uppercase(),
+                                    group.unwrap_or_else(|| crate::i18n::tr("Other")).to_uppercase(),
                                     window,
                                     cx,
                                 )),
@@ -6494,7 +6506,10 @@ fn render_transcript_todo(
                     div()
                         .text_size(px(10.5))
                         .text_color(Theme::global().TEXT_DIM)
-                        .child(format!("{completed} of {total} complete")),
+                        .child(crate::i18n::tr_fmt(
+                            "{} of {} complete",
+                            &[&completed.to_string(), &total.to_string()],
+                        )),
                 ),
         )
         .child(
@@ -6586,7 +6601,10 @@ fn clip_lines(text: &str, max_lines: usize) -> String {
     let tail = max_lines - head;
     let hidden = lines.len() - head - tail;
     let mut kept = lines[..head].join("\n");
-    kept.push_str(&format!("\n… {hidden} lines hidden …\n"));
+    kept.push_str(&crate::i18n::tr_fmt(
+        "\n… {} lines hidden …\n",
+        &[&hidden.to_string()],
+    ));
     kept.push_str(&lines[lines.len() - tail..].join("\n"));
     kept
 }

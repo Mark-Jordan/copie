@@ -71,7 +71,9 @@ struct Ready {
 
 impl Receipt {
     fn parse(json: &str) -> Result<Self, String> {
-        serde_json::from_str(json).map_err(|e| format!("Invalid cloud readiness receipt: {e}"))
+        serde_json::from_str(json).map_err(|e| {
+            crate::i18n::tr_fmt("Invalid cloud readiness receipt: {}", &[&e.to_string()])
+        })
     }
 
     fn into_ready(
@@ -81,7 +83,9 @@ impl Receipt {
         now: Instant,
         wall: SystemTime,
     ) -> Result<Ready, String> {
-        let invalid = || "Cloud readiness receipt is stale or unsafe.".to_owned();
+        let invalid = || {
+            crate::i18n::tr("Cloud readiness receipt is stale or unsafe.").to_owned()
+        };
         let wall = wall
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| invalid())?;
@@ -314,11 +318,16 @@ struct Status {
 
 fn helper_paths(home: &Path) -> Result<PathBuf, String> {
     if !home.join(".config/jcode/cloud-alpha.json").is_file() {
-        return Err("Personal cloud is not configured: ~/.config/jcode/cloud-alpha.json is required. No local session was opened.".into());
+        return Err(crate::i18n::tr(
+            "Personal cloud is not configured: ~/.config/jcode/cloud-alpha.json is required. No local session was opened.",
+        )
+        .into());
     }
     let helper = home.join(".local/bin/jcode-cloud-alpha");
     if !helper.is_file() {
-        return Err("Personal cloud helper is missing: ~/.local/bin/jcode-cloud-alpha".into());
+        return Err(
+            crate::i18n::tr("Personal cloud helper is missing: ~/.local/bin/jcode-cloud-alpha").into(),
+        );
     }
     Ok(helper)
 }
@@ -341,7 +350,12 @@ fn drain_output(
             Ok(0) => break,
             Ok(count) => count,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(format!("Cannot read cloud helper output: {error}")),
+            Err(error) => {
+                return Err(crate::i18n::tr_fmt(
+                    "Cannot read cloud helper output: {}",
+                    &[&error.to_string()],
+                ));
+            }
         };
         let retain = count.min(OUTPUT_LIMIT - output.len());
         output.extend_from_slice(&buffer[..retain]);
@@ -361,7 +375,7 @@ fn drain_output(
     }
     // Status JSON must never be silently truncated and treated as complete.
     if overflow && progress.is_none() {
-        Err("Cloud helper output exceeded the safety limit.".into())
+        Err(crate::i18n::tr("Cloud helper output exceeded the safety limit.").into())
     } else {
         Ok(output)
     }
@@ -414,7 +428,10 @@ fn run_helper_with_progress(
     progress: impl FnMut(String),
 ) -> Result<String, String> {
     if harness::screenshot_mode() || cfg!(test) {
-        return Err("Cloud operations are disabled in offline tests and screenshots.".into());
+        return Err(
+            crate::i18n::tr("Cloud operations are disabled in offline tests and screenshots.")
+                .into(),
+        );
     }
     run_platform_helper(action, progress)
 }
@@ -427,7 +444,10 @@ fn run_platform_helper(
     _action: &'static str,
     _progress: impl FnMut(String),
 ) -> Result<String, String> {
-    Err("Personal cloud alpha is unsupported on this platform: the helper requires Unix process-group cancellation. No cloud helper or session was started.".into())
+    Err(crate::i18n::tr(
+        "Personal cloud alpha is unsupported on this platform: the helper requires Unix process-group cancellation. No cloud helper or session was started.",
+    )
+    .into())
 }
 
 #[cfg(unix)]
@@ -435,7 +455,8 @@ fn run_platform_helper(
     action: &'static str,
     mut progress: impl FnMut(String),
 ) -> Result<String, String> {
-    let home = std::env::var_os("HOME").ok_or("Cannot find home directory")?;
+    let home =
+        std::env::var_os("HOME").ok_or(crate::i18n::tr("Cannot find home directory"))?;
     let helper = helper_paths(Path::new(&home))?;
     let mut child = std::process::Command::new(helper)
         .arg(action)
@@ -444,7 +465,7 @@ fn run_platform_helper(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Cannot run cloud helper: {e}"))?;
+        .map_err(|e| crate::i18n::tr_fmt("Cannot run cloud helper: {}", &[&e.to_string()]))?;
     let (progress_tx, progress_rx) = mpsc::sync_channel(16);
     let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
     let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
@@ -472,8 +493,13 @@ fn run_platform_helper(
             }
             result => {
                 return Err(match result {
-                    Err(e) => format!("Cloud helper failed: {e}"),
-                    _ => "Cloud helper timed out. Check cloud status before retrying.".into(),
+                    Err(e) => {
+                        crate::i18n::tr_fmt("Cloud helper failed: {}", &[&e.to_string()])
+                    }
+                    _ => crate::i18n::tr(
+                        "Cloud helper timed out. Check cloud status before retrying.",
+                    )
+                    .into(),
                 });
             }
         }
@@ -481,10 +507,10 @@ fn run_platform_helper(
     // Also bound the wait for EOF if a helper descendant inherited its pipes.
     let stdout = stdout_rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| "Cloud helper output timed out.".to_owned())?;
+        .map_err(|_| crate::i18n::tr("Cloud helper output timed out.").to_owned())?;
     let stderr = stderr_rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| "Cloud helper output timed out.".to_owned())??;
+        .map_err(|_| crate::i18n::tr("Cloud helper output timed out.").to_owned())??;
     for line in progress_rx.try_iter().take(16) {
         if matches!(action, "wake" | "wake-ready") {
             progress(line);
@@ -492,11 +518,11 @@ fn run_platform_helper(
     }
     let status = group
         .finish()
-        .map_err(|e| format!("Cannot reap cloud helper: {e}"))?;
+        .map_err(|e| crate::i18n::tr_fmt("Cannot reap cloud helper: {}", &[&e.to_string()]))?;
     if !status.success() {
-        return Err(format!(
-            "Cloud {action} failed: {}",
-            String::from_utf8_lossy(&stderr).trim()
+        return Err(crate::i18n::tr_fmt(
+            "Cloud {} failed: {}",
+            &[action, String::from_utf8_lossy(&stderr).trim()],
         ));
     }
     let output = String::from_utf8(stdout?).map_err(|e| e.to_string())?;
@@ -549,7 +575,10 @@ impl Lifecycle {
             let mut state = self.state.lock().unwrap();
             if !state.recently_ready(identity.as_ref(), Instant::now()) {
                 state.invalidate_ready();
-                return Err("Cloud readiness expired or changed during model synchronization. Retry Connect.".into());
+                return Err(crate::i18n::tr(
+                    "Cloud readiness expired or changed during model synchronization. Retry Connect.",
+                )
+                .into());
             }
         }
         Ok(())
@@ -569,7 +598,7 @@ impl Lifecycle {
             let mut state = self.state.lock().unwrap();
             if state.recently_ready(before.as_ref(), Instant::now()) {
                 drop(state);
-                progress(REUSING_READY.into());
+                progress(crate::i18n::tr(REUSING_READY).into());
                 return Ok(true);
             }
             state.invalidate_ready();
@@ -581,9 +610,13 @@ impl Lifecycle {
         let mut state = self.state.lock().unwrap();
         let result = result.and_then(|receipt| {
             if state.ready_generation != generation || before != after {
-                return Err("Cloud readiness changed while waking. Retry Connect.".into());
+                return Err(
+                    crate::i18n::tr("Cloud readiness changed while waking. Retry Connect.")
+                        .into(),
+                );
             }
-            let identity = after.ok_or("Cloud readiness identity unavailable.")?;
+            let identity =
+                after.ok_or(crate::i18n::tr("Cloud readiness identity unavailable."))?;
             receipt.into_ready(identity, Instant::now(), Instant::now(), SystemTime::now())
         });
         state.waking = false;
@@ -632,7 +665,7 @@ impl Lifecycle {
         let lifecycle = self.clone();
         let update_request_id = request_id.clone();
         self.state.lock().unwrap().updates.push((
-            format!("Waiting for shared VM {HOST}…"),
+            crate::i18n::tr_fmt("Waiting for shared VM {}…", &[HOST]),
             false,
             update_request_id.clone(),
         ));
@@ -670,10 +703,16 @@ impl Lifecycle {
             });
             let mut state = lifecycle.state.lock().unwrap();
             let (message, failed) = match result {
-                Ok(()) if reused => (REUSING_READY.into(), false),
-                Ok(()) => (format!("{HOST} is awake. Connecting…"), false),
+                Ok(()) if reused => (crate::i18n::tr(REUSING_READY).into(), false),
+                Ok(()) => (
+                    crate::i18n::tr_fmt("{} is awake. Connecting…", &[HOST]),
+                    false,
+                ),
                 Err(error) => (
-                    format!("{error} No local fallback. Retry Connect when ready."),
+                    crate::i18n::tr_fmt(
+                        "{} No local fallback. Retry Connect when ready.",
+                        &[&error],
+                    ),
                     true,
                 ),
             };
@@ -706,7 +745,9 @@ impl Lifecycle {
         std::thread::spawn(move || {
             let result = run_helper("status").and_then(|json| {
                 serde_json::from_str::<Status>(&json)
-                    .map_err(|e| format!("Invalid cloud status: {e}"))
+                    .map_err(|e| {
+                        crate::i18n::tr_fmt("Invalid cloud status: {}", &[&e.to_string()])
+                    })
             });
             let mut state = lifecycle.state.lock().unwrap();
             state.refreshing = false;
@@ -724,10 +765,18 @@ impl Lifecycle {
         }
         let monthly = status.allowance_minutes.saturating_sub(status.used_minutes);
         if monthly <= 10 {
-            return Some(format!("Cloud allowance ≤{monthly}m. Save work!"));
+            return Some(crate::i18n::tr_fmt(
+                "Cloud allowance ≤{}m. Save work!",
+                &[&monthly.to_string()],
+            ));
         }
         let seconds = status.remaining_lease(fetched.elapsed())?;
-        (seconds <= 600).then(|| format!("Cloud cutoff ≤{}m. Save work!", seconds.div_ceil(60)))
+        (seconds <= 600).then(|| {
+            crate::i18n::tr_fmt(
+                "Cloud cutoff ≤{}m. Save work!",
+                &[&seconds.div_ceil(60).to_string()],
+            )
+        })
     }
 
     pub(super) fn summary(&self) -> String {
@@ -736,9 +785,14 @@ impl Lifecycle {
             .status
             .as_ref()
             .map(|(status, fetched)| status.summary(fetched.elapsed()))
-            .unwrap_or_else(|| format!("Cloud status not yet available. {CUTOFF}"));
+            .unwrap_or_else(|| {
+                crate::i18n::tr_fmt(
+                    "Cloud status not yet available. {}",
+                    &[crate::i18n::tr(CUTOFF)],
+                )
+            });
         if let Some(error) = &state.error {
-            text.push_str(&format!(" Status unavailable: {error}"));
+            text.push_str(&crate::i18n::tr_fmt(" Status unavailable: {}", &[error]));
         }
         text
     }
@@ -760,24 +814,31 @@ impl Status {
 
     fn summary(&self, elapsed: Duration) -> String {
         let remaining = self.allowance_minutes.saturating_sub(self.used_minutes);
-        let mut text = format!(
-            "{} · Monthly remaining: {}h {}m of {}h {}m (last checked). Maximum continuous lease: {}h. {CUTOFF}",
-            self.state,
-            remaining / 60,
-            remaining % 60,
-            self.allowance_minutes / 60,
-            self.allowance_minutes % 60,
-            self.maximum_continuous_hours
+        let mut text = crate::i18n::tr_fmt(
+            "{} · Monthly remaining: {}h {}m of {}h {}m (last checked). Maximum continuous lease: {}h. {}",
+            &[
+                &self.state,
+                &(remaining / 60).to_string(),
+                &(remaining % 60).to_string(),
+                &(self.allowance_minutes / 60).to_string(),
+                &(self.allowance_minutes % 60).to_string(),
+                &self.maximum_continuous_hours.to_string(),
+                crate::i18n::tr(CUTOFF),
+            ],
         );
         if let Some(seconds) = self.remaining_lease(elapsed) {
-            text.push_str(&format!(
+            text.push_str(&crate::i18n::tr_fmt(
                 " Two-hour cutoff in ≤{}m.{}",
-                seconds.div_ceil(60),
-                if seconds <= 600 {
-                    " Warning: lease ends soon and active agents will stop."
-                } else {
-                    ""
-                }
+                &[
+                    &seconds.div_ceil(60).to_string(),
+                    if seconds <= 600 {
+                        crate::i18n::tr(
+                            " Warning: lease ends soon and active agents will stop.",
+                        )
+                    } else {
+                        ""
+                    },
+                ],
             ));
         }
         text

@@ -1480,8 +1480,8 @@ impl Workspace {
                 user_connected: false,
                 session_id: Panel::STARTUP_SESSION_ID.into(),
                 title: Some(self.remotes.default_host.as_ref().map_or_else(
-                    || "New session".into(),
-                    |host| format!("Connecting to {host}"),
+                    || crate::i18n::tr("New session").into(),
+                    |host| crate::i18n::tr_fmt("Connecting to {}", &[host]),
                 )),
                 working_dir: self
                     .remotes
@@ -1944,7 +1944,7 @@ impl Workspace {
                 panel.update(cx, |panel, cx| {
                     panel.status = match pending::remote_draft_host(&panel.session_id) {
                         Some(remotes::MANAGED_CLOUD_HOST) => {
-                            panel.title = "Jcode Cloud".into();
+                            panel.title = crate::i18n::tr("Jcode Cloud").into();
                             crate::i18n::tr_fmt(
                                 "{} Your queued prompts are preserved.",
                                 &[remotes::MANAGED_CLOUD_STARTING],
@@ -2544,7 +2544,10 @@ impl Workspace {
                             if let Some(id) = client_id {
                                 panel.reject_submission(&id);
                             }
-                            panel.message_failed(format!("message failed: {reason}"), cx);
+                            panel.message_failed(
+                                crate::i18n::tr_fmt("message failed: {}", &[&reason]),
+                                cx,
+                            );
                         });
                         break;
                     }
@@ -2615,10 +2618,17 @@ impl Workspace {
                     if slot.panel.read(cx).session_id == session_id {
                         slot.panel.update(cx, |panel, cx| {
                             if !panel.session_saved_settled(saved, None, Some(&error)) {
-                                let verb = if saved { "save" } else { "unsave" };
-                                panel.items.push(crate::panel::Item::Error(format!(
-                                    "Failed to {verb} session: {error}"
-                                )));
+                                let verb = if saved {
+                                    crate::i18n::tr("save")
+                                } else {
+                                    crate::i18n::tr("unsave")
+                                };
+                                panel.items.push(crate::panel::Item::Error(
+                                    crate::i18n::tr_fmt(
+                                        "Failed to {} session: {}",
+                                        &[verb, &error],
+                                    ),
+                                ));
                             }
                             crate::sounds::play(crate::sounds::Cue::Error, cx);
                             cx.notify();
@@ -3704,8 +3714,10 @@ impl Workspace {
             Ok(None) => {}
             Err(error) => {
                 eprintln!("jcode desktop: {error}");
-                self.applet_toast =
-                    Some((format!("Could not open Gmail: {error}"), Instant::now()));
+                self.applet_toast = Some((
+                    crate::i18n::tr_fmt("Could not open Gmail: {}", &[&error.to_string()]),
+                    Instant::now(),
+                ));
             }
         }
         cx.notify();
@@ -4534,10 +4546,10 @@ impl Workspace {
 
     fn set_width(&mut self, fraction: f32, cx: &mut Context<Self>) {
         let preset = match fraction {
-            0.25 => Some(("1", "Panel width 25%")),
-            0.5 => Some(("2", "Panel width 50%")),
-            0.75 => Some(("3", "Panel width 75%")),
-            1.0 => Some(("4", "Panel width 100%")),
+            0.25 => Some(("1", crate::i18n::tr("Panel width 25%"))),
+            0.5 => Some(("2", crate::i18n::tr("Panel width 50%"))),
+            0.75 => Some(("3", crate::i18n::tr("Panel width 75%"))),
+            1.0 => Some(("4", crate::i18n::tr("Panel width 100%"))),
             _ => None,
         };
         if let Some((key, action)) = preset {
@@ -7376,7 +7388,7 @@ impl Workspace {
                         .text_size(px(10.0))
                         .text_color(Theme::global().TEXT_DIM)
                         .child(if available {
-                            "Connected"
+                            crate::i18n::tr("Connected")
                         } else {
                             crate::i18n::tr("Not connected")
                         }),
@@ -7881,7 +7893,7 @@ impl Workspace {
                             }
                         }),
                     )
-                    .child(label)
+                    .child(crate::i18n::tr(label))
                     .child(
                         div()
                             .text_color(if enabled {
@@ -7889,7 +7901,11 @@ impl Workspace {
                             } else {
                                 Theme::global().TEXT_DIM
                             })
-                            .child(if enabled { "On" } else { "Off" }),
+                            .child(if enabled {
+                                crate::i18n::tr("On")
+                            } else {
+                                crate::i18n::tr("Off")
+                            }),
                     ),
             );
         }
@@ -7934,7 +7950,11 @@ impl Workspace {
                             } else {
                                 Theme::global().TEXT_DIM
                             })
-                            .child(if folder_tabs { "Folder tabs" } else { "Normal" }),
+                            .child(if folder_tabs {
+                                crate::i18n::tr("Folder tabs")
+                            } else {
+                                crate::i18n::tr("Normal")
+                            }),
                     ),
             );
         }
@@ -8001,7 +8021,11 @@ impl Workspace {
                             } else {
                                 Theme::global().TEXT_DIM
                             })
-                            .child(if agents.subagents { "On" } else { "Off" }),
+                            .child(if agents.subagents {
+                                crate::i18n::tr("On")
+                            } else {
+                                crate::i18n::tr("Off")
+                            }),
                     ),
             )
             .child(
@@ -8037,7 +8061,11 @@ impl Workspace {
                             } else {
                                 Theme::global().TEXT_DIM
                             })
-                            .child(if agents.swarm { "On" } else { "Off" }),
+                            .child(if agents.swarm {
+                                crate::i18n::tr("On")
+                            } else {
+                                crate::i18n::tr("Off")
+                            }),
                     ),
             )
             .child(
@@ -8113,7 +8141,11 @@ impl Workspace {
                             } else {
                                 Theme::global().TEXT_DIM
                             })
-                            .child(if voice.enabled { "On" } else { "Off" }),
+                            .child(if voice.enabled {
+                                crate::i18n::tr("On")
+                            } else {
+                                crate::i18n::tr("Off")
+                            }),
                     ),
             )
             .child(
@@ -10233,12 +10265,12 @@ fn ranked_folder_matches_for_sessions(
                     Some((count, _)) if count > 1 => {
                         crate::i18n::tr_fmt("frequent · {} sessions", &[&count.to_string()])
                     }
-                    Some(_) => "recent".into(),
+                    Some(_) => crate::i18n::tr("recent").into(),
                     None if path.file_name().is_some_and(|name| {
                         common_names.contains(&name.to_string_lossy().to_lowercase().as_str())
                     }) =>
                     {
-                        "likely".into()
+                        crate::i18n::tr("likely").into()
                     }
                     None => String::new(),
                 });
