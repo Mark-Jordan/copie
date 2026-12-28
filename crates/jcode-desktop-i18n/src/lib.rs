@@ -1627,6 +1627,8 @@ zh_hans_table! {
     "{}m {}s" => "{} 分 {} 秒",
     "{}h {}m" => "{} 小时 {} 分",
     "OK" => "确定",
+    "Could not save Desktop voice setting: {}" => "无法保存 Desktop 语音设置：{}",
+    "Could not save Desktop agent setting: {}" => "无法保存 Desktop 智能体设置：{}",
     "PDF page is outside 1..={}" => "PDF 页码超出 1..={} 范围",
     "PDF preview requires Poppler ({}). Linux: install poppler-utils (Debian/Ubuntu) or poppler (Fedora/Arch). macOS: brew install poppler." => "PDF 预览需要 Poppler（{}）。Linux：安装 poppler-utils（Debian/Ubuntu）或 poppler（Fedora/Arch）。macOS：brew install poppler。",
     "Could not start PDF renderer {}: {}" => "无法启动 PDF 渲染器 {}：{}",

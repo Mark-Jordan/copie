@@ -318,7 +318,12 @@ pub fn set_voice(enabled: bool, model: &str) -> Result<VoiceConfig, String> {
         let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
         for key in ["enabled", "model"] {
             persist_value_at(&path(), true, "voice", key, &values[key].to_string())
-                .map_err(|error| format!("Could not save Desktop voice setting: {error}"))?;
+                .map_err(|error| {
+                    crate::i18n::tr_fmt(
+                        "Could not save Desktop voice setting: {}",
+                        &[&error.to_string()],
+                    )
+                })?;
         }
     }
     *state = next.clone();
@@ -347,7 +352,12 @@ pub fn set_agents(subagents: bool, swarm: bool) -> Result<AgentsConfig, String> 
         let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
         for key in ["subagents", "swarm"] {
             persist_value_at(&path(), true, "agents", key, &values[key].to_string())
-                .map_err(|error| format!("Could not save Desktop agent setting: {error}"))?;
+                .map_err(|error| {
+                    crate::i18n::tr_fmt(
+                        "Could not save Desktop agent setting: {}",
+                        &[&error.to_string()],
+                    )
+                })?;
         }
     }
     *state = next.clone();
