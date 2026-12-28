@@ -7,6 +7,7 @@
 - The project folder picker now lists every Windows drive, navigates folders with mouse clicks, lets you select a folder directly from its row, and shows a clear error for paths that do not exist.
 - The project folder picker now includes directory symlinks and Windows junctions, so linked folders such as Documents and Settings or mapped project folders appear when browsing a drive.
 - On Windows, the project folder picker also lists dot-prefixed folders such as .git and .cargo instead of hiding them.
+- The project folder picker scrolls reliably in both directions with the mouse wheel and touchpad; the open-folder dialog also keeps scroll input from reaching the chat panel underneath.
 - Close an idle local chat from your linked phone without archiving it. Desktop keeps the chat open if you have a draft, queued message, voice input or work in progress.
 - HTML previews now use light or dark ink styling with bundled offline fonts. Choose **CSS → Original** to remove the preset.
 - Click a node or line in a Mermaid flowchart to highlight connections, copy a label, or zoom in without leaving the conversation. Labels wrap to fit narrow panels.

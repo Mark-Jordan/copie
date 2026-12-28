@@ -8977,7 +8977,11 @@ impl Workspace {
             )
             .when(inline, |el| el.size_full())
             .when(!inline, |el| {
-                el.absolute()
+                // A modal must block hitboxes behind it. Without this the
+                // panel's capture-phase wheel handler still sees the strip
+                // and consumes scroll before the folder list can move.
+                el.occlude()
+                    .absolute()
                     .inset_0()
                     .items_center()
                     .justify_center()
@@ -13587,13 +13591,27 @@ mod tests {
     fn folder_picker_scrolls_back_up_after_scrolling_down(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| crate::bind_workspace_keys(cx));
         let (bridge, _commands) = harness::spawn_recording();
-        let (workspace, vcx) = cx.add_window_view(move |_window, cx| {
+        let (workspace, mut vcx) = cx.add_window_view(move |_window, cx| {
             let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
             workspace.bridge = bridge;
+            workspace.push_test_panel("chat", cx);
+            workspace.slots[0].width_fraction = 1.0;
+            workspace.slots[0].animated_width = AnimatedValue::new(
+                1.0,
+                transition::policy(Transition::PanelWidth).duration,
+            );
             workspace
         });
         vcx.update(|window, cx| {
             window.focus(&workspace.read(cx).focus_handle.clone(), cx);
+        });
+        vcx.run_until_parked();
+        let panel = workspace.read_with(vcx, |w, _| w.test_panel(0).unwrap());
+        panel.update(vcx, |panel, cx| {
+            panel.items.extend(
+                (0..30).map(|n| crate::panel::Item::Assistant(format!("message {n}"))),
+            );
+            cx.notify();
         });
         vcx.run_until_parked();
 
@@ -13619,42 +13637,75 @@ mod tests {
         });
         vcx.run_until_parked();
 
+        assert!(
+            workspace.read_with(vcx, |w, cx| w
+                .test_panel(0)
+                .unwrap()
+                .read(cx)
+                .has_scrollable_conversation()),
+            "the picker must be tested over a panel that can consume wheel events"
+        );
         let list = vcx
             .debug_bounds("folder-picker-list")
             .expect("the folder list should paint");
-        let before = vcx
-            .debug_bounds("folder-picker-entry-0")
-            .expect("the first folder row should paint")
-            .origin
-            .y;
-        let wheel = |delta: f32| gpui::ScrollWheelEvent {
+        let row0 = |vcx: &mut gpui::VisualTestContext| {
+            vcx.debug_bounds("folder-picker-entry-0")
+                .expect("the first folder row should paint")
+                .origin
+                .y
+        };
+        let before = row0(&mut vcx);
+        let wheel = |delta: gpui::ScrollDelta| gpui::ScrollWheelEvent {
             position: list.center(),
-            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, delta)),
+            delta,
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
         };
-        vcx.simulate_event(wheel(-1.0));
-        vcx.run_until_parked();
-        let scrolled_down = vcx
-            .debug_bounds("folder-picker-entry-0")
-            .expect("the first row should remain visible after one wheel notch")
-            .origin
-            .y;
+
+        // Mouse wheel notches move the list down and back up.
+        for _ in 0..4 {
+            vcx.simulate_event(wheel(gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0))));
+            vcx.run_until_parked();
+        }
+        let scrolled_down = row0(&mut vcx);
         assert!(
             scrolled_down < before,
             "scrolling down should move the folder rows up"
         );
-
-        vcx.simulate_event(wheel(1.0));
-        vcx.run_until_parked();
-        let scrolled_up = vcx
-            .debug_bounds("folder-picker-entry-0")
-            .expect("the first row should remain visible after scrolling back")
-            .origin
-            .y;
+        for _ in 0..4 {
+            vcx.simulate_event(wheel(gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0))));
+            vcx.run_until_parked();
+        }
         assert_eq!(
-            scrolled_up, before,
+            row0(&mut vcx),
+            before,
             "scrolling up over the folder picker must not be consumed by the workspace"
+        );
+
+        // Precise touchpad deltas take the workspace gesture route, which must
+        // also leave the folder list in control while the modal is open.
+        for _ in 0..6 {
+            vcx.simulate_event(wheel(gpui::ScrollDelta::Pixels(gpui::point(
+                gpui::px(0.0),
+                gpui::px(-20.0),
+            ))));
+            vcx.run_until_parked();
+        }
+        assert!(
+            row0(&mut vcx) < before,
+            "touchpad scrolling down should move the folder rows up"
+        );
+        for _ in 0..6 {
+            vcx.simulate_event(wheel(gpui::ScrollDelta::Pixels(gpui::point(
+                gpui::px(0.0),
+                gpui::px(20.0),
+            ))));
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            row0(&mut vcx),
+            before,
+            "touchpad scrolling up must return the folder list to the top"
         );
         std::fs::remove_dir_all(root).unwrap();
     }
