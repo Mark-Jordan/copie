@@ -256,7 +256,7 @@ impl Workspace {
                     div()
                         .text_size(px(10.0))
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("Branches from HEAD. Uncommitted edits stay put. Enter to create, Esc to cancel."),
+                        .child(crate::i18n::tr("Branches from HEAD. Uncommitted edits stay put. Enter to create, Esc to cancel.")),
                 )
                 .children(self.worktrees.error.clone().map(|error| {
                     div()

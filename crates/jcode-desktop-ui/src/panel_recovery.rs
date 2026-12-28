@@ -237,13 +237,13 @@ impl Panel {
                 div()
                     .flex()
                     .justify_between()
-                    .child("Choose a model")
+                    .child(crate::i18n::tr("Choose a model"))
                     .child(
                         div()
                             .id("recovery-model-close")
                             .debug_selector(|| "recovery-model-close".into())
                             .cursor_pointer()
-                            .child("Close")
+                            .child(crate::i18n::tr("Close"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.recovery_picker_open = false;
                                 cx.notify();
@@ -264,7 +264,7 @@ impl Panel {
                                 .rounded_md()
                                 .cursor_pointer()
                                 .hover(|el| el.bg(Theme::global().ACCENT_DIM))
-                                .child("Connect account")
+                                .child(crate::i18n::tr("Connect account"))
                                 .on_click(cx.listener(|this, _, _, cx| this.open_login_picker(cx))),
                         )
                         .child(
@@ -276,7 +276,7 @@ impl Panel {
                                 .rounded_md()
                                 .cursor_pointer()
                                 .hover(|el| el.bg(Theme::global().ACCENT_DIM))
-                                .child("Refresh choices")
+                                .child(crate::i18n::tr("Refresh choices"))
                                 .on_click(cx.listener(|this, _, _, _| {
                                     this.bridge.send(Command::RefreshRuntime {
                                         session_id: this.session_id.clone(),

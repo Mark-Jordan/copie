@@ -1472,7 +1472,7 @@ impl Panel {
                     Theme::global().HEADER_BG
                 })
                 .text_size(px(11.))
-                .child("All")
+                .child(crate::i18n::tr("All"))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|panel, _, _, cx| {
@@ -1650,7 +1650,7 @@ impl Panel {
                                 div()
                                     .text_size(px(18.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Todos"),
+                                    .child(crate::i18n::tr("Todos")),
                             )
                             .child(
                                 div()
@@ -1672,7 +1672,7 @@ impl Panel {
                             .text_size(px(11.))
                             .text_color(Theme::global().TEXT_DIM)
                             .hover(|el| el.bg(Theme::global().HEADER_BG))
-                            .child("↻ refresh")
+                            .child(crate::i18n::tr("↻ refresh"))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|panel, _, _, cx| panel.refresh_todoist(cx)),
@@ -4235,7 +4235,7 @@ impl Panel {
                                             cx.stop_propagation();
                                             this.background_running_tool(cx);
                                         }))
-                                        .child("Background  Alt+B"),
+                                        .child(crate::i18n::tr("Background  Alt+B")),
                                 )
                             })
                             // The token pill is the sole expansion control,
@@ -4628,7 +4628,7 @@ impl Render for Panel {
                             div()
                                 .px_4()
                                 .text_color(Theme::global().TEXT_DIM)
-                                .child("empty file"),
+                                .child(crate::i18n::tr("empty file")),
                         );
                     }
                 }
@@ -4694,14 +4694,14 @@ impl Render for Panel {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child("Unfinished work"))
-                .child(div().text_size(px(11.)).text_color(Theme::global().TEXT_DIM).child("Todos left in closed sessions. Open the session from the sidebar to continue."));
+                .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tr("Unfinished work")))
+                .child(div().text_size(px(11.)).text_color(Theme::global().TEXT_DIM).child(crate::i18n::tr("Todos left in closed sessions. Open the session from the sidebar to continue.")));
             if sessions.is_empty() {
                 list = list.child(
                     div()
                         .mt_4()
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("You are all caught up."),
+                        .child(crate::i18n::tr("You are all caught up.")),
                 );
             }
             for (index, session) in sessions.iter().enumerate() {
@@ -6325,7 +6325,7 @@ fn render_transcript_todo(
                 .py_1()
                 .text_size(px(12.0))
                 .text_color(Theme::global().TEXT_DIM)
-                .child("No tasks yet. Jcode will populate them as work is planned."),
+                .child(crate::i18n::tr("No tasks yet. Jcode will populate them as work is planned.")),
         );
     } else {
         for (group_index, (group, todos)) in groups.into_iter().enumerate() {

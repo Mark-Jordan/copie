@@ -15,6 +15,7 @@
 
 pub mod animation_clock;
 pub mod config;
+pub mod i18n;
 pub mod image_cache;
 pub mod prompt_background;
 pub mod pulse_text;

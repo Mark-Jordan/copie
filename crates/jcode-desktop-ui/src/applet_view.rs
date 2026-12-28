@@ -779,7 +779,7 @@ fn node(
                 .bg(theme.INLINE_CODE_BG)
                 .text_size(px(12.))
                 .text_color(theme.TEXT_DIM)
-                .child("Web content is blocked until you allow it for this applet.")
+                .child(crate::i18n::tr("Web content is blocked until you allow it for this applet."))
                 .into_any_element()
         }
         NodeKind::Html { source, .. } => {

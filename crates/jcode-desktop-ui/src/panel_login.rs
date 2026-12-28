@@ -895,7 +895,7 @@ impl Panel {
                     div()
                         .debug_selector(|| "login-search-empty".into())
                         .text_color(theme.TEXT_DIM)
-                        .child("No accounts match your search."),
+                        .child(crate::i18n::tr("No accounts match your search.")),
                 );
             }
             let rows = self.render_account_catalog(&providers, cx);
@@ -944,7 +944,7 @@ impl Panel {
                             div()
                                 .flex_1()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Accounts"),
+                                .child(crate::i18n::tr("Accounts")),
                         )
                         .when(
                             state.provider.is_none() && !state.complete && !remote,

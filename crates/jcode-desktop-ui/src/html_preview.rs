@@ -533,7 +533,7 @@ impl Render for Preview {
             // A focused surface must occlude their hitboxes before dispatch.
             .when(self.focus.is_focused(window), |el| el.occlude())
             .when_some(self.image.clone(), |el, image| el.child(img(ImageSource::Render(image)).w_full().h_full().object_fit(gpui::ObjectFit::Fill)))
-            .when(self.image.is_none(), |el| el.child(div().p_4().text_color(gpui::rgb(0x666666)).child("Rendering HTML…")))
+            .when(self.image.is_none(), |el| el.child(div().p_4().text_color(gpui::rgb(0x666666)).child(crate::i18n::tr("Rendering HTML…"))))
             .child(canvas(move |area, _, cx| {
                 *bounds.borrow_mut() = area;
                 let viewport = (f32::from(area.size.width).round().clamp(240.0, 1600.0) as u32, height as u32);

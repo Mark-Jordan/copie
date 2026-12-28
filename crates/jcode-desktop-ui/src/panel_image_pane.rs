@@ -163,7 +163,7 @@ impl Panel {
                             .text_color(theme.TEXT_DIM)
                             .cursor_pointer()
                             .hover(|el| el.bg(theme.QUOTE_BG))
-                            .child("Inline ×")
+                            .child(crate::i18n::tr("Inline ×"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.set_image_pane_open(false, cx);
                                 this.focus_input(window, cx);
@@ -262,8 +262,8 @@ impl Panel {
                         .gap_2()
                         .text_size(px(12.))
                         .text_color(theme.TEXT_DIM)
-                        .child("No images in this session yet")
-                        .child("Images read by the model and your attachments will appear here."),
+                        .child(crate::i18n::tr("No images in this session yet"))
+                        .child(crate::i18n::tr("Images read by the model and your attachments will appear here.")),
                 )
             })
             .when(!indices.is_empty(), |el| {

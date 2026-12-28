@@ -327,7 +327,7 @@ impl Workspace {
                         el.bg(Theme::global().HEADER_BG)
                             .text_color(Theme::global().TEXT)
                     })
-                    .child(if label == "+" { "new chat" } else { label })
+                    .child(crate::i18n::tr(if label == "+" { "new chat" } else { label }))
                     // Fire on click, not mouse-down: the pop-out sits over the
                     // canvas, and closing it mid-press would hand the mouse-up
                     // to the panel underneath, refocusing it.
@@ -392,12 +392,12 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child("Sidebar")
+                            .child(crate::i18n::tr("Sidebar"))
                             .child(
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(Theme::global().TEXT_DIM)
-                                    .child("Scroll to switch"),
+                                    .child(crate::i18n::tr("Scroll to switch")),
                             ),
                     )
                     .child(pages)
@@ -413,7 +413,7 @@ impl Workspace {
                                 div()
                                     .text_size(px(9.0))
                                     .text_color(Theme::global().TEXT_FAINT)
-                                    .child("Actions · click to open"),
+                                    .child(crate::i18n::tr("Actions · click to open")),
                             )
                             .child(actions),
                     ),

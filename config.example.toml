@@ -13,6 +13,8 @@ layout_mode = "folder_tabs"
 theme = "Pure Black"
 text_scale = 1.0
 reduce_motion = false
+# Interface language: "en" (default) or "zh_hans". Settings has the same switch.
+language = "en"
 
 [workspace]
 # Working directory used by the session picker and new sessions.

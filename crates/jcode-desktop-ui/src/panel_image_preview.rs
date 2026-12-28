@@ -174,7 +174,7 @@ impl Panel {
                             }),
                         )
                         .child(format!("{:.0}%", self.image_preview_zoom * 100.0))
-                        .child("Esc to close")
+                        .child(crate::i18n::tr("Esc to close"))
                         .child(
                             div()
                                 .id("image-preview-close")
@@ -184,7 +184,7 @@ impl Panel {
                                 .rounded_md()
                                 .cursor_pointer()
                                 .hover(|style| style.bg(Theme::global().QUOTE_BG))
-                                .child("Close ×")
+                                .child(crate::i18n::tr("Close ×"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_image_preview(window, cx);
                                     cx.stop_propagation();
@@ -281,7 +281,7 @@ impl Panel {
                         .flex_none()
                         .text_size(px(11.0))
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("Pinch or Ctrl+scroll to zoom · Drag or scroll to pan · Click image to close"),
+                        .child(crate::i18n::tr("Pinch or Ctrl+scroll to zoom · Drag or scroll to pan · Click image to close")),
                 )
                 .into_any_element();
         // Defer beyond panel clipping and anchor in window coordinates so the

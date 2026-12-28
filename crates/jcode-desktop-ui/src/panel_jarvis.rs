@@ -410,7 +410,7 @@ impl Panel {
                     div()
                         .flex_none()
                         .text_color(theme.TEXT_FAINT)
-                        .child("Ctrl+Shift+J to stop"),
+                        .child(crate::i18n::tr("Ctrl+Shift+J to stop")),
                 )
                 .into_any_element(),
         )

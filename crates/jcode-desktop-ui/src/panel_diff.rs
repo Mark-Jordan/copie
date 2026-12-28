@@ -670,7 +670,7 @@ impl Panel {
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .child(div().flex_none().flex().items_center().gap_3().p_3().border_b_1().border_color(theme.CODE_BORDER)
                 .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.TEXT).child("Change review"))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.TEXT).child(crate::i18n::tr("Change review")))
                     .child(div().truncate().text_size(px(10.)).text_color(theme.TEXT_DIM).child(review.source.clone())))
                 .child(div().id("diff-close").debug_selector(|| "diff-close".into()).px_2().py_1().rounded_md()
                     .text_size(px(11.)).text_color(theme.TEXT_DIM).cursor_pointer().hover(|s| s.bg(theme.QUOTE_BG))
@@ -683,7 +683,7 @@ impl Panel {
                 .child(div().debug_selector(|| "diff-file-tree".into()).w(relative(0.25)).min_w(px(160.)).max_w(px(300.))
                     .flex_none().flex().flex_col().m_2().mr_0().rounded_xl().border_1().border_color(theme.CODE_BORDER).bg(theme.CODE_BG).overflow_hidden()
                     .child(div().flex_none().flex().items_center().gap_2().px_3().pt_2().pb_1()
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.TEXT).child("Files"))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.TEXT).child(crate::i18n::tr("Files")))
                         .child(div().text_size(px(11.)).text_color(theme.TEXT_FAINT).child(review.files.len().to_string())))
                     .child(tree)
                     .child(div().flex_none().flex().justify_end().px_3().py_1p5().font_family(mono)
@@ -695,18 +695,18 @@ impl Panel {
                         .child(div().flex().items_center().gap_3().text_size(px(11.))
                             .child(div().text_color(theme.TEXT_DIM).child(file.kind.clone())).child(counts(file))
                             .child(div().id("diff-copy")
-                                        .debug_selector(|| "diff-copy".into()).ml_auto().cursor_pointer().text_color(theme.ACCENT).child("Copy diff")
+                                        .debug_selector(|| "diff-copy".into()).ml_auto().cursor_pointer().text_color(theme.ACCENT).child(crate::i18n::tr("Copy diff"))
                                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone())); cx.stop_propagation();
                                 })))))
                     .child(div().flex_1().min_h_0().relative().bg(theme.CODE_BG)
                         .when(review.rich.is_none(), |el| el
                             .when(review.rows.is_empty(), |el| el.child(div().p_4().text_size(px(12.)).text_color(theme.TEXT_DIM)
-                                .child("No line content supplied by this tool.")))
+                                .child(crate::i18n::tr("No line content supplied by this tool."))))
                             .child(diff_list).child(crate::scrollbar::vertical_list(&review.scroll, "diff-scrollbar")))
                         .when_some(review.rich.as_ref(), |el, rich| el.child(rich.render())))
                     .child(div().flex_none().px_3().py_2().text_size(px(10.)).text_color(theme.TEXT_FAINT)
-                        .child("Recorded tool change, not a live working-tree diff."))))
+                        .child(crate::i18n::tr("Recorded tool change, not a live working-tree diff.")))))
             .into_any_element())
     }
 }

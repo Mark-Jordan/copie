@@ -463,7 +463,7 @@ impl DiffView {
                     .when(clipped, |el| el.child(div()
                         .debug_selector(move || notice_selector.clone())
                         .py_1().text_size(px(10.)).text_color(theme.TEXT_DIM)
-                        .child("Long line preview: first 4096 characters. Copy diff retains the full line."))),
+                        .child(crate::i18n::tr("Long line preview: first 4096 characters. Copy diff retains the full line.")))),
             )
             .into_any_element()
     }
@@ -626,8 +626,8 @@ impl DiffView {
                     .flex()
                     .flex_row()
                     .text_color(theme.TEXT_DIM)
-                    .child(div().flex_1().px_2().child("Old"))
-                    .child(div().flex_1().px_2().child("New")),
+                    .child(div().flex_1().px_2().child(crate::i18n::tr("Old")))
+                    .child(div().flex_1().px_2().child(crate::i18n::tr("New"))),
             );
         }
         // Give the scroll viewport a genuinely wide child. Text overflow alone

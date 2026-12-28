@@ -317,14 +317,14 @@ impl Render for PdfViewer {
                     .flex_col()
                     .gap_3()
                     .text_color(Theme::global().TEXT)
-                    .child("Cannot display this PDF")
+                    .child(crate::i18n::tr("Cannot display this PDF"))
                     .child(error.clone())
                     .child(
                         div()
                             .id("pdf-retry")
                             .debug_selector(|| "pdf-retry".into())
                             .cursor_pointer()
-                            .child("Retry")
+                            .child(crate::i18n::tr("Retry"))
                             .on_click(cx.listener(|viewer, _, _, cx| {
                                 if viewer.document.is_some() {
                                     viewer.render_page(cx)
@@ -338,7 +338,7 @@ impl Render for PdfViewer {
             contents = contents.child(
                 div()
                     .text_color(Theme::global().TEXT_DIM)
-                    .child("Rendering PDF page…"),
+                    .child(crate::i18n::tr("Rendering PDF page…")),
             );
         }
         div()

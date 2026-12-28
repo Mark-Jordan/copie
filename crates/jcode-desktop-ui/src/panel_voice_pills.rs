@@ -363,7 +363,7 @@ impl Panel {
                             div()
                                 .flex_shrink_0()
                                 .text_color(theme.TEXT_DIM)
-                                .child("Preview"),
+                                .child(crate::i18n::tr("Preview")),
                         )
                     })
                     .child(

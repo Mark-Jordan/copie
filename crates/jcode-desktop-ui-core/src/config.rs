@@ -11,6 +11,7 @@ pub struct DesktopConfig {
     pub terminal: TerminalConfig,
     pub sounds: SoundsConfig,
     pub voice: VoiceConfig,
+    pub agents: AgentsConfig,
     pub display: DisplayConfig,
 }
 
@@ -49,6 +50,15 @@ pub struct SoundsConfig {
     pub enabled: bool,
 }
 
+/// Built-in pi agents. Both switches are off until the user enables them in
+/// Settings. `swarm` is reserved for the multi-agent orchestration layer.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AgentsConfig {
+    pub subagents: bool,
+    pub swarm: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
@@ -64,6 +74,9 @@ pub struct AppearanceConfig {
     pub mono_font: Option<String>,
     /// Global text scale. Values outside 0.75..=2.0 fall back to 1.0.
     pub text_scale: f32,
+    /// Interface language. English unless the user picks Chinese in Settings.
+    #[serde(deserialize_with = "crate::i18n::deserialize_language")]
+    pub language: crate::i18n::Language,
     /// Disable non-essential workspace motion.
     pub reduce_motion: bool,
     /// Semantic color overrides. Keys are documented in README.md.
@@ -125,6 +138,7 @@ impl Default for DesktopConfig {
             terminal: TerminalConfig::default(),
             sounds: SoundsConfig::default(),
             voice: VoiceConfig::default(),
+            agents: AgentsConfig::default(),
             display: DisplayConfig::default(),
         }
     }
@@ -139,6 +153,7 @@ impl Default for AppearanceConfig {
             ai_font: None,
             mono_font: None,
             text_scale: 1.0,
+            language: crate::i18n::Language::default(),
             reduce_motion: false,
             colors: BTreeMap::new(),
         }
@@ -276,6 +291,8 @@ static DISPLAY: OnceLock<std::sync::RwLock<DisplayConfig>> = OnceLock::new();
 
 static VOICE: OnceLock<std::sync::RwLock<VoiceConfig>> = OnceLock::new();
 
+static AGENTS: OnceLock<std::sync::RwLock<AgentsConfig>> = OnceLock::new();
+
 /// Live voice preferences, so a Settings toggle takes effect without a restart.
 pub fn voice() -> VoiceConfig {
     VOICE
@@ -302,6 +319,35 @@ pub fn set_voice(enabled: bool, model: &str) -> Result<VoiceConfig, String> {
         for key in ["enabled", "model"] {
             persist_value_at(&path(), true, "voice", key, &values[key].to_string())
                 .map_err(|error| format!("Could not save Desktop voice setting: {error}"))?;
+        }
+    }
+    *state = next.clone();
+    Ok(next)
+}
+
+/// Live built-in agent preferences. The pi backend reads the same file for
+/// each new turn, so toggles take effect without restarting the app.
+pub fn agents() -> AgentsConfig {
+    AGENTS
+        .get_or_init(|| std::sync::RwLock::new(get().agents.clone()))
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Persist the built-in agent switches, then publish them to the running UI.
+pub fn set_agents(subagents: bool, swarm: bool) -> Result<AgentsConfig, String> {
+    let state = AGENTS.get_or_init(|| std::sync::RwLock::new(get().agents.clone()));
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let next = AgentsConfig { subagents, swarm };
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
+        for key in ["subagents", "swarm"] {
+            persist_value_at(&path(), true, "agents", key, &values[key].to_string())
+                .map_err(|error| format!("Could not save Desktop agent setting: {error}"))?;
         }
     }
     *state = next.clone();
@@ -497,6 +543,30 @@ fn persist_appearance_value_at(
     value: &str,
 ) -> std::io::Result<()> {
     persist_value_at(path, standalone, "appearance", key, value)
+}
+
+/// Save the interface language without rewriting the rest of the shared config.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn persist_language(language: crate::i18n::Language) -> std::io::Result<()> {
+    let path = path();
+    let standalone = std::env::var_os("JCODE_DESKTOP_CONFIG").is_some();
+    persist_language_at(&path, standalone, language)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn persist_language(_language: crate::i18n::Language) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn persist_language_at(
+    path: &std::path::Path,
+    standalone: bool,
+    language: crate::i18n::Language,
+) -> std::io::Result<()> {
+    let value = toml::Value::try_from(language)
+        .expect("language serializes")
+        .to_string();
+    persist_appearance_value_at(path, standalone, "language", &value)
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -1175,6 +1245,62 @@ mod tests {
                 Some(directory)
             );
             assert_eq!(config.appearance.theme, "neutral-light");
+        }
+    }
+
+    #[test]
+    fn language_defaults_to_english_and_round_trips_in_both_config_layouts() {
+        use crate::i18n::Language;
+        assert_eq!(
+            DesktopConfig::default().appearance.language,
+            Language::En,
+            "English must stay the default"
+        );
+        for standalone in [false, true] {
+            let section = if standalone {
+                "appearance"
+            } else {
+                "desktop.appearance"
+            };
+            // Missing and unknown values fall back to English.
+            for text in [
+                String::new(),
+                format!("[{section}]\nlanguage = \"klingon\"\n"),
+            ] {
+                assert_eq!(
+                    parse(&text, standalone).unwrap().appearance.language,
+                    Language::En
+                );
+            }
+            for (value, expected) in [
+                ("en", Language::En),
+                ("zh_hans", Language::ZhHans),
+                ("zh", Language::ZhHans),
+                ("zh-CN", Language::ZhHans),
+            ] {
+                let text = format!("[{section}]\nlanguage = \"{value}\"\n");
+                assert_eq!(
+                    parse(&text, standalone).unwrap().appearance.language,
+                    expected,
+                    "{value} in {section}"
+                );
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            fs::write(&path, "# keep this comment\n").unwrap();
+            persist_language_at(&path, standalone, Language::ZhHans).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains("# keep this comment"));
+            assert_eq!(
+                parse(&text, standalone).unwrap().appearance.language,
+                Language::ZhHans
+            );
+            persist_language_at(&path, standalone, Language::En).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            assert_eq!(
+                parse(&text, standalone).unwrap().appearance.language,
+                Language::En
+            );
         }
     }
 

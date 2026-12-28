@@ -265,7 +265,7 @@ impl Panel {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(theme.TEXT_DIM).child("You said"))
+                    .child(div().text_color(theme.TEXT_DIM).child(crate::i18n::tr("You said")))
                     .child(
                         div()
                             .debug_selector(|| "voice-transcript".into())
@@ -275,7 +275,7 @@ impl Panel {
             .child(
                 div()
                     .text_color(theme.TEXT_DIM)
-                    .child("Independent yes probabilities, not shares of a total."),
+                    .child(crate::i18n::tr("Independent yes probabilities, not shares of a total.")),
             );
         let mut questions: Vec<_> = trace.questions.iter().collect();
         questions.sort_by_key(|question| match question.id.as_str() {
@@ -377,7 +377,7 @@ impl Panel {
             content = content.child(
                 div()
                     .text_color(theme.TEXT_DIM)
-                    .child("Offered conversations (newest first)"),
+                    .child(crate::i18n::tr("Offered conversations (newest first)")),
             );
             for (index, candidate) in trace.candidates.iter().enumerate() {
                 content = content.child(
@@ -402,7 +402,7 @@ impl Panel {
                 );
             }
             if trace.candidates.is_empty() {
-                content = content.child("No existing conversations were offered.");
+                content = content.child(crate::i18n::tr("No existing conversations were offered."));
             }
         }
         let card = div()
@@ -432,7 +432,7 @@ impl Panel {
                     .flex_shrink_0()
                     .child(div().flex_1().min_w_0().text_size(px(12.)).child(heading))
                     .when(self.voice.trace_preview, |el| {
-                        el.child(div().text_color(theme.TEXT_DIM).child("Preview"))
+                        el.child(div().text_color(theme.TEXT_DIM).child(crate::i18n::tr("Preview")))
                     })
                     .child(
                         div()

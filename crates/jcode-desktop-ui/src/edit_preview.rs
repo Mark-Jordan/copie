@@ -381,7 +381,7 @@ impl Render for TimedPreview {
                     .py_2()
                     .text_size(px(11.))
                     .text_color(theme.TEXT_DIM)
-                    .child("No changed lines to preview."),
+                    .child(crate::i18n::tr("No changed lines to preview.")),
             );
         }
         // GPUI clips overflow to a rectangle. Only an expanded diff needs

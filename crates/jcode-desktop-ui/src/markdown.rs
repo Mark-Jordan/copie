@@ -1499,7 +1499,7 @@ fn code_block_with_selection(
                                             ));
                                         },
                                     )
-                                    .child("copy"),
+                                    .child(crate::i18n::tr("copy")),
                             ),
                     ),
             )

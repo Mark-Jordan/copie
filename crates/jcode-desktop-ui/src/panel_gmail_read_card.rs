@@ -308,7 +308,7 @@ pub(super) fn render(
                             cx.open_url(&url);
                         }
                     })
-                    .child("Open in Gmail"),
+                    .child(crate::i18n::tr("Open in Gmail")),
             )
         });
 

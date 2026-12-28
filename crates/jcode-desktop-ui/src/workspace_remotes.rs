@@ -318,7 +318,7 @@ impl Workspace {
                                         .h(px(16.))
                                         .text_color(theme.TEXT_DIM),
                                 )
-                                .child("Jcode Cloud"),
+                                .child(crate::i18n::tr("Jcode Cloud")),
                         )
                     })
                     .child(
@@ -360,7 +360,7 @@ impl Workspace {
                                         .rounded_full()
                                         .bg(theme.ACCENT_DIM)
                                         .cursor_pointer()
-                                        .child("Retry connection")
+                                        .child(crate::i18n::tr("Retry connection"))
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
                                             cx.listener(move |this, _, window, cx| {
@@ -377,7 +377,7 @@ impl Workspace {
                                     .id("pending-cloud-account")
                                     .debug_selector(|| "pending-cloud-account".into())
                                     .px_3().py_1().rounded_full().bg(theme.ACCENT_DIM)
-                                    .cursor_pointer().child("Jcode account")
+                                    .cursor_pointer().child(crate::i18n::tr("Jcode account"))
                                     .on_click(|_, _, cx| {
                                         cx.stop_propagation();
                                         cx.open_url("https://jcode.sh/account");
@@ -393,7 +393,7 @@ impl Workspace {
                                         .rounded_full()
                                         .bg(theme.ACCENT_DIM)
                                         .cursor_pointer()
-                                        .child("Use this computer")
+                                        .child(crate::i18n::tr("Use this computer"))
                                         .on_mouse_down(
                                             gpui::MouseButton::Left,
                                             cx.listener(move |this, _, window, cx| {
@@ -876,7 +876,7 @@ impl Workspace {
                 el.child(
                     div()
                         .text_color(theme.ERROR)
-                        .child("Connection needs attention"),
+                        .child(crate::i18n::tr("Connection needs attention")),
                 )
             })
             .children(
@@ -939,7 +939,7 @@ impl Workspace {
             }))
             .when(host.is_some(), |el| el.child(
                 div().text_color(theme.TEXT_DIM)
-                    .child("Remote sessions start in the remote home. Custom remote directories are not configurable yet.")))
+                    .child(crate::i18n::tr("Remote sessions start in the remote home. Custom remote directories are not configurable yet."))))
             .child(div().id("destination-change-directory")
                 .debug_selector(|| "destination-change-directory".into())
                 .px_3().py_2().rounded_full().bg(theme.TOOL_BG)
@@ -961,12 +961,12 @@ impl Workspace {
         let mut picker = div().id("machines-picker").debug_selector(|| "machines-picker".into())
             .size_full().p_3().flex().flex_col().gap_2().overflow_y_scroll().text_size(px(11.0))
             .child(div().flex().justify_between()
-                .child(div().text_size(px(14.0)).child("New session destination"))
+                .child(div().text_size(px(14.0)).child(crate::i18n::tr("New session destination")))
                 .child(div().id("machines-panel-close").debug_selector(|| "machines-panel-close".into())
-                    .cursor_pointer().px_2().py_1().rounded_full().bg(theme.TOOL_BG).child("close")
+                    .cursor_pointer().px_2().py_1().rounded_full().bg(theme.TOOL_BG).child(crate::i18n::tr("close"))
                     .on_click(cx.listener(|this, _, _, cx| { cx.stop_propagation(); this.close_machines(cx); }))))
             .child(div().text_color(theme.TEXT_DIM)
-                .child("Choose where new sessions start. Changing the default leaves existing sessions alone."))
+                .child(crate::i18n::tr("Choose where new sessions start. Changing the default leaves existing sessions alone.")))
             .child(self.render_destination_preferences(cx))
             .child(div().debug_selector(|| "machine-connection-status".into())
                 .text_color(if self.remotes.failed { theme.ERROR } else { theme.ACCENT })
@@ -978,13 +978,13 @@ impl Workspace {
                         if let Some(index) = this.slots.iter().position(|slot| !slot.closing && slot.panel.read(cx).is_startup_draft()) {
                             this.retry_pending_session(index, false, cx);
                         }
-                    })).child("Retry startup on default machine")
+                    })).child(crate::i18n::tr("Retry startup on default machine"))
             }))
             .child(self.render_machine_row(None, 0, cx));
         for (index, host) in self.remotes.hosts.iter().enumerate() {
             picker = picker.child(self.render_machine_row(Some(host.clone()), index + 1, cx));
         }
-        picker = picker.child(div().mt_2().child("Connect another machine"));
+        picker = picker.child(div().mt_2().child(crate::i18n::tr("Connect another machine")));
         if let Some(input) = &self.remotes.input {
             picker = picker
                 .child(
@@ -1026,7 +1026,7 @@ impl Workspace {
                                 }
                             }),
                         )
-                        .child("Connect via SSH"),
+                        .child(crate::i18n::tr("Connect via SSH")),
                 );
         } else {
             picker = picker.child(
@@ -1041,13 +1041,13 @@ impl Workspace {
                             this.open_machines(window, cx);
                         }),
                     )
-                    .child("Add SSH host…"),
+                    .child(crate::i18n::tr("Add SSH host…")),
             );
         }
         picker.child(div().text_color(theme.TEXT_DIM)
-                .child("Uses your SSH config and keys. First connect in a terminal to trust the host and set up key access. Jcode must be installed on the remote machine."))
+                .child(crate::i18n::tr("Uses your SSH config and keys. First connect in a terminal to trust the host and set up key access. Jcode must be installed on the remote machine.")))
             .child(div().text_color(theme.TEXT_DIM)
-                .child("Remote panels start in the remote home. Folder browsing and terminal panels stay local."))
+                .child(crate::i18n::tr("Remote panels start in the remote home. Folder browsing and terminal panels stay local.")))
             .children(self.remotes.notice.as_ref().map(|notice| div()
                 .debug_selector(|| "machine-error".into()).text_color(theme.ERROR).child(notice.clone())))
             .into_any_element()
@@ -1122,7 +1122,7 @@ impl Workspace {
                             .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
-                            .child("Connect"),
+                            .child(crate::i18n::tr("Connect")),
                     )
                     .child(
                         div()

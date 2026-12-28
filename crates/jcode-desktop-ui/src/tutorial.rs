@@ -41,7 +41,7 @@ impl Workspace {
                     cx.notify();
                 }),
             )
-            .child("learn")
+            .child(crate::i18n::tr("learn"))
             .into_any_element()
     }
 
@@ -260,7 +260,7 @@ impl Workspace {
                         div()
                             .mt_3()
                             .text_size(px(19.0))
-                            .child("Workspace shortcuts"),
+                            .child(crate::i18n::tr("Workspace shortcuts")),
                     )
                     .child(
                         div()
@@ -268,7 +268,7 @@ impl Workspace {
                             .text_size(px(12.0))
                             .line_height(relative(1.5))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child("Navigate, arrange panels, and adjust your view."),
+                            .child(crate::i18n::tr("Navigate, arrange panels, and adjust your view.")),
                     )
                     .child(
                         div()

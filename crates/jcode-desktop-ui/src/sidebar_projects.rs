@@ -483,7 +483,7 @@ impl Workspace {
                         .rounded_full()
                         .bg(theme.TOOL_BG)
                         .text_size(px(9.0))
-                        .child("worktree"),
+                        .child(crate::i18n::tr("worktree")),
                 )
             })
             .when_some(path, |el, path| {

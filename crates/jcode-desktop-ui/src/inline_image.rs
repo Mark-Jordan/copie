@@ -435,7 +435,7 @@ impl Render for ImageView {
                                         .rounded_full()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(Theme::global().QUOTE_BG))
-                                        .child("Fit")
+                                        .child(crate::i18n::tr("Fit"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.expanded = false;
                                             this.drag = None;

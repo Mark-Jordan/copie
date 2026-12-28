@@ -498,7 +498,7 @@ impl Render for LocationTooltip {
             .bg(Theme::global().HEADER_BG)
             .text_size(px(12.))
             .text_color(Theme::global().TEXT)
-            .child("Switch folder")
+            .child(crate::i18n::tr("Switch folder"))
     }
 }
 

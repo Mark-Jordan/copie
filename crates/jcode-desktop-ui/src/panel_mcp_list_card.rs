@@ -180,7 +180,7 @@ pub(super) fn render(
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.TOOL_TEXT)
-                .child("MCP servers"),
+                .child(crate::i18n::tr("MCP servers")),
         )
         .child(
             div()
@@ -276,7 +276,7 @@ pub(super) fn render(
             .cursor_pointer()
             .hover(|style| style.text_color(theme.TEXT))
             .on_click(move |event, window, cx| on_toggle(event, window, cx))
-            .child("Show less")
+            .child(crate::i18n::tr("Show less"))
     };
 
     let configured = (!view.configured.is_empty()).then(|| {
@@ -290,7 +290,7 @@ pub(super) fn render(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.TEXT_FAINT)
-                    .child("Configured, not connected"),
+                    .child(crate::i18n::tr("Configured, not connected")),
             )
             .child(div().flex().flex_row().flex_wrap().gap_1().children(
                 view.configured.iter().map(|server| {

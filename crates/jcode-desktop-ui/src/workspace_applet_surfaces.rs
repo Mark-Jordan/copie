@@ -316,7 +316,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().pt_2().text_color(theme.TEXT_DIM).child("Applets"));
+            .child(div().pt_2().text_color(theme.TEXT_DIM).child(crate::i18n::tr("Applets")));
         for (id, title, granted, decided) in rows {
             let summary = if !decided {
                 "Not asked yet".to_owned()
@@ -355,7 +355,7 @@ impl Workspace {
                                     this.applet_consent_dismissed.remove(&revoke_id);
                                     cx.notify();
                                 }))
-                                .child("Revoke"),
+                                .child(crate::i18n::tr("Revoke")),
                         )
                     }),
             );

@@ -334,7 +334,7 @@ impl Panel {
                                 .text_color(theme.TEXT_DIM)
                                 .size(px(10.)),
                         )
-                        .child("Transcribed"),
+                        .child(crate::i18n::tr("Transcribed")),
                 )
             })
             .when(preview.is_some(), |card| {

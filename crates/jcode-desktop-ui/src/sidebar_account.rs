@@ -252,13 +252,16 @@ impl Workspace {
                 cx.listener(|this, _, _, cx| {
                     let enabled = !show_email();
                     if let Err(error) = crate::config::persist_show_account_email(enabled) {
-                        this.status = format!("Could not save account email setting: {error}");
+                        this.status = crate::i18n::tr_fmt(
+                            "Could not save account email setting: {}",
+                            &[&error.to_string()],
+                        );
                     }
                     show_email_flag().store(enabled, Ordering::Relaxed);
                     cx.notify();
                 }),
             )
-            .child("Show account email in sidebar")
+            .child(crate::i18n::tr("Show account email in sidebar"))
             .child(
                 div()
                     .text_color(if enabled {
@@ -266,7 +269,11 @@ impl Workspace {
                     } else {
                         theme.TEXT_DIM
                     })
-                    .child(if enabled { "On" } else { "Off" }),
+                    .child(if enabled {
+                        crate::i18n::tr("On")
+                    } else {
+                        crate::i18n::tr("Off")
+                    }),
             )
             .into_any_element()
     }

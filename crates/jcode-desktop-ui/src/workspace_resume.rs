@@ -839,7 +839,7 @@ impl Workspace {
                     .child(transcript),
             );
         } else {
-            preview = preview.child("Select a session to see its details.");
+            preview = preview.child(crate::i18n::tr("Select a session to see its details."));
         }
         div()
             .debug_selector(|| "resume-panel".into())
@@ -883,7 +883,7 @@ impl Workspace {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_size(px(22.0)).child("Resume session"))
+                    .child(div().text_size(px(22.0)).child(crate::i18n::tr("Resume session")))
                     .child(
                         div()
                             .id("resume-close")
@@ -896,7 +896,7 @@ impl Workspace {
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.close_resume(window, cx)),
                             )
-                            .child("Back · Esc"),
+                            .child(crate::i18n::tr("Back · Esc")),
                     ),
             )
             .child(

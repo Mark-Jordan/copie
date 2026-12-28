@@ -316,7 +316,7 @@ impl Workspace {
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(theme.WARN)
-                        .child("This spends one reset and cannot be undone. It does not buy credits or raise your plan limits."),
+                        .child(crate::i18n::tr("This spends one reset and cannot be undone. It does not buy credits or raise your plan limits.")),
                 );
                 primary = Some(("Reset now", true));
             }

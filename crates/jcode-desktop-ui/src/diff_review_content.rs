@@ -58,7 +58,7 @@ impl ReviewContent {
     pub(crate) fn render(&self) -> AnyElement {
         let Some((view, scroll)) = self.views.get(&self.selected) else {
             return div()
-                .child("No change content supplied.")
+                .child(crate::i18n::tr("No change content supplied."))
                 .into_any_element();
         };
         div()

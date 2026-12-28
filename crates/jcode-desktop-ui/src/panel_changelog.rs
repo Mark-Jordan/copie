@@ -283,7 +283,7 @@ impl Panel {
                             el.child(
                                 div()
                                     .text_color(theme.TEXT_DIM)
-                                    .child("Git history wasn’t included in this build."),
+                                    .child(crate::i18n::tr("Git history wasn’t included in this build.")),
                             )
                             .when(!has_overview, |el| {
                                 el.child(markdown::render(
@@ -393,7 +393,7 @@ impl Panel {
                                 .mr_2()
                                 .text_size(px(14.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Changelog"),
+                                .child(crate::i18n::tr("Changelog")),
                         )
                         .child(self.update_view_button(
                             View::Latest,
@@ -418,7 +418,7 @@ impl Panel {
                                         cx,
                                     )
                                 })
-                                .child("Close"),
+                                .child(crate::i18n::tr("Close")),
                         ),
                 ),
             )

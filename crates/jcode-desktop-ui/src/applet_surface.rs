@@ -139,7 +139,7 @@ pub(crate) fn card(
                                     .rounded_full()
                                     .bg(theme.ACCENT_DIM)
                                     .text_size(px(11.))
-                                    .child("Working…"),
+                                    .child(crate::i18n::tr("Working…")),
                             )
                         })
                         .child(

@@ -114,14 +114,14 @@ impl Workspace {
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.TEXT)
-                            .child("Jcode Desktop is in beta testing"),
+                            .child(crate::i18n::tr("Jcode Desktop is in beta testing")),
                     )
                     .child(
                         div()
                             .debug_selector(|| "desktop-beta-message".into())
                             .text_size(px(12.0))
                             .text_color(theme.TEXT_DIM)
-                            .child("Expect bugs. Please report anything that goes wrong."),
+                            .child(crate::i18n::tr("Expect bugs. Please report anything that goes wrong.")),
                     ),
             )
             .child(

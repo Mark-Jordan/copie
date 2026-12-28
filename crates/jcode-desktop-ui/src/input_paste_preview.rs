@@ -139,7 +139,7 @@ impl PromptInput {
                     .text_size(px(12.0))
                     .text_color(Theme::global().TEXT_DIM)
                     .opacity(chrome)
-                    .child("Screenshot attached"),
+                    .child(crate::i18n::tr("Screenshot attached")),
             )
             .child(
                 img(crate::image_cache::source(attachment.preview.clone()?))

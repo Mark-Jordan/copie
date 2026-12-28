@@ -167,12 +167,12 @@ impl Workspace {
                             this.save_session_title(&title, cx);
                         }
                     }))
-                    .child(div().text_size(px(16.0)).child("Rename session"))
+                    .child(div().text_size(px(16.0)).child(crate::i18n::tr("Rename session")))
                     .child(
                         div()
                             .text_size(px(11.0))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child("Enter to save · Esc to cancel · F2 to rename"),
+                            .child(crate::i18n::tr("Enter to save · Esc to cancel · F2 to rename")),
                     )
                     .child(editor.input.clone())
                     .when_some(editor.error.clone(), |el, error| {
@@ -200,7 +200,7 @@ impl Workspace {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.close_rename_editor(cx)),
                                     )
-                                    .child("Cancel"),
+                                    .child(crate::i18n::tr("Cancel")),
                             )
                             .child(
                                 div()
@@ -218,7 +218,7 @@ impl Workspace {
                                             this.save_session_title(&title, cx);
                                         }
                                     }))
-                                    .child("Save"),
+                                    .child(crate::i18n::tr("Save")),
                             ),
                     ),
             )

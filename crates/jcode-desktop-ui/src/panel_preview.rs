@@ -201,7 +201,7 @@ impl Panel {
                         .debug_selector(|| "preview-reset".into())
                         .cursor_pointer()
                         .px_2()
-                        .child("Reset")
+                        .child(crate::i18n::tr("Reset"))
                         .on_click(cx.listener(|panel, _, _, cx| panel.reset_preview(cx))),
                 )
                 .into_any_element(),

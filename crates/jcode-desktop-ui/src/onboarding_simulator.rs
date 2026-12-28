@@ -112,7 +112,7 @@ impl Workspace {
             .gap_3()
             .bg(Theme::global().BG)
             .text_color(Theme::global().TEXT)
-            .child("Could not open first-run Desktop")
+            .child(crate::i18n::tr("Could not open first-run Desktop"))
             .child(self.onboarding_launch.error.clone().unwrap_or_default())
             .child(
                 div()
@@ -121,7 +121,7 @@ impl Workspace {
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .child("Return to workspace")
+                    .child(crate::i18n::tr("Return to workspace"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.onboarding_launch.error = None;
                         this.focus_active(window, cx);

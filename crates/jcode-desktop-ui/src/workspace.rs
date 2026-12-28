@@ -4722,7 +4722,7 @@ impl Workspace {
                 .child(
                     div()
                         .debug_selector(|| "empty-strip-shortcut".into())
-                        .child("Press Super+Enter to start a new session here"),
+                        .child(crate::i18n::tr("Press Super+Enter to start a new session here")),
                 )
                 .child(div().text_size(px(12.0)).child(self.status.clone()))
                 .into_any_element()
@@ -5603,7 +5603,7 @@ impl Workspace {
                         cx.notify();
                     }),
                 )
-                .child("+ new session"),
+                .child(crate::i18n::tr("+ new session")),
         );
 
         div()
@@ -5620,7 +5620,7 @@ impl Workspace {
             .child(grid)
             .child(div().absolute().bottom_2().left_4().text_size(px(11.0))
                 .text_color(Theme::global().TEXT_DIM)
-                .child("Session map · two-finger scroll to pan · pinch open or select a session to return"))
+                .child(crate::i18n::tr("Session map · two-finger scroll to pan · pinch open or select a session to return")))
             .into_any_element()
     }
 
@@ -5809,7 +5809,7 @@ impl Workspace {
             .is_some_and(|slot| slot.panel.read(cx).session_id.starts_with("ssh://"))
         {
             return div().debug_selector(|| "remote-file-browser-notice".into()).p_3().text_size(px(11.0)).text_color(Theme::global().TEXT_DIM)
-                .child("This panel runs on a remote machine. Ask Jcode to inspect its files in chat. The local file browser is available on local panels.")
+                .child(crate::i18n::tr("This panel runs on a remote machine. Ask Jcode to inspect its files in chat. The local file browser is available on local panels."))
                 .into_any_element();
         }
         let root = self.file_browser_root(cx);
@@ -6320,7 +6320,7 @@ impl Workspace {
                             .rounded_md()
                             .bg(Theme::global().ACCENT_DIM)
                             .cursor_pointer()
-                            .child("Close selected")
+                            .child(crate::i18n::tr("Close selected"))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, window, cx| {
@@ -6859,7 +6859,7 @@ impl Workspace {
                                                         cx.notify();
                                                     }),
                                                 )
-                                                .child("chat"),
+                                                .child(crate::i18n::tr("chat")),
                                         )
                                         .child(
                                             div()
@@ -6899,7 +6899,7 @@ impl Workspace {
                                                         cx.notify();
                                                     }),
                                                 )
-                                                .child("files"),
+                                                .child(crate::i18n::tr("files")),
                                         )
                                         .child(self.render_preference_tab(
                                             SidebarView::Theme,
@@ -6937,7 +6937,7 @@ impl Workspace {
                                                         this.open_folder(&OpenFolder, window, cx);
                                                     }),
                                                 )
-                                                .child("folder"),
+                                                .child(crate::i18n::tr("folder")),
                                         )
                                         .child(
                                             div()
@@ -7005,7 +7005,7 @@ impl Workspace {
                                 .p_4()
                                 .text_size(px(11.0))
                                 .text_color(Theme::global().TEXT_DIM)
-                                .child("No connected accounts")
+                                .child(crate::i18n::tr("No connected accounts"))
                                 .into_any_element()
                         }),
                     })
@@ -7114,7 +7114,7 @@ impl Workspace {
                     .pb(px(2.0))
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_DIM)
-                    .child("accounts"),
+                    .child(crate::i18n::tr("accounts")),
             );
 
         let active = self.slots.get(self.active).and_then(|slot| {
@@ -7423,7 +7423,7 @@ impl Workspace {
                     history = history.child(
                         div()
                             .debug_selector(|| "account-openai-history-unavailable".into())
-                            .child("No usage recorded yet"),
+                            .child(crate::i18n::tr("No usage recorded yet")),
                     );
                 }
                 let many = account.usage_reports.len() > 1;
@@ -7584,11 +7584,11 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .text_size(px(11.0))
-            .child(div().text_size(px(14.0)).child("Theme"))
+            .child(div().text_size(px(14.0)).child(crate::i18n::tr("Theme")))
             .child(
                 div()
                     .text_color(Theme::global().TEXT_DIM)
-                    .child("Choose a palette. Changes save automatically."),
+                    .child(crate::i18n::tr("Choose a palette. Changes save automatically.")),
             );
         for (index, preset) in ThemePreset::ALL.into_iter().enumerate() {
             picker = picker.child(
@@ -7631,14 +7631,15 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .text_size(px(11.0))
-            .child(div().text_size(px(14.0)).child("Settings"))
+            .child(div().text_size(px(14.0)).child(crate::i18n::tr("Settings")))
             .when(!self.single_panel, |el| {
                 el.child(
                     div()
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("Current window"),
+                        .child(crate::i18n::tr("Current window")),
                 )
             });
+        settings = settings.child(self.render_language_setting(cx));
         for (id, label, enabled) in [
             ("settings-minimap", "Workspace minimap", self.show_minimap),
             (
@@ -7720,7 +7721,7 @@ impl Workspace {
                             cx.notify();
                         }),
                     )
-                    .child("Workspace layout")
+                    .child(crate::i18n::tr("Workspace layout"))
                     .child(
                         div()
                             .text_color(if folder_tabs {
@@ -7740,7 +7741,7 @@ impl Workspace {
                     div()
                         .mt_2()
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("Color palettes are in the Theme tab."),
+                        .child(crate::i18n::tr("Color palettes are in the Theme tab.")),
                 )
             })
             .into_any_element()
@@ -7792,7 +7793,7 @@ impl Workspace {
                             cx.notify();
                         }),
                     )
-                    .child("Voice input (on-device)")
+                    .child(crate::i18n::tr("Voice input (on-device)"))
                     .child(
                         div()
                             .text_color(if voice.enabled {
@@ -7806,7 +7807,7 @@ impl Workspace {
             .child(
                 div()
                     .text_color(Theme::global().TEXT_DIM)
-                    .child("Local speech-to-text. Audio never leaves this computer. Off by default."),
+                    .child(crate::i18n::tr("Local speech-to-text. Audio never leaves this computer. Off by default.")),
             );
         if voice.enabled {
             let selected = crate::voice_local::selected_model().id;
@@ -7816,13 +7817,13 @@ impl Workspace {
                 let status = crate::voice_local::status(model);
                 let downloading = status.as_deref() == Some("downloading");
                 let action = if downloading {
-                    "Downloading…".to_owned()
+                    crate::i18n::tr("Downloading…").to_owned()
                 } else if ready {
-                    "Ready".to_owned()
+                    crate::i18n::tr("Ready").to_owned()
                 } else if let Some(reason) = status.as_deref().and_then(|s| s.strip_prefix("failed: ")) {
-                    format!("Retry ({reason})")
+                    crate::i18n::tr_fmt("Retry ({})", &[reason])
                 } else {
-                    "Download".to_owned()
+                    crate::i18n::tr("Download").to_owned()
                 };
                 let model_id = model.id;
                 section = section.child(
@@ -8306,12 +8307,12 @@ impl Workspace {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_size(px(18.0)).child("Your workspace fluency"))
+                    .child(div().text_size(px(18.0)).child(crate::i18n::tr("Your workspace fluency")))
                     .child(
                         div()
                             .text_color(Theme::global().TEXT_DIM)
                             .text_size(px(11.0))
-                            .child("Super+/ or F1 to close"),
+                            .child(crate::i18n::tr("Super+/ or F1 to close")),
                     ),
             )
             .child(
@@ -8341,7 +8342,7 @@ impl Workspace {
                         div()
                             .text_size(px(11.0))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child("learn next"),
+                            .child(crate::i18n::tr("learn next")),
                     )
                     .child(
                         div()
@@ -8367,7 +8368,7 @@ impl Workspace {
                 .bg(Theme::global().HEADER_BG)
                 .text_size(px(11.0))
                 .text_color(Theme::global().TEXT_DIM)
-                .child("F2 rename session · Composer: ↑/↓ history · Ctrl+K/J prompts · Ctrl+W word delete · Alt+B/F word move · Ctrl+U delete to start · Ctrl/Cmd+Z undo · Esc clear"),
+                .child(crate::i18n::tr("F2 rename session · Composer: ↑/↓ history · Ctrl+K/J prompts · Ctrl+W word delete · Alt+B/F word move · Ctrl+U delete to start · Ctrl/Cmd+Z undo · Esc clear")),
         );
 
         for (area, rows) in self.coach.report(now) {
@@ -8400,13 +8401,13 @@ impl Workspace {
                         this.new_help_session(&NewHelpSession, window, cx);
                     }),
                 )
-                .child("Ask Jcode about the app")
+                .child(crate::i18n::tr("Ask Jcode about the app"))
                 .child(
                     div()
                         .mt_1()
                         .text_size(px(11.0))
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("Opens a new session with the hints and bundled docs loaded into context."),
+                        .child(crate::i18n::tr("Opens a new session with the hints and bundled docs loaded into context.")),
                 ),
         );
 
@@ -8465,7 +8466,7 @@ impl Workspace {
                         .px_4()
                         .py_3()
                         .text_color(Theme::global().TEXT_DIM)
-                        .child("No drives were found. Type a folder path instead."),
+                        .child(crate::i18n::tr("No drives were found. Type a folder path instead.")),
                 );
             }
             for (index, drive) in drives.into_iter().enumerate() {
@@ -8605,7 +8606,7 @@ impl Workspace {
                                             this.folder_picker_dir = Some(path.clone());
                                             this.choose_browsed_folder(cx);
                                         }))
-                                        .child("select"),
+                                        .child(crate::i18n::tr("select")),
                                 )
                             })
                             .when(!reason.is_empty(), |el| {
@@ -8706,7 +8707,7 @@ impl Workspace {
                                         cx.stop_propagation();
                                         this.close_folder_picker(cx);
                                     }))
-                                    .child("cancel"),
+                                    .child(crate::i18n::tr("cancel")),
                             ),
                     )
                     .child(
@@ -8760,7 +8761,7 @@ impl Workspace {
                                             }
                                         }),
                                     )
-                                    .child("⌂  home"),
+                                    .child(crate::i18n::tr("⌂  home")),
                             )
                             .child(
                                 div()
@@ -8778,7 +8779,7 @@ impl Workspace {
                                             this.show_computer(cx);
                                         }),
                                     )
-                                    .child("▣  computer"),
+                                    .child(crate::i18n::tr("▣  computer")),
                             ),
                     )
                     .when_some(self.folder_search.clone(), |el, search| {
@@ -16565,6 +16566,8 @@ mod pending;
 mod pending_tests;
 #[path = "workspace_sounds.rs"]
 mod sound_settings;
+#[path = "workspace_language.rs"]
+mod language_settings;
 
 #[cfg(test)]
 #[path = "workspace_login_tests.rs"]

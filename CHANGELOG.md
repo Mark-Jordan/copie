@@ -6,6 +6,7 @@
 - Close an idle local chat from your linked phone without archiving it. Desktop keeps the chat open if you have a draft, queued message, voice input or work in progress.
 - HTML previews now use light or dark ink styling with bundled offline fonts. Choose **CSS → Original** to remove the preset.
 - Click a node or line in a Mermaid flowchart to highlight connections, copy a label, or zoom in without leaving the conversation. Labels wrap to fit narrow panels.
+- Settings now has an interface language switch. English stays the default and 中文 is available; the choice is saved to your config and applied to every open window.
 
 ### Jcode Desktop 0.9.0
 

@@ -435,7 +435,7 @@ pub(super) fn render(
                             .cursor_pointer()
                             .hover(|style| style.bg(theme.ACCENT_MUTED))
                             .on_click(move |event, window, cx| collapse_toggle(event, window, cx))
-                            .child("Collapse"),
+                            .child(crate::i18n::tr("Collapse")),
                     )
                 })
                 .when_some(url.clone(), |el, url| {
@@ -455,7 +455,7 @@ pub(super) fn render(
                                     cx.open_url(&url);
                                 }
                             })
-                            .child("Open in Gmail"),
+                            .child(crate::i18n::tr("Open in Gmail")),
                     )
                 }),
         )

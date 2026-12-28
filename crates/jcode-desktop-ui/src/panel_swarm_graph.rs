@@ -313,7 +313,7 @@ impl Graph {
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.TEXT)
-                            .child("Swarm graph"),
+                            .child(crate::i18n::tr("Swarm graph")),
                     )
                     .child(format!(
                         "{} sessions · {} running",
@@ -365,10 +365,10 @@ impl Graph {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child("Context used   ·   Todos:")
-                    .child(div().text_color(gpui::rgb(0x40c899)).child("Done"))
-                    .child(div().text_color(gold()).child("In progress"))
-                    .child("Pending"),
+                    .child(crate::i18n::tr("Context used   ·   Todos:"))
+                    .child(div().text_color(gpui::rgb(0x40c899)).child(crate::i18n::tr("Done")))
+                    .child(div().text_color(gold()).child(crate::i18n::tr("In progress")))
+                    .child(crate::i18n::tr("Pending")),
             );
         if let Some((elapsed, replay)) = playing {
             let caption = replay.caption(elapsed).unwrap_or("Swarm activity");
@@ -709,10 +709,10 @@ impl Graph {
                 .px_4()
                 .py_3()
                 .gap_3()
-                .child("Arrow: dependency · Dashed: reports to")
-                .child(div().text_color(cyan()).child("Message"))
-                .child(div().text_color(gold()).child("Report"))
-                .child("Larger dots carry more tokens · Hover for details"),
+                .child(crate::i18n::tr("Arrow: dependency · Dashed: reports to"))
+                .child(div().text_color(cyan()).child(crate::i18n::tr("Message")))
+                .child(div().text_color(gold()).child(crate::i18n::tr("Report")))
+                .child(crate::i18n::tr("Larger dots carry more tokens · Hover for details")),
         )
         .into_any_element()
     }

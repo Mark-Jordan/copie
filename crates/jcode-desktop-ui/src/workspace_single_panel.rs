@@ -202,7 +202,7 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.single_panel_back(window, cx);
                         }))
-                        .child("‹ Back to chat"),
+                        .child(crate::i18n::tr("‹ Back to chat")),
                 )
             })
             .child(

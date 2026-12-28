@@ -366,7 +366,7 @@ impl Panel {
                         div()
                             .text_size(px(12.))
                             .text_color(theme.TEXT_DIM)
-                            .child("Queued · sends when connected"),
+                            .child(crate::i18n::tr("Queued · sends when connected")),
                     )
                 })
                 .child(
@@ -451,7 +451,7 @@ impl Panel {
                             .px_2()
                             .py_1()
                             .text_size(px(12.))
-                            .child("Queue paused · Resume queue")
+                            .child(crate::i18n::tr("Queue paused · Resume queue"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.prompt_queue.paused = false;
                                 this.send_queued_prompts(cx);

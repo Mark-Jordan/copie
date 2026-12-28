@@ -961,23 +961,23 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .py_3()
-            .child(div().text_size(px(12.0)).child("Jcode account"))
+            .child(div().text_size(px(12.0)).child(crate::i18n::tr("Jcode account")))
             .child(
                 div()
                     .text_color(Theme::global().TEXT_DIM)
                     .child(if connected {
-                        "Account saved on this computer"
+                        crate::i18n::tr("Account saved on this computer")
                     } else {
-                        "Optional · Separate from your AI providers"
+                        crate::i18n::tr("Optional · Separate from your AI providers")
                     }),
             )
             .child(
                 account_button(
                     "settings-account-sign-in",
                     if connected {
-                        "Manage account"
+                        crate::i18n::tr("Manage account")
                     } else {
-                        "Sign in with email"
+                        crate::i18n::tr("Sign in with email")
                     },
                     false,
                     false,

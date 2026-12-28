@@ -1021,7 +1021,7 @@ impl Panel {
             element = element.child(
                 chip_base(theme.ACCENT)
                     .debug_selector(move || status_selector.clone())
-                    .child("Connect"),
+                    .child(crate::i18n::tr("Connect")),
             );
         }
         if connected {
@@ -1047,7 +1047,7 @@ impl Panel {
                             .hover(|el| el.bg(theme.ACCENT_DIM).text_color(theme.TEXT))
                     })
                     .when(busy, |el| el.opacity(0.5))
-                    .child("Test")
+                    .child(crate::i18n::tr("Test"))
                     .tooltip(|_, cx| {
                         cx.new(|_| {
                             super::usage::MeterTooltip(
@@ -1161,7 +1161,7 @@ impl Panel {
                     .bg(theme.HEADER_BG.opacity(0.5))
                     .text_size(px(12.))
                     .text_color(theme.TEXT_DIM)
-                    .child("Drag an account here"),
+                    .child(crate::i18n::tr("Drag an account here")),
             );
         }
         for (index, row) in rows.iter().enumerate() {
@@ -1227,7 +1227,7 @@ impl Panel {
                         .px_2()
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Connect an account"),
+                        .child(crate::i18n::tr("Connect an account")),
                 );
             if !groups.addable.is_empty() {
                 let mut adds = div().flex().flex_wrap().gap_2().px_1();

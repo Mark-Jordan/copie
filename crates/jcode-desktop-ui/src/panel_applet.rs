@@ -142,7 +142,7 @@ impl Panel {
             div()
                 .p_6()
                 .text_color(theme.TEXT_DIM)
-                .child("This applet is no longer running.")
+                .child(crate::i18n::tr("This applet is no longer running."))
                 .into_any_element()
         });
         let error = mounted
@@ -179,7 +179,7 @@ impl Panel {
                                 .rounded_full()
                                 .bg(theme.ACCENT_DIM)
                                 .text_size(px(11.))
-                                .child("Working…"),
+                                .child(crate::i18n::tr("Working…")),
                         )
                     })
                     .child(
@@ -198,7 +198,7 @@ impl Panel {
                                 crate::applet_runtime::get(cx).close(&close_id);
                                 cx.emit(AppletPanelClosed);
                             }))
-                            .child("Close"),
+                            .child(crate::i18n::tr("Close")),
                     ),
             )
             .when_some(error, |el, error| {

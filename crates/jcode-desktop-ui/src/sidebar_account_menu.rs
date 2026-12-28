@@ -682,7 +682,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(theme.TEXT_DIM).child("This month"))
+                    .child(div().text_color(theme.TEXT_DIM).child(crate::i18n::tr("This month")))
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -831,7 +831,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(theme.TEXT_DIM).child("Monthly limit"))
+                    .child(div().text_color(theme.TEXT_DIM).child(crate::i18n::tr("Monthly limit")))
                     .child(chips),
             );
         }

@@ -68,6 +68,14 @@ Templates only live in the repository:
 Never commit the real config files. The `.gitignore` excludes local
 `config.toml`, `models.json`, `auth.json`, `.env` files, logs and runtime state.
 
+## Interface language
+
+Settings has an **Interface language** row with English (default) and 中文.
+The choice is saved as `[appearance] language = "en" | "zh_hans"` in
+`config.toml` and applied to every open window. `crates/jcode-desktop-ui-core/src/i18n.rs`
+holds the string table: English text is the lookup key, so any string without an
+entry falls back to English instead of breaking.
+
 ## Build and run
 
 Rust 1.101, MSVC toolchain:

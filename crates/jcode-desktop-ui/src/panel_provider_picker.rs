@@ -93,7 +93,7 @@ impl Panel {
         let remote = self.login_is_remote();
         let mut body = div().flex().flex_col().gap_2();
         if remote {
-            body = body.child("Select a remote provider through the model picker. Local sign-ins are not available on this machine.");
+            body = body.child(crate::i18n::tr("Select a remote provider through the model picker. Local sign-ins are not available on this machine."));
         } else if rows.is_empty() {
             body = body.child(
                 if state.status_loading || state.accounts.accounts.is_none() {
@@ -140,7 +140,7 @@ impl Panel {
                                 .flex_1()
                                 .text_color(theme.TEXT)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Select provider"),
+                                .child(crate::i18n::tr("Select provider")),
                         )
                         .child(login_button("provider-picker-close", "Close").on_click(
                             cx.listener(|this, _, window, cx| {

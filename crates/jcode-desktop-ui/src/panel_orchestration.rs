@@ -154,7 +154,7 @@ impl Panel {
                         div()
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Orchestration"),
+                            .child(crate::i18n::tr("Orchestration")),
                     )
                     .child(
                         div()
@@ -243,7 +243,7 @@ fn render_session(
             div()
                 .text_size(px(11.))
                 .text_color(theme.TEXT_FAINT)
-                .child("No todos"),
+                .child(crate::i18n::tr("No todos")),
         );
     }
     let mut todos = div().pt_1().flex().flex_col().gap(px(3.));

@@ -10,7 +10,7 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .mt_2()
-            .child(div().text_color(Theme::global().TEXT_DIM).child("Sounds · all windows"))
+            .child(div().text_color(Theme::global().TEXT_DIM).child(crate::i18n::tr("Sounds · all windows")))
             .child(
                 div()
                     .id("settings-sounds")
@@ -27,7 +27,10 @@ impl Workspace {
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                         let enabled = !sounds::enabled(cx);
                         if let Err(error) = crate::config::persist_sounds_enabled(enabled) {
-                            this.status = format!("Could not save sound setting: {error}");
+                            this.status = crate::i18n::tr_fmt(
+                            "Could not save sound setting: {}",
+                            &[&error.to_string()],
+                        );
                             cx.notify();
                             return;
                         }
@@ -37,10 +40,10 @@ impl Workspace {
                         }
                         cx.notify();
                     }))
-                    .child("Sound effects")
+                    .child(crate::i18n::tr("Sound effects"))
                     .child(div().text_color(if enabled { Theme::global().ACCENT } else { Theme::global().TEXT_DIM }).child(if enabled { "On" } else { "Off" })),
             )
-            .child(div().text_color(Theme::global().TEXT_DIM).child("Soft cues for messages, attention, errors, finished tasks, and opening or closing panels. Off by default."))
+            .child(div().text_color(Theme::global().TEXT_DIM).child(crate::i18n::tr("Soft cues for messages, attention, errors, finished tasks, and opening or closing panels. Off by default.")))
             .when(enabled, |el| el.child(
                 div()
                     .id("settings-sounds-preview")
@@ -54,7 +57,7 @@ impl Workspace {
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
                         sounds::play(Cue::Complete, cx);
                     }))
-                    .child("Play preview"),
+                    .child(crate::i18n::tr("Play preview")),
             ))
             .into_any_element()
     }
