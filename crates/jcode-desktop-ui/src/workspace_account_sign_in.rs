@@ -149,9 +149,10 @@ fn code_digits(text: &str) -> String {
     text.chars().filter(char::is_ascii_digit).collect()
 }
 
-fn should_offer(handled: bool, connected: bool, fixture: bool) -> bool {
-    !handled && !connected && !fixture
-}
+/// pi-gui has no Jcode account, so the first-run email sign-in guide (and its
+/// simulated model demo) is never offered. Screenshot fixtures can still opt in
+/// through `JCODE_DESKTOP_SCREENSHOT_ACCOUNT_SIGN_IN`.
+const OFFER_ONBOARDING: bool = false;
 
 impl State {
     pub(super) fn startup() -> Self {
@@ -161,7 +162,10 @@ impl State {
             && std::env::var("JCODE_DESKTOP_SCREENSHOT_ACCOUNT_SIGN_IN").as_deref() == Ok("1");
         Self {
             visible: preview
-                || should_offer(crate::config::account_sign_in_handled(), connected, fixture),
+                || (OFFER_ONBOARDING
+                    && !crate::config::account_sign_in_handled()
+                    && !connected
+                    && !fixture),
             connected,
             email: EMAIL_SIGN_IN,
             ..Self::default()
@@ -949,7 +953,7 @@ impl Workspace {
 
     pub(super) fn render_account_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let connected = self.account_sign_in.connected;
-        if !self.account_sign_in.email && !connected {
+        if !OFFER_ONBOARDING || (!self.account_sign_in.email && !connected) {
             return div();
         }
         div()

@@ -52,16 +52,10 @@ fn assert_draft_and_focus(workspace: &Entity<Workspace>, vcx: &mut gpui::VisualT
 #[test]
 fn account_offer_is_optional_and_fixture_safe() {
     assert!(EMAIL_SIGN_IN, "email sign-in is offered");
-    for handled in [false, true] {
-        for connected in [false, true] {
-            for fixture in [false, true] {
-                assert_eq!(
-                    should_offer(handled, connected, fixture),
-                    !handled && !connected && !fixture
-                );
-            }
-        }
-    }
+    assert!(
+        !OFFER_ONBOARDING,
+        "pi-gui never gates startup behind the Jcode email sign-in guide"
+    );
     // This function is deliberately a no-op under cfg(test), not a disk writer.
     assert!(crate::config::persist_account_sign_in_handled().is_ok());
 }
@@ -609,16 +603,17 @@ fn typing_anywhere_goes_to_the_left_email_field(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_can_reopen_skipped_account_onboarding(cx: &mut gpui::TestAppContext) {
+fn settings_does_not_offer_jcode_account_onboarding(cx: &mut gpui::TestAppContext) {
     let (workspace, vcx) = setup(cx);
     click(vcx, "account-sign-in-finish");
     super::super::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
     assert!(vcx.debug_bounds("workspace-settings").is_some());
-    click(vcx, "settings-account-sign-in");
-    assert!(vcx.debug_bounds("account-sign-in-card").is_some());
+    assert!(
+        vcx.debug_bounds("settings-account-sign-in").is_none(),
+        "pi-gui has no Jcode account settings row"
+    );
     workspace.read_with(vcx, |w, _| {
-        assert!(w.account_sign_in.visible);
-        assert!(matches!(w.account_sign_in.stage, Stage::Welcome));
+        assert!(!w.account_sign_in.visible);
     });
 }
 
