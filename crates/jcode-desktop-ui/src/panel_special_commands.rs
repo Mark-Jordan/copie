@@ -59,7 +59,9 @@ fn editable_swarm_prompt(working_dir: Option<&str>) -> anyhow::Result<std::path:
     if !path.exists() {
         std::fs::create_dir_all(
             path.parent()
-                .ok_or_else(|| anyhow::anyhow!("Prompt has no parent directory"))?,
+                .ok_or_else(|| {
+                    anyhow::anyhow!(crate::i18n::tr("Prompt has no parent directory"))
+                })?,
         )?;
         // Never overwrite a prompt another worker/editor created concurrently.
         use std::io::Write;
@@ -98,7 +100,7 @@ impl Panel {
         };
         if self.is_side_document() || self.preview_state.is_some() {
             self.items.push(Item::Error(
-                "Special commands require a regular Desktop session.".into(),
+                crate::i18n::tr("Special commands require a regular Desktop session.").into(),
             ));
             cx.notify();
             return true;
@@ -116,16 +118,25 @@ impl Panel {
                     self.model.as_deref().unwrap_or("unknown"),
                 );
                 cx.open_url(&url);
-                self.items.push(Item::Assistant(format!("Opened a support email draft for `support@jcode.sh`. Nothing was sent. If your mail app did not open, copy this draft:\n\n{body}")));
+                self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                    "Opened a support email draft for `support@jcode.sh`. Nothing was sent. If your mail app did not open, copy this draft:\n\n{}",
+                    &[&body],
+                )));
             }
             SpecialCommand::Subscribe => {
                 // Composer dispatches OpenAccounts before pending-session handling.
                 // Direct callers still get useful subscription information, never a charge.
-                self.items.push(Item::Assistant("Subscribe through the native Accounts dialog: choose Jcode, review the plan, then explicitly confirm checkout. `/account` opens that dialog. No checkout or payment was started.".into()));
+                self.items.push(Item::Assistant(
+                    crate::i18n::tr("Subscribe through the native Accounts dialog: choose Jcode, review the plan, then explicitly confirm checkout. `/account` opens that dialog. No checkout or payment was started.")
+                        .into(),
+                ));
             }
             SpecialCommand::SwarmPrompt => {
                 if crate::harness::remote_host(&self.session_id).is_some() {
-                    self.items.push(Item::Error("The active swarm prompt belongs to the remote runtime. Edit `.jcode/swarm-prompt.md` in that remote checkout or `~/.jcode/swarm-prompt.md` on that host. Desktop will not open or change a local file on its behalf.".into()));
+                    self.items.push(Item::Error(
+                        crate::i18n::tr("The active swarm prompt belongs to the remote runtime. Edit `.jcode/swarm-prompt.md` in that remote checkout or `~/.jcode/swarm-prompt.md` on that host. Desktop will not open or change a local file on its behalf.")
+                            .into(),
+                    ));
                 } else {
                     let directory = self.working_dir.clone();
                     let task = cx
@@ -137,9 +148,15 @@ impl Panel {
                             match result {
                                 Ok(path) => {
                                     cx.open_url(&format!("file://{}", percent_encode(&path.to_string_lossy())));
-                                    panel.items.push(Item::Assistant(format!("Opened the active swarm prompt: `{}`. Changes apply when new agents load their routing prompt.", path.display())));
+                                    panel.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                                        "Opened the active swarm prompt: `{}`. Changes apply when new agents load their routing prompt.",
+                                        &[&path.display().to_string()],
+                                    )));
                                 }
-                                Err(error) => panel.items.push(Item::Error(format!("Could not open swarm prompt: {error:#}"))),
+                                Err(error) => panel.items.push(Item::Error(crate::i18n::tr_fmt(
+                                    "Could not open swarm prompt: {}",
+                                    &[&format!("{error:#}")],
+                                ))),
                             }
                             cx.notify();
                         });
@@ -149,7 +166,10 @@ impl Panel {
             SpecialCommand::Jarvis => {
                 self.toggle_jarvis(cx);
                 if self.jarvis_active() {
-                    self.items.push(Item::Assistant("Jarvis mode is on. Speak naturally, requests directed at me are sent automatically and replies are read aloud. Press Ctrl+Shift+J (or `/jarvis`) to stop.".into()));
+                    self.items.push(Item::Assistant(
+                        crate::i18n::tr("Jarvis mode is on. Speak naturally, requests directed at me are sent automatically and replies are read aloud. Press Ctrl+Shift+J (or `/jarvis`) to stop.")
+                            .into(),
+                    ));
                 }
             }
             SpecialCommand::Dictation => {
@@ -159,7 +179,10 @@ impl Panel {
                         .build()?
                         .block_on(jcode_voice::dictation::run_configured())
                 });
-                self.items.push(Item::Assistant("Running the configured local dictation command. The transcript will be inserted into this composer's draft for review, not submitted automatically.".into()));
+                self.items.push(Item::Assistant(
+                    crate::i18n::tr("Running the configured local dictation command. The transcript will be inserted into this composer's draft for review, not submitted automatically.")
+                        .into(),
+                ));
                 cx.spawn(async move |this, cx| {
                     let result: anyhow::Result<jcode_voice::dictation::DictationRun> = task.await;
                     let _ = this.update(cx, |panel, cx| {
@@ -169,7 +192,10 @@ impl Panel {
                                 .update(cx, |input, cx| input.append_dictation(&run.text, cx)),
                             Err(error) => panel
                                 .items
-                                .push(Item::Error(format!("Dictation failed: {error:#}"))),
+                                .push(Item::Error(crate::i18n::tr_fmt(
+                                    "Dictation failed: {}",
+                                    &[&format!("{error:#}")],
+                                ))),
                         }
                         cx.notify();
                     });
@@ -209,8 +235,14 @@ impl Panel {
                 let result = task.await;
                 let _ = this.update(cx, |panel, cx| {
                     match result {
-                        Ok(path) => panel.items.push(Item::Assistant(format!("Saved the full HTML review as a private local artifact: `{}`. It was not opened or executed automatically. Review the source before opening external HTML.", path.display()))),
-                        Err(error) => panel.items.push(Item::Error(format!("Could not save the full HTML review: {error:#}. The task review remains visible above."))),
+                        Ok(path) => panel.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                            "Saved the full HTML review as a private local artifact: `{}`. It was not opened or executed automatically. Review the source before opening external HTML.",
+                            &[&path.display().to_string()],
+                        ))),
+                        Err(error) => panel.items.push(Item::Error(crate::i18n::tr_fmt(
+                            "Could not save the full HTML review: {}. The task review remains visible above.",
+                            &[&format!("{error:#}")],
+                        ))),
                     }
                     cx.notify();
                 });
@@ -226,7 +258,7 @@ impl Panel {
             self.items.push(Item::Image(TranscriptImage::new(
                 "image/png".into(),
                 data.into(),
-                Some("Productivity dashboard".into()),
+                Some(crate::i18n::tr("Productivity dashboard").into()),
             )));
         }
     }

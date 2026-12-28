@@ -193,7 +193,11 @@ impl Workspace {
                         .any(|slot| !slot.closing && slot.panel == *source)
                 {
                     workspace.activate_session(request.0.clone(), window, cx);
-                    workspace.show_voice_navigation_decision("Open session", source, cx);
+                    workspace.show_voice_navigation_decision(
+                        crate::i18n::tr("Open session"),
+                        source,
+                        cx,
+                    );
                 } else {
                     source.update(cx, |panel, cx| panel.keep_voice_draft(&request.1, cx));
                 }
@@ -216,21 +220,21 @@ impl Workspace {
                 let label = match request.0 {
                     QuickAction::NewSession => {
                         workspace.new_panel(&NewPanel, window, cx);
-                        "New session"
+                        crate::i18n::tr("New session")
                     }
                     QuickAction::NextSession => {
                         if !workspace.focus_adjacent_voice_session(true, window, cx) {
                             source.update(cx, |panel, cx| panel.keep_voice_draft(&request.1, cx));
                             return;
                         }
-                        "Next session"
+                        crate::i18n::tr("Next session")
                     }
                     QuickAction::PreviousSession => {
                         if !workspace.focus_adjacent_voice_session(false, window, cx) {
                             source.update(cx, |panel, cx| panel.keep_voice_draft(&request.1, cx));
                             return;
                         }
-                        "Previous session"
+                        crate::i18n::tr("Previous session")
                     }
                 };
                 workspace.show_voice_navigation_decision(label, source, cx);
@@ -291,12 +295,18 @@ impl Workspace {
         if let Some(slot) = self.slots.get(self.active).filter(|slot| !slot.closing) {
             slot.panel.update(cx, |panel, cx| {
                 panel.show_voice_trace(trace, cx);
-                panel.show_voice_decision(format!("Jev chose: Quick action · {action}"), cx);
+                panel.show_voice_decision(
+                    crate::i18n::tr_fmt("Jev chose: Quick action · {}", &[action]),
+                    cx,
+                );
             });
         }
         // An unfocused hold mirrors the specific action in its OS pill.
         source.update(cx, |panel, cx| {
-            panel.set_global_voice_decision(format!("Jev chose: Quick action · {action}"), cx)
+            panel.set_global_voice_decision(
+                crate::i18n::tr_fmt("Jev chose: Quick action · {}", &[action]),
+                cx,
+            )
         });
     }
 

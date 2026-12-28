@@ -1297,6 +1297,23 @@ zh_hans_table! {
     "downloading {}" => "正在下载 {}",
     "{} ready · restart" => "{} 已就绪 · 重启",
     "a new version" => "新版本",
+    "Prompt has no parent directory" => "提示词文件没有父目录",
+    "Special commands require a regular Desktop session." => "特殊命令需要普通的桌面版会话。",
+    "Opened a support email draft for `support@jcode.sh`. Nothing was sent. If your mail app did not open, copy this draft:\n\n{}" => "已为 `support@jcode.sh` 打开支持邮件草稿。未发送任何内容。如果邮件应用没有打开，请复制此草稿：\n\n{}",
+    "Subscribe through the native Accounts dialog: choose Jcode, review the plan, then explicitly confirm checkout. `/account` opens that dialog. No checkout or payment was started." => "请通过原生“账号”对话框订阅：选择 Jcode，查看套餐，然后明确确认结账。`/account` 可打开该对话框。未发起任何结账或付款。",
+    "The active swarm prompt belongs to the remote runtime. Edit `.jcode/swarm-prompt.md` in that remote checkout or `~/.jcode/swarm-prompt.md` on that host. Desktop will not open or change a local file on its behalf." => "当前 swarm 提示词属于远程运行时。请在该远程检出中编辑 `.jcode/swarm-prompt.md`，或在该主机上编辑 `~/.jcode/swarm-prompt.md`。桌面版不会代为打开或修改本地文件。",
+    "Opened the active swarm prompt: `{}`. Changes apply when new agents load their routing prompt." => "已打开当前 swarm 提示词：`{}`。更改会在新代理加载路由提示词时生效。",
+    "Could not open swarm prompt: {}" => "无法打开 swarm 提示词：{}",
+    "Jarvis mode is on. Speak naturally, requests directed at me are sent automatically and replies are read aloud. Press Ctrl+Shift+J (or `/jarvis`) to stop." => "Jarvis 模式已开启。请自然说话，针对我的请求会自动发送，回复会被朗读出来。按 Ctrl+Shift+J（或 `/jarvis`）可停止。",
+    "Running the configured local dictation command. The transcript will be inserted into this composer's draft for review, not submitted automatically." => "正在运行已配置的本地听写命令。转写文本会插入到此输入框的草稿中供你检查，不会自动提交。",
+    "Dictation failed: {}" => "听写失败：{}",
+    "Saved the full HTML review as a private local artifact: `{}`. It was not opened or executed automatically. Review the source before opening external HTML." => "已把完整 HTML 审查保存为本地私有文件：`{}`。未自动打开或执行。打开外部 HTML 前请先检查源码。",
+    "Could not save the full HTML review: {}. The task review remains visible above." => "无法保存完整 HTML 审查：{}。任务审查仍在上方可见。",
+    "Productivity dashboard" => "生产力看板",
+    "Open session" => "打开会话",
+    "Next session" => "下一个会话",
+    "Previous session" => "上一个会话",
+    "Jev chose: Quick action · {}" => "Jev 选择了：快捷操作 · {}",
 }
 
 #[cfg(test)]
