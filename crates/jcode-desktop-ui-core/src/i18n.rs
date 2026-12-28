@@ -1156,6 +1156,20 @@ zh_hans_table! {
     "run sandboxed web content" => "运行沙箱网页内容",
     "Not asked yet" => "尚未询问",
     "Denied" => "已拒绝",
+    "Enter an existing directory path." => "请输入一个已有的目录路径。",
+    "Not an existing directory: {}" => "不是已有目录：{}",
+    "Directory path is not valid UTF-8." => "目录路径不是有效的 UTF-8。",
+    "Could not save default directory: {}" => "无法保存默认目录：{}",
+    "{} currently uses {}:~. This preference applies to This computer." => "{} 当前使用 {}:~。此偏好适用于“本机”。",
+    "{} opens in {}" => "{} 将在 {} 中打开",
+    "{}\nChoose a frequent folder or enter a path. Browsing: {}" => "{}\n选择常用文件夹或输入路径。正在浏览：{}",
+    "Local · {}" => "本机 · {}",
+    "Cloud · ~" => "云端 · ~",
+    "Cloud · ~ (remote home)" => "云端 · ~（远程主目录）",
+    "{} · ~" => "{} · ~（主目录）",
+    "New session destination: {}\nClick to choose a machine and directory. {} opens a new session." => "新会话目的地：{}\n点击选择机器和目录。{} 会打开一个新会话。",
+    "1 session · Set as default" => "1 个会话 · 设为默认",
+    "{} sessions · Set as default" => "{} 个会话 · 设为默认",
 }
 
 #[cfg(test)]

@@ -29,7 +29,7 @@ impl Workspace {
         let panel = cx.new(|cx| {
             let mut panel = Panel::new(
                 Panel::DEFAULT_DIRECTORY_SESSION_ID.into(),
-                Some("Default directory".into()),
+                Some(crate::i18n::tr("Default directory").to_string()),
                 None,
                 self.bridge.clone(),
                 cx,
@@ -132,7 +132,8 @@ impl Workspace {
     pub(super) fn set_searched_default_directory(&mut self, query: &str, cx: &mut Context<Self>) {
         let query = strip_wrapping_quotes(query);
         if query.is_empty() {
-            self.folder_picker_error = Some("Enter an existing directory path.".into());
+            self.folder_picker_error =
+                Some(crate::i18n::tr("Enter an existing directory path.").to_string());
             cx.notify();
             return;
         }
@@ -155,16 +156,31 @@ impl Workspace {
         // Never silently substitute a fuzzy match or a file's parent for a preference.
         let result = (|| -> Result<String, String> {
             if !path.is_absolute() || !path.is_dir() {
-                return Err(format!("Not an existing directory: {}", path.display()));
+                return Err(crate::i18n::tr_fmt(
+                    "Not an existing directory: {}",
+                    &[&path.display().to_string()],
+                ));
             }
             std::fs::read_dir(&path)
-                .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+                .map_err(|error| {
+                    crate::i18n::tr_fmt(
+                        "Cannot open {}: {}",
+                        &[&path.display().to_string(), &error.to_string()],
+                    )
+                })?;
             let directory = path
                 .to_str()
-                .ok_or_else(|| "Directory path is not valid UTF-8.".to_string())?
+                .ok_or_else(|| {
+                    crate::i18n::tr("Directory path is not valid UTF-8.").to_string()
+                })?
                 .to_owned();
             crate::config::persist_pinned_working_dir(&directory)
-                .map_err(|error| format!("Could not save default directory: {error}"))?;
+                .map_err(|error| {
+                    crate::i18n::tr_fmt(
+                        "Could not save default directory: {}",
+                        &[&error.to_string()],
+                    )
+                })?;
             Ok(directory)
         })();
         match result {
@@ -184,17 +200,18 @@ impl Workspace {
             .pinned_working_dir
             .clone()
             .or_else(|| self.default_working_dir())
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| crate::i18n::tr("Not set").to_string());
+        let shortcut = spawn_shortcut();
         let scope = match &self.remotes.default_host {
-            Some(host) => format!(
-                "{} currently uses {host}:~. This preference applies to This computer.",
-                spawn_shortcut()
+            Some(host) => crate::i18n::tr_fmt(
+                "{} currently uses {}:~. This preference applies to This computer.",
+                &[&shortcut, host],
             ),
-            None => format!("{} opens in {current}", spawn_shortcut()),
+            None => crate::i18n::tr_fmt("{} opens in {}", &[&shortcut, &current]),
         };
-        format!(
-            "{scope}\nChoose a frequent folder or enter a path. Browsing: {}",
-            browsing.display()
+        crate::i18n::tr_fmt(
+            "{}\nChoose a frequent folder or enter a path. Browsing: {}",
+            &[&scope, &browsing.display().to_string()],
         )
     }
 
@@ -206,28 +223,28 @@ impl Workspace {
             .pinned_working_dir
             .clone()
             .or_else(|| self.default_working_dir())
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| crate::i18n::tr("Not set").to_string());
         let host = self.remotes.default_host.as_deref();
         let (icon, display, description): (&'static [u8], String, String) = match host {
             None => (
                 include_bytes!("../../../assets/icons/computer.svg"),
                 compact_path_in(&path, self.default_working_dir()),
-                format!("Local · {path}"),
+                crate::i18n::tr_fmt("Local · {}", &[&path]),
             ),
             Some(host) if remotes::managed_destination(host) => (
                 include_bytes!("../../../assets/icons/machine-cloud.svg"),
-                "Cloud · ~".into(),
-                "Cloud · ~ (remote home)".into(),
+                crate::i18n::tr("Cloud · ~").to_string(),
+                crate::i18n::tr("Cloud · ~ (remote home)").to_string(),
             ),
             Some(host) => (
                 include_bytes!("../../../assets/icons/ssh.svg"),
-                format!("{host} · ~"),
-                format!("SSH · {host} · ~ (remote home)"),
+                crate::i18n::tr_fmt("{} · ~", &[host]),
+                crate::i18n::tr_fmt("SSH · {} · ~ (remote home)", &[host]),
             ),
         };
-        let tooltip = format!(
-            "New session destination: {description}\nClick to choose a machine and directory. {} opens a new session.",
-            spawn_shortcut()
+        let tooltip = crate::i18n::tr_fmt(
+            "New session destination: {}\nClick to choose a machine and directory. {} opens a new session.",
+            &[&description, &spawn_shortcut()],
         );
         div()
             .id("machines-picker-button")
@@ -308,7 +325,7 @@ pub(super) fn compact_path(path: &str) -> String {
 pub(super) fn compact_path_in(path: &str, default_dir: Option<String>) -> String {
     if let Some(home) = default_dir {
         if path == home {
-            return "~ (home)".into();
+            return crate::i18n::tr("~ (home)").to_string();
         }
         if let Ok(relative) = Path::new(path).strip_prefix(&home) {
             return format!("~/{}", relative.display());
@@ -355,9 +372,12 @@ pub(super) fn ranked_directories(
             (
                 path,
                 match count {
-                    0 => "Set as default".into(),
-                    1 => "1 session · Set as default".into(),
-                    _ => format!("{count} sessions · Set as default"),
+                    0 => crate::i18n::tr("Set as default").to_string(),
+                    1 => crate::i18n::tr("1 session · Set as default").to_string(),
+                    _ => crate::i18n::tr_fmt(
+                        "{} sessions · Set as default",
+                        &[&count.to_string()],
+                    ),
                 },
             )
         })
