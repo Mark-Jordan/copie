@@ -306,9 +306,12 @@ impl Panel {
                                         cx.notify();
                                     }))
                                     .child(if summary.remaining > 0 {
-                                        format!("See all changes · {} more", summary.remaining)
+                                        crate::i18n::tr_fmt(
+                                            "See all changes · {} more",
+                                            &[&summary.remaining.to_string()],
+                                        )
                                     } else {
-                                        "See all changes".into()
+                                        crate::i18n::tr("See all changes").into()
                                     }),
                             ),
                         ),
@@ -397,13 +400,13 @@ impl Panel {
                         )
                         .child(self.update_view_button(
                             View::Latest,
-                            "Highlights",
+                            crate::i18n::tr("Highlights"),
                             "updates-latest",
                             cx,
                         ))
                         .child(self.update_view_button(
                             View::History,
-                            "All changes",
+                            crate::i18n::tr("All changes"),
                             "updates-history",
                             cx,
                         ))

@@ -31,16 +31,18 @@ fn show_about(cx: &mut App) {
     let Some(window) = cx.active_window() else {
         return;
     };
-    let detail = format!(
+    let detail = crate::i18n::tr_fmt(
         "pi-gui {}\nRevision {}\n{}",
-        crate::build_info::version(),
-        crate::build_info::revision(),
-        crate::build_info::age(),
+        &[
+            crate::build_info::version(),
+            crate::build_info::revision(),
+            crate::build_info::age(),
+        ],
     );
     let _ = window.update(cx, |_, window, cx| {
         let _response = window.prompt(
             gpui::PromptLevel::Info,
-            "About pi-gui",
+            crate::i18n::tr("About pi-gui"),
             Some(&detail),
             &["OK"],
             cx,
@@ -107,29 +109,36 @@ pub fn init(cx: &mut App) {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Jcode").items([
-            MenuItem::action("About pi-gui", About),
+            MenuItem::action(crate::i18n::tr("About pi-gui"), About),
             MenuItem::separator(),
-            MenuItem::action("New Session", workspace::NewPanel),
-            MenuItem::action("Settings…", OpenSettings),
-            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::action(crate::i18n::tr("New Session"), workspace::NewPanel),
+            MenuItem::action(crate::i18n::tr("Settings…"), OpenSettings),
+            MenuItem::action(crate::i18n::tr("Check for Updates…"), CheckForUpdates),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(
+                crate::i18n::tr("Services"),
+                SystemMenuType::Services,
+            ),
             MenuItem::separator(),
-            MenuItem::action("Hide Jcode", Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action(crate::i18n::tr("Hide Jcode"), Hide),
+            MenuItem::action(crate::i18n::tr("Hide Others"), HideOthers),
+            MenuItem::action(crate::i18n::tr("Show All"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit Jcode", workspace::Quit),
+            MenuItem::action(crate::i18n::tr("Quit Jcode"), workspace::Quit),
         ]),
-        Menu::new("Edit").items([
-            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
-            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+        Menu::new(crate::i18n::tr("Edit")).items([
+            MenuItem::os_action(crate::i18n::tr("Undo"), input::Undo, OsAction::Undo),
+            MenuItem::os_action(crate::i18n::tr("Redo"), input::Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
-            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
-            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::os_action(crate::i18n::tr("Cut"), input::Cut, OsAction::Cut),
+            MenuItem::os_action(crate::i18n::tr("Copy"), input::Copy, OsAction::Copy),
+            MenuItem::os_action(crate::i18n::tr("Paste"), input::Paste, OsAction::Paste),
             MenuItem::separator(),
-            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(
+                crate::i18n::tr("Select All"),
+                input::SelectAll,
+                OsAction::SelectAll,
+            ),
         ]),
     ]
 }

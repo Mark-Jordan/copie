@@ -27,8 +27,8 @@ pub(crate) fn age() -> String {
         .as_secs();
     BUILT_AT
         .parse::<u64>()
-        .map(|built| format!("Built {}", format_age(now.saturating_sub(built))))
-        .unwrap_or_else(|_| "Build time unavailable".into())
+        .map(|built| crate::i18n::tr_fmt("Built {}", &[&format_age(now.saturating_sub(built))]))
+        .unwrap_or_else(|_| crate::i18n::tr("Build time unavailable").into())
 }
 
 pub fn label() -> String {
@@ -116,14 +116,14 @@ impl Render for BuildTooltip {
             .child(format!(
                 "pi-gui · {}",
                 if development() {
-                    "Development build"
+                    crate::i18n::tr("Development build")
                 } else {
-                    "Release build"
+                    crate::i18n::tr("Release build")
                 }
             ))
-            .child(format!("Version: {VERSION}"))
-            .child(format!("Commit: {}", revision()))
-            .child(format!("Build ID: {BUILD_ID}"))
+            .child(crate::i18n::tr_fmt("Version: {}", &[VERSION]))
+            .child(crate::i18n::tr_fmt("Commit: {}", &[&revision()]))
+            .child(crate::i18n::tr_fmt("Build ID: {}", &[BUILD_ID]))
     }
 }
 
