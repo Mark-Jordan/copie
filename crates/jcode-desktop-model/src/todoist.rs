@@ -5,6 +5,7 @@ use reqwest::{
     blocking::{Client, Response},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use serde_json::Value;
 use std::{env, error::Error, fmt, time::Duration};
 
@@ -136,11 +137,24 @@ pub enum TodoistError {
 impl fmt::Display for TodoistError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingToken => write!(f, "TODOIST_API_TOKEN is not set or is empty"),
-            Self::InvalidBaseUrl => write!(f, "invalid Todoist base URL"),
-            Self::Transport(message) => write!(f, "Todoist request failed: {message}"),
-            Self::Api { status, message } => write!(f, "Todoist API returned {status}: {message}"),
-            Self::Decode(message) => write!(f, "invalid Todoist response: {message}"),
+            Self::MissingToken => {
+                write!(f, "{}", tr("TODOIST_API_TOKEN is not set or is empty"))
+            }
+            Self::InvalidBaseUrl => write!(f, "{}", tr("invalid Todoist base URL")),
+            Self::Transport(message) => {
+                write!(f, "{}", tr_fmt("Todoist request failed: {}", &[message]))
+            }
+            Self::Api { status, message } => write!(
+                f,
+                "{}",
+                tr_fmt(
+                    "Todoist API returned {}: {}",
+                    &[&status.to_string(), message],
+                )
+            ),
+            Self::Decode(message) => {
+                write!(f, "{}", tr_fmt("invalid Todoist response: {}", &[message]))
+            }
         }
     }
 }
@@ -345,7 +359,7 @@ fn api_message(body: &str, token: &str) -> String {
         .unwrap_or(body);
     let message = sanitize(message, token);
     if message.is_empty() {
-        "request rejected".into()
+        tr("request rejected").into()
     } else {
         message
     }

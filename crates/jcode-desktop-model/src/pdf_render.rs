@@ -1,6 +1,7 @@
 //! Payload-only PDF previews. Poppler never receives a caller-supplied path.
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use jcode_desktop_i18n::{tr, tr_fmt};
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -131,8 +132,8 @@ impl PdfDocument {
     pub fn render_page(&self, page: usize, longest_edge: u32) -> Result<Vec<u8>> {
         ensure!(
             (1..=self.pages).contains(&page),
-            "PDF page is outside 1..={}",
-            self.pages
+            "{}",
+            tr_fmt("PDF page is outside 1..={}", &[&self.pages.to_string()])
         );
         ensure!(
             (1..=MAX_EDGE).contains(&longest_edge),
@@ -231,16 +232,31 @@ fn run_poppler(
     }
     let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            anyhow::anyhow!("PDF preview requires Poppler ({program}). Linux: install poppler-utils (Debian/Ubuntu) or poppler (Fedora/Arch). macOS: brew install poppler.")
-        } else { anyhow::anyhow!("Could not start PDF renderer {program}: {error}") }
+            anyhow::anyhow!(tr_fmt(
+                concat!(
+                    "PDF preview requires Poppler ({}). Linux: install ",
+                    "poppler-utils (Debian/Ubuntu) or poppler (Fedora/Arch). ",
+                    "macOS: brew install poppler.",
+                ),
+                &[&program],
+            ))
+        } else {
+            anyhow::anyhow!(tr_fmt(
+                "Could not start PDF renderer {}: {}",
+                &[&program, &error.to_string()],
+            ))
+        }
     })?;
     let start = Instant::now();
     let result = (|| -> Result<_> {
         loop {
             ensure!(
                 start.elapsed() < timeout,
-                "PDF renderer {program} timed out after {} seconds",
-                timeout.as_secs()
+                "{}",
+                tr_fmt(
+                    "PDF renderer {} timed out after {} seconds",
+                    &[&program, &timeout.as_secs().to_string()],
+                )
             );
             for (path, limit) in [
                 (Some(stdout_path.as_path()), MAX_DIAGNOSTIC_BYTES),
@@ -285,7 +301,11 @@ fn run_poppler(
         let document_syntax_error = has_document_syntax_error(&diagnostic);
         ensure!(
             status.success() && !document_syntax_error,
-            "PDF renderer {program} rejected the document (corrupt or unsupported PDF)"
+            "{}",
+            tr_fmt(
+                "PDF renderer {} rejected the document (corrupt or unsupported PDF)",
+                &[&program],
+            )
         );
     }
     read_bounded(&stdout_path, MAX_DIAGNOSTIC_BYTES)

@@ -4242,6 +4242,7 @@ dependencies = [
  "base64",
  "form-mermaid",
  "image",
+ "jcode-desktop-i18n",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
