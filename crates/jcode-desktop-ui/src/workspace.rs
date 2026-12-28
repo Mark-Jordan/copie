@@ -66,6 +66,8 @@ mod sidebar_account;
 mod sidebar_edits;
 #[path = "sidebar_gesture.rs"]
 mod sidebar_gesture;
+#[path = "sidebar_hidden.rs"]
+mod sidebar_hidden;
 #[path = "sidebar_projects.rs"]
 mod sidebar_projects;
 #[path = "sidebar_selection.rs"]
@@ -842,6 +844,9 @@ pub struct Workspace {
     sessions: Vec<jcode_sdk::SessionInfo>,
     /// Past rows belong to this window only, never the durable session catalog.
     sidebar_closed_sessions: HashSet<String>,
+    /// Sidebar-only removals, persisted in config so they survive restarts.
+    hidden_sessions: HashSet<String>,
+    hidden_projects: HashSet<String>,
     /// Rebuild missing history once, not on every background catalog poll.
     seed_sidebar_past: bool,
     /// Sessions the shared daemon is running a turn for right now, from its
@@ -1097,6 +1102,7 @@ impl Workspace {
         });
 
         let _ = window;
+        let hidden_sidebar = crate::config::sidebar_hidden();
         let mut workspace = Self {
             window_background: None,
             global_voice: Default::default(),
@@ -1179,6 +1185,16 @@ impl Workspace {
             coach_display_hint: None,
             sessions: Vec::new(),
             sidebar_closed_sessions: HashSet::new(),
+            hidden_sessions: hidden_sidebar
+                .sessions
+                .into_iter()
+                .filter(|id| !id.is_empty())
+                .collect(),
+            hidden_projects: hidden_sidebar
+                .projects
+                .into_iter()
+                .filter(|key| !key.is_empty())
+                .collect(),
             // Normal quit removes the crash checkpoint. A cold launch (also
             // Finder/Sparkle after an update) must not depend on that file.
             seed_sidebar_past: launch_mode == jcode_desktop_api::LaunchMode::Workspace,
@@ -1577,6 +1593,8 @@ impl Workspace {
             coach_display_hint: None,
             sessions: Vec::new(),
             sidebar_closed_sessions: HashSet::new(),
+            hidden_sessions: HashSet::new(),
+            hidden_projects: HashSet::new(),
             seed_sidebar_past: false,
             daemon_running: HashMap::new(),
             pinned_working_dir: None,
@@ -2015,6 +2033,7 @@ impl Workspace {
             self.folder_search = Some(search);
         }
         self.restore_workspace_live_views(cx);
+        self.reveal_open_sidebar_sessions(cx);
     }
 
     fn create_folder_search(&self, cx: &mut Context<Self>) -> Entity<PromptInput> {
@@ -2245,13 +2264,21 @@ impl Workspace {
                 }
             }
             Update::Sessions { sessions } => {
+                self.reveal_open_sidebar_sessions(cx);
                 if self.seed_sidebar_past {
                     let open = self
                         .slots
                         .iter()
-                        .map(|slot| slot.panel.read(cx).session_id.as_str())
+                        .map(|slot| slot.panel.read(cx).session_id.clone())
                         .collect::<HashSet<_>>();
-                    let recent = sidebar_past_seed(&sessions, &open);
+                    let mut visible = Vec::with_capacity(sessions.len());
+                    for session in &sessions {
+                        if !self.sidebar_session_hidden(session) {
+                            visible.push(session.clone());
+                        }
+                    }
+                    let open = open.iter().map(String::as_str).collect::<HashSet<_>>();
+                    let recent = sidebar_past_seed(&visible, &open);
                     // Empty, connected-only and placeholder catalogs can all
                     // arrive before the saved sessions. Keep waiting for them.
                     if !recent.is_empty() {
@@ -2297,6 +2324,7 @@ impl Workspace {
                         break;
                     }
                 }
+                self.reveal_open_sidebar_sessions(cx);
                 self.sessions = sessions;
                 // Composer examples come from todos left in closed sessions.
                 // Reading every todo file belongs off the UI thread, and unit
@@ -2376,6 +2404,7 @@ impl Workspace {
                             session_id: session.session_id,
                         });
                     }
+                    self.reveal_open_sidebar_sessions(cx);
                     return true;
                 }
                 // A brand-new panel is only a local draft until its first prompt.
@@ -2678,6 +2707,7 @@ impl Workspace {
     /// mirroring niri's "new column opens right of the focused column".
     /// Returns the index of the new slot.
     fn open_session(&mut self, session: jcode_sdk::SessionInfo, cx: &mut Context<Self>) -> usize {
+        self.reveal_sidebar_session(&session);
         let width_fraction = spawned_panel_width(
             self.row_indices(self.active_row)
                 .filter(|&index| !self.slots[index].closing)
@@ -2767,6 +2797,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal_sidebar_session(&session);
         let index = self
             .slots
             .iter()
@@ -5796,6 +5827,14 @@ impl Workspace {
                 });
             }
         }
+        let hidden_sessions = self.hidden_sessions.clone();
+        let hidden_projects = self.hidden_projects.clone();
+        // Open panels always stay visible, even if a stale snapshot restored
+        // one whose row was hidden earlier.
+        catalog.retain(|session| {
+            !hidden_sessions.contains(&session.session_id)
+                || open_marks.contains_key(&session.session_id)
+        });
         // Past contains the startup history and sessions closed in this
         // window. Later polls must not import unrelated sessions.
         catalog.retain(|session| {
@@ -5891,6 +5930,9 @@ impl Workspace {
             // open_marks contains exactly the non-closing local panel ids.
             let open = open_marks.contains_key(&session.session_id);
             let (project, subdirectory) = self.sidebar_projects.project(&session);
+            if hidden_projects.contains(&project.key) && !open {
+                continue;
+            }
             let checkout = self.sidebar_projects.checkout(&session);
             let index = match group_indices.get(&project.key).copied() {
                 Some(index) => index,
@@ -6225,6 +6267,7 @@ impl Workspace {
                             let (agent_total, agent_working) = row.agents;
                             let under_checkout = checkout_rows[row.project];
                             let close_id = session.session_id.clone();
+                            let delete_id = session.session_id.clone();
                             let pin_id = session.session_id.clone();
                             let pinned = session.saved;
                             let release_id = session.session_id.clone();
@@ -6408,6 +6451,40 @@ impl Workspace {
                                                             this.set_session_pinned(&pin_id, !pinned, cx);
                                                         })),
                                                 )
+                                                // Removing a row is presentation-only: the
+                                                // transcript stays on disk and can be
+                                                // reopened from the resume picker.
+                                                .when(hovered, |row| row.child(
+                                                    div()
+                                                        .id(("sidebar-delete", sidebar_index))
+                                                        .debug_selector(move || format!("sidebar-delete-{sidebar_index}"))
+                                                        .flex_none()
+                                                        .size(px(18.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .rounded_full()
+                                                        .cursor_pointer()
+                                                        .hover(|el| el.bg(Theme::global().TOOL_BG))
+                                                        .tooltip(|_, cx| {
+                                                            cx.new(|_| remotes::HeaderTooltip(
+                                                                "Remove session from sidebar (transcript stays on disk)".into(),
+                                                            ))
+                                                            .into()
+                                                        })
+                                                        .child(
+                                                            gpui::svg()
+                                                                .data(sidebar_worktrees::TRASH_ICON)
+                                                                .size(px(11.0))
+                                                                .text_color(Theme::global().TEXT_DIM),
+                                                        )
+                                                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                                            window.prevent_default();
+                                                            cx.stop_propagation();
+                                                            this.sidebar_gesture = None;
+                                                            this.delete_sidebar_sessions(vec![delete_id.clone()], window, cx);
+                                                        })),
+                                                ))
                                                 // Last child: the hover close sits at the row's far right.
                                                 .when(is_open && hovered, |row| row.child(
                                                     div().id(("sidebar-close", sidebar_index))

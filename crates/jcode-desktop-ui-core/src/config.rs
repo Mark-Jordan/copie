@@ -98,6 +98,17 @@ pub struct WorkspaceConfig {
     pub show_account_email: bool,
     /// Settle horizontal strip scrolling onto the nearest panel edge.
     pub snap_scroll: bool,
+    /// Sidebar rows the user removed from view. This is presentation state:
+    /// transcripts and project folders stay on disk and can be re-added.
+    pub hidden_sidebar: HiddenSidebarConfig,
+}
+
+/// Sidebar-only removals. Empty by default so existing configs upgrade cleanly.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct HiddenSidebarConfig {
+    pub sessions: Vec<String>,
+    pub projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -151,6 +162,7 @@ impl Default for WorkspaceConfig {
             session_refresh_seconds: 60,
             show_account_email: false,
             snap_scroll: true,
+            hidden_sidebar: HiddenSidebarConfig::default(),
         }
     }
 }
@@ -178,6 +190,18 @@ impl DesktopConfig {
             .as_deref()
             .and_then(|host| jcode_desktop_harness::remote_targets::validate_host(host).ok());
         self.workspace.remote_hosts = normalized_remote_hosts(&self.workspace.remote_hosts);
+        self.workspace
+            .hidden_sidebar
+            .sessions
+            .retain(|id| !id.is_empty());
+        self.workspace.hidden_sidebar.sessions.sort();
+        self.workspace.hidden_sidebar.sessions.dedup();
+        self.workspace
+            .hidden_sidebar
+            .projects
+            .retain(|key| !key.is_empty());
+        self.workspace.hidden_sidebar.projects.sort();
+        self.workspace.hidden_sidebar.projects.dedup();
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.clamp(100, 1_000_000);
         self
     }
@@ -584,6 +608,55 @@ fn persist_remote_hosts_at(
         standalone,
         "workspace",
         "remote_hosts",
+        &value.to_string(),
+    )
+}
+
+/// Sidebar rows removed by the user. This is intentionally read on its own
+/// instead of through `get()` so a malformed unrelated section cannot make a
+/// previously hidden row reappear.
+pub fn sidebar_hidden() -> HiddenSidebarConfig {
+    if cfg!(any(test, feature = "test-support"))
+        && std::env::var_os("JCODE_DESKTOP_CONFIG").is_none()
+    {
+        return HiddenSidebarConfig::default();
+    }
+    sidebar_hidden_at(&path())
+}
+
+fn sidebar_hidden_at(path: &std::path::Path) -> HiddenSidebarConfig {
+    match fs::read_to_string(path) {
+        Ok(text) => parse(&text, true)
+            .map(|config| config.normalize().workspace.hidden_sidebar)
+            .unwrap_or_default(),
+        Err(_) => HiddenSidebarConfig::default(),
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn persist_sidebar_hidden(hidden: &HiddenSidebarConfig) -> std::io::Result<()> {
+    persist_sidebar_hidden_at(&path(), true, hidden)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn persist_sidebar_hidden(_hidden: &HiddenSidebarConfig) -> std::io::Result<()> {
+    // UI tests must not write the developer's real config; disk behavior is
+    // covered by persist_sidebar_hidden_at against a temporary directory.
+    Ok(())
+}
+
+fn persist_sidebar_hidden_at(
+    path: &std::path::Path,
+    standalone: bool,
+    hidden: &HiddenSidebarConfig,
+) -> std::io::Result<()> {
+    let value = toml::Value::try_from(hidden)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    persist_value_at(
+        path,
+        standalone,
+        "workspace",
+        "hidden_sidebar",
         &value.to_string(),
     )
 }
@@ -1235,6 +1308,62 @@ mod tests {
         assert_eq!(
             parse(&text, false).unwrap().appearance.layout_mode,
             LayoutMode::FolderTabs
+        );
+    }
+
+    #[test]
+    fn hidden_sidebar_round_trips_and_keeps_other_workspace_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "pinned_working_dir = \"/tmp/project\"\n").unwrap();
+        let hidden = HiddenSidebarConfig {
+            sessions: vec!["session-a".into(), "session-b".into()],
+            projects: vec!["/tmp/project".into(), r"C:\Users\example\project".into()],
+        };
+
+        persist_sidebar_hidden_at(&path, true, &hidden).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("pinned_working_dir = \"/tmp/project\""));
+        assert_eq!(text.matches("hidden_sidebar =").count(), 1);
+        assert_eq!(parse(&text, true).unwrap().workspace.hidden_sidebar, hidden);
+        assert_eq!(sidebar_hidden_at(&path), hidden);
+
+        let cleared = HiddenSidebarConfig::default();
+        persist_sidebar_hidden_at(&path, true, &cleared).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("hidden_sidebar =").count(), 1);
+        assert_eq!(parse(&text, true).unwrap().workspace.hidden_sidebar, cleared);
+    }
+
+    #[test]
+    fn hidden_sidebar_defaults_for_legacy_configs_and_normalizes_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "pinned_working_dir = \"/tmp/project\"\n").unwrap();
+        assert_eq!(sidebar_hidden_at(&path), HiddenSidebarConfig::default());
+        fs::write(
+            &path,
+            "[workspace]\nhidden_sidebar = { sessions = [\"\"], projects = [\"\", \"/a\"] }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            sidebar_hidden_at(&path),
+            HiddenSidebarConfig {
+                sessions: Vec::new(),
+                projects: vec!["/a".into()],
+            }
+        );
+
+        let mut config = DesktopConfig::default();
+        config.workspace.hidden_sidebar = HiddenSidebarConfig {
+            sessions: vec!["b".into(), "".into(), "a".into(), "b".into()],
+            projects: vec!["/z".into(), "/a".into(), "/z".into()],
+        };
+        let normalized = config.normalize();
+        assert_eq!(normalized.workspace.hidden_sidebar.sessions, vec!["a", "b"]);
+        assert_eq!(
+            normalized.workspace.hidden_sidebar.projects,
+            vec!["/a", "/z"]
         );
     }
 }

@@ -148,6 +148,23 @@ impl State {
             subdirectory,
         )
     }
+
+    /// Project key for a session id and working directory that may not be in
+    /// the session catalog yet, such as a draft panel. Labels and checkouts are
+    /// not computed because callers only need the stable grouping key.
+    pub(super) fn key_for(&mut self, session_id: &str, directory: Option<&str>) -> String {
+        let directory = directory.map(str::trim).filter(|dir| !dir.is_empty());
+        if let Some(host) = harness::remote_host(session_id) {
+            return format!("ssh://{host}{}", directory.unwrap_or_default());
+        }
+        let Some(directory) = directory else {
+            return OTHER.into();
+        };
+        self.root(directory)
+            .unwrap_or_else(|| PathBuf::from(directory))
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn path_label(path: &str) -> String {
@@ -327,7 +344,7 @@ impl Workspace {
                     .child(count.to_string()),
             )
             // Actions overlay the row end on hover instead of reserving width.
-            .when(git || local.is_some(), |el| {
+            .when(git || local.is_some() || project.key != OTHER, |el| {
                 let mut actions = sidebar_worktrees::hover_actions(group, 24.0);
                 if git {
                     let directory = local.clone().unwrap_or_default();
@@ -367,6 +384,26 @@ impl Workspace {
                                 this.sidebar_projects.collapsed.insert(key.clone(), false);
                                 this.focus_pending = true;
                                 this.open_local_draft(Some(directory.clone()), cx);
+                            }),
+                        ),
+                    );
+                }
+                if project.key != OTHER {
+                    let key = project.key.clone();
+                    actions = actions.child(
+                        sidebar_worktrees::header_action(
+                            format!("sidebar-project-delete-{index}").into(),
+                            "Remove project from the sidebar (files stay on disk)",
+                            sidebar_worktrees::icon(sidebar_worktrees::TRASH_ICON, 11.0),
+                            true,
+                            group,
+                        )
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                this.delete_sidebar_project(key.clone(), window, cx);
                             }),
                         ),
                     );
