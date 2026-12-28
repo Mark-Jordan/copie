@@ -110,9 +110,11 @@ finishes.
 Audio never leaves the computer: recording uses the local microphone and the
 model runs through the local `sherpa-onnx` streaming engine, which pi-gui keeps
 warm as a helper process (stopped on quit or when voice input is turned off).
-For the default streaming model the transcript appears in the composer above the
-input while you speak (`Listening…` then `Transcribing…`); the other models
-still transcribe the finished recording in one shot. The Jcode Nari cloud voice,
+For the default streaming model the words stream into the composer itself while
+you speak (`Listening…` then `Transcribing…`); the other models transcribe the
+finished recording in one shot. Dictation is inserted into the draft for editing
+and is never sent automatically: canceling, an empty transcript or a failed
+attempt restores the draft you had before. The Jcode Nari cloud voice,
 account, cloud, applet, onboarding, changelog and self-dev surfaces were
 removed from the UI.
 

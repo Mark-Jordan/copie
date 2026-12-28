@@ -909,7 +909,11 @@ mod tests {
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("voice-overlay").is_none());
         panel.read_with(vcx, |panel, cx| {
-            assert_eq!(panel.input.read(cx).content.as_ref(), "Keep my draft");
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "Keep my draft\nFinal words.",
+                "dictation waits in the composer for editing"
+            );
         });
     }
 

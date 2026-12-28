@@ -77,6 +77,10 @@ pub(super) struct VoiceState {
     global_capture: bool,
     recording: Option<LocalRecording>,
     live_transcript: String,
+    /// Composer text before this dictation attempt started. While speaking, the
+    /// live transcript is previewed inside the composer on top of this draft; a
+    /// canceled or failed attempt restores it unchanged.
+    dictation_base: Option<String>,
     levels: [f32; 24],
     canceled: Arc<AtomicBool>,
     started: Option<Instant>,
@@ -363,8 +367,31 @@ impl Panel {
             self.voice
                 .log_end(normal, &format!("canceled: {reason}"), None);
         }
+        self.restore_voice_draft(cx);
         self.reset_voice_attempt();
         cx.notify();
+    }
+
+    /// Roll the composer back to what the user had before dictation started.
+    fn restore_voice_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(base) = self.voice.dictation_base.take() {
+            self.input
+                .update(cx, |input, cx| input.set_content(base, cx));
+        }
+    }
+
+    /// Show the live transcript in the composer itself, after any typed draft.
+    fn preview_voice_dictation(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(base) = self.voice.dictation_base.clone() else {
+            return;
+        };
+        let mut draft = base;
+        if !draft.is_empty() && !draft.ends_with('\n') {
+            draft.push('\n');
+        }
+        draft.push_str(text.trim());
+        self.input
+            .update(cx, |input, cx| input.set_content(draft, cx));
     }
 
     fn reset_voice_attempt(&mut self) {
@@ -401,6 +428,11 @@ impl Panel {
         }
         jcode_voice::timing::begin();
         self.prepare_voice_attempt(hold_capture);
+        if !self.voice.global_capture {
+            // Remember what the user had typed so the live transcript can be
+            // previewed in the composer and rolled back on cancel.
+            self.voice.dictation_base = Some(self.input.read(cx).snapshot().content);
+        }
         // Starting is nonblocking: the microphone opens and the provider
         // handshake runs in the background while PCM buffers. The press is
         // the start of recording, so the UI shows Listening immediately.
@@ -556,9 +588,10 @@ impl Panel {
         match event {
             NariEvent::Started => {}
             NariEvent::Transcript(text) => {
-                // This separate preview can be revised without replacing anything the
-                // user types. Only Finished inserts one undoable edit into the draft.
-                self.voice.live_transcript = text;
+                // Dictation previews inside the composer so the words appear
+                // where they will end up; the typed draft stays as the base.
+                self.voice.live_transcript = text.clone();
+                self.preview_voice_dictation(&text, cx);
                 cx.notify();
             }
             NariEvent::Finished(result) => self.finish_voice(result, cx),
@@ -638,8 +671,14 @@ impl Panel {
                 });
                 self.voice.error = None;
             }
-            Ok(_) => self.voice.error = Some("No speech was detected. Try recording again.".into()),
-            Err(error) => self.voice.error = Some(error.to_string()),
+            Ok(_) => {
+                self.restore_voice_draft(cx);
+                self.voice.error = Some("No speech was detected. Try recording again.".into());
+            }
+            Err(error) => {
+                self.restore_voice_draft(cx);
+                self.voice.error = Some(error.to_string());
+            }
         }
         if self.voice.global_capture {
             if let Some(error) = &self.voice.error {
@@ -687,6 +726,21 @@ impl Panel {
         }
     }
 
+    /// pi-gui dictation lands in the composer as one undoable edit, so the user
+    /// can adjust the wording before pressing Enter. It is never auto-sent.
+    fn insert_voice_dictation(&mut self, text: String, cx: &mut Context<Self>) {
+        self.voice.phase = Phase::Idle;
+        self.voice.error = None;
+        self.voice.trace = None;
+        self.voice.live_transcript.clear();
+        // Drop the live preview first so the insert sits on the original draft.
+        self.restore_voice_draft(cx);
+        self.input
+            .update(cx, |input, cx| input.append_dictation(&text, cx));
+        jcode_voice::timing::mark("ui inserted transcript");
+        cx.notify();
+    }
+
     /// Send only this utterance, never text or attachments already in the
     /// composer. Sent ASAP like Enter: an active turn is steered.
     fn send_voice_directly(&mut self, text: String, cx: &mut Context<Self>) {
@@ -710,7 +764,13 @@ impl Panel {
 
     fn route_voice(&mut self, text: String, audio: Option<Duration>, cx: &mut Context<Self>) {
         if !JEV_ROUTING {
-            self.send_voice_directly(text, cx);
+            if self.voice.global_capture {
+                // The OS pill speaks for another window, so it still delivers
+                // the utterance itself instead of editing a hidden composer.
+                self.send_voice_directly(text, cx);
+            } else {
+                self.insert_voice_dictation(text, cx);
+            }
             return;
         }
         self.voice.phase = Phase::Routing;
@@ -864,7 +924,13 @@ impl Panel {
             Phase::Routing => "Jev routing…",
             _ => return None,
         };
-        let live = self.voice.live_transcript.trim().to_string();
+        // Dictation previews its words inside the composer, so the pill only
+        // carries live text for captures that render somewhere else.
+        let live = if self.voice.dictation_base.is_some() {
+            String::new()
+        } else {
+            self.voice.live_transcript.trim().to_string()
+        };
         // Nothing to preview until the engine has produced words, except while
         // listening where the label alone confirms capture is running.
         if live.is_empty() && self.voice.phase != Phase::Recording {
@@ -1313,7 +1379,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn voice_hold_routes_final_transcription_without_touching_typed_draft(
+    fn voice_hold_inserts_final_transcription_into_the_composer(
         cx: &mut gpui::TestAppContext,
     ) {
         let panel = cx.new(|cx| Panel::new_preview(PreviewState::Empty, cx));
@@ -1324,22 +1390,28 @@ mod tests {
             panel
                 .input
                 .update(cx, |input, cx| input.set_content("typed draft".into(), cx));
+            panel.voice.dictation_base = Some("typed draft".into());
             panel.apply_voice_event(NariEvent::Transcript("fix the bug".into()), cx);
-            assert_eq!(panel.input.read(cx).content.as_ref(), "typed draft");
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "typed draft\nfix the bug"
+            );
             assert!(panel.voice.phase == Phase::Recording);
             panel.apply_voice_event(NariEvent::Finished(Ok("fix the bug".into())), cx);
-            // Jev routing is off: the utterance is sent straight to the agent.
+            // Jev routing is off: dictation stays in the composer for editing.
             assert!(panel.voice.phase == Phase::Idle);
             assert!(!panel.voice.hold_capture);
-            assert_eq!(panel.input.read(cx).content.as_ref(), "typed draft");
-            assert!(
-                panel.voice.decision.is_none(),
-                "the transcript shows the send"
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "typed draft\nfix the bug"
             );
             assert!(
-                panel.items.iter().any(
-                    |item| matches!(item, Item::User(text) if text == &tag::wrap("fix the bug"))
-                )
+                panel.voice.decision.is_none(),
+                "dictation is not sent, so nothing is announced as sent"
+            );
+            assert!(
+                !panel.items.iter().any(|item| matches!(item, Item::User(_))),
+                "the utterance must never be sent automatically"
             );
             assert!(panel.voice.live_transcript.is_empty());
             assert!(!panel.voice_active());
@@ -1472,7 +1544,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn voice_streaming_revisions_preserve_typed_draft_and_stay_out_of_snapshots(
+    fn voice_streaming_revisions_preview_in_the_composer_then_insert_once(
         cx: &mut gpui::TestAppContext,
     ) {
         let panel = cx.new(|cx| Panel::new_preview(PreviewState::Empty, cx));
@@ -1481,18 +1553,32 @@ mod tests {
             panel
                 .input
                 .update(cx, |input, cx| input.set_content("typed draft".into(), cx));
+            panel.voice.dictation_base = Some("typed draft".into());
             panel.apply_voice_event(NariEvent::Transcript("hello wor".into()), cx);
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "typed draft\nhello wor",
+                "live text appears inside the composer as it streams"
+            );
             panel.apply_voice_event(NariEvent::Transcript("Hello world.".into()), cx);
             assert_eq!(panel.voice.live_transcript, "Hello world.");
-            assert_eq!(panel.input.read(cx).content.as_ref(), "typed draft");
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "typed draft\nHello world.",
+                "each revision replaces the previous preview"
+            );
             let snapshot = serde_json::to_string(&panel.snapshot(cx)).unwrap();
-            assert!(!snapshot.contains("Hello world"));
             assert!(!snapshot.contains("live_transcript"));
             let before = panel.items.len();
             panel.apply_voice_event(NariEvent::Finished(Ok("Hello world.".into())), cx);
-            assert_eq!(panel.input.read(cx).content.as_ref(), "typed draft");
-            assert_eq!(panel.items.len(), before + 1, "sent exactly once");
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "typed draft\nHello world.",
+                "the final transcript stays in the composer for editing"
+            );
+            assert_eq!(panel.items.len(), before, "dictation never sends on its own");
             assert!(panel.voice.live_transcript.is_empty());
+            assert!(panel.voice.dictation_base.is_none());
             assert!(!panel.voice_active());
         });
     }
@@ -1545,7 +1631,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn voice_meter_renders_without_streaming_into_composer(cx: &mut gpui::TestAppContext) {
+    fn voice_meter_renders_in_the_overlay_without_touching_the_composer(cx: &mut gpui::TestAppContext) {
         let (panel, vcx) = cx.add_window_view(|_, cx| Panel::new_preview(PreviewState::Empty, cx));
         panel.update(vcx, |panel, cx| {
             panel.voice.phase = Phase::Recording;
@@ -1730,7 +1816,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn voice_sends_transcript_without_touching_draft(cx: &mut gpui::TestAppContext) {
+    fn voice_inserts_transcript_into_the_composer_without_sending(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let panel = cx.new(|cx| {
             Panel::new(
                 "voice-test".into(),
@@ -1749,22 +1837,47 @@ mod tests {
             panel.finish_voice(Ok("  dictated words  ".into()), cx);
             assert_eq!(
                 panel.input.read(cx).snapshot().content,
-                "Typed while transcribing"
+                "Typed while transcribing\ndictated words",
+                "the trimmed utterance is inserted below the typed draft"
             );
-            assert!(
-                panel.items.iter().skip(items).any(
-                    |item| matches!(item, Item::User(text) if text == &tag::wrap("dictated words"))
-                ),
-                "voice sends only the trimmed utterance"
+            assert_eq!(
+                panel.items.len(),
+                items,
+                "dictation waits in the composer until the user sends it"
             );
             let items = panel.items.len();
             panel.finish_voice(Err(VoiceError::Network), cx);
             assert_eq!(
                 panel.input.read(cx).snapshot().content,
-                "Typed while transcribing"
+                "Typed while transcribing\ndictated words",
+                "a failed attempt leaves the composer untouched"
             );
             assert_eq!(panel.items.len(), items);
             assert!(panel.voice.error.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn voice_failure_restores_the_pre_dictation_draft(cx: &mut gpui::TestAppContext) {
+        let panel = cx.new(|cx| Panel::new_preview(PreviewState::Empty, cx));
+        panel.update(cx, |panel, cx| {
+            panel.voice.phase = Phase::Recording;
+            panel
+                .input
+                .update(cx, |input, cx| input.set_content("my draft".into(), cx));
+            panel.voice.dictation_base = Some("my draft".into());
+            panel.apply_voice_event(NariEvent::Transcript("half a sentence".into()), cx);
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "my draft\nhalf a sentence"
+            );
+            panel.apply_voice_event(NariEvent::Finished(Err(VoiceError::CaptureFailed)), cx);
+            assert_eq!(
+                panel.input.read(cx).content.as_ref(),
+                "my draft",
+                "the live preview is rolled back when nothing was transcribed"
+            );
+            assert!(panel.voice.dictation_base.is_none());
         });
     }
 
