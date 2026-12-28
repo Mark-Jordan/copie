@@ -165,9 +165,15 @@ impl UsageReport {
             .find(|(key, _)| key == USAGE_ERROR_KEY)?;
         let lower = error.to_ascii_lowercase();
         Some(if lower.contains("429") || lower.contains("rate limit") {
-            "the provider's usage endpoint is rate limiting requests. Jcode will retry automatically".into()
+            jcode_desktop_i18n::tr(
+                "the provider's usage endpoint is rate limiting requests. Jcode will retry automatically",
+            )
+            .into()
         } else if lower.contains("expired") || lower.contains("401") {
-            "the login needs to be refreshed. Sign in again from Accounts".into()
+            jcode_desktop_i18n::tr(
+                "the login needs to be refreshed. Sign in again from Accounts",
+            )
+            .into()
         } else {
             error
                 .lines()
@@ -222,7 +228,7 @@ impl Account {
     }
 
     pub fn status_label(&self) -> &'static str {
-        match self.status.as_str() {
+        jcode_desktop_i18n::tr(match self.status.as_str() {
             "available" if matches!(self.auth_kind.as_str(), "OAuth" | "device code") => {
                 "Signed in"
             }
@@ -233,7 +239,7 @@ impl Account {
             }
             "not_configured" => "Not configured",
             _ => "Status unknown",
-        }
+        })
     }
 
     /// Resets this account can offer, one per login, in report order.
