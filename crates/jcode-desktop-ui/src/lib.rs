@@ -156,7 +156,6 @@ pub fn bind_workspace_keys(cx: &mut App) {
     }
     terminal::bind_keys(cx);
     panel::voice::bind_keys(cx);
-    panel::jarvis::bind_keys(cx);
     panel::shortcuts::bind_keys(cx);
     cx.bind_keys([
         // Canonical Jcode TUI workspace bindings. On niri these are normally
@@ -193,9 +192,6 @@ pub fn bind_workspace_keys(cx: &mut App) {
         KeyBinding::new("super-n", NewPanel, None),
         KeyBinding::new("super-space", ForkPanel, None),
         KeyBinding::new("super-t", NewTerminal, None),
-        KeyBinding::new("super-shift-g", OpenGmail, None),
-        KeyBinding::new("super-shift-d", OpenTodoist, None),
-        KeyBinding::new("super-shift-a", OpenOrchestration, None),
         // Enter and ; use the configured fixed favorite. ' explicitly uses
         // home. Super+T remains the terminal shortcut.
         #[cfg(not(target_os = "macos"))]
@@ -231,7 +227,6 @@ pub fn bind_workspace_keys(cx: &mut App) {
         KeyBinding::new("super-/", ToggleHints, None),
         KeyBinding::new("f1", ToggleHints, None),
         KeyBinding::new("f2", workspace::RenameSession, None),
-        KeyBinding::new("alt-9", workspace::ToggleOnboardingSimulator, None),
         KeyBinding::new("super-shift-s", ToggleShowcase, None),
         KeyBinding::new("super-shift-t", CycleTheme, None),
         KeyBinding::new("alt-r", workspace::OpenResume, None),
@@ -271,10 +266,7 @@ pub fn bind_workspace_keys(cx: &mut App) {
         // `super-t` binding above. Binding it to NewPanel here shadowed that
         // binding, so macOS opened a session panel instead of a terminal.
         KeyBinding::new("cmd-t", NewTerminal, None),
-        KeyBinding::new("cmd-shift-g", OpenGmail, None),
         KeyBinding::new("cmd-shift-t", CycleTheme, None),
-        KeyBinding::new("cmd-shift-d", OpenTodoist, None),
-        KeyBinding::new("cmd-shift-a", OpenOrchestration, None),
         KeyBinding::new("cmd-enter", NewPanelInPinnedDirectory, None),
         KeyBinding::new("cmd-;", NewPanelInPinnedDirectory, None),
         KeyBinding::new("cmd-'", NewPanel, None),
@@ -386,25 +378,12 @@ unsafe extern "C-unwind" fn activate(
             window.replace_root(app, |window, cx| Workspace::new(window, cx, host, snapshot));
         workspace.update(app, |workspace, cx| {
             workspace.restore_focus(window, cx);
-            // pi-gui has no jcode-desktop release notes; a fresh launch opens
-            // straight into the startup draft instead of that panel.
-            let changelog_enabled = false;
-            if changelog_enabled && changelog::should_open(snapshot_len != 0) {
-                if restored_workspace {
-                    // Restoring from disk or a hot reload must never move the user. Offer the notes
-                    // beside the restored layout instead of jumping to them.
-                    workspace.open_changelog_in_background(cx);
-                } else {
-                    workspace.open_changelog(&workspace::OpenChangelog, window, cx);
-                }
-            }
         });
         // Workspace construction installs composer bindings. Native Edit menu
         // key equivalents must be generated from that complete keymap.
         application_menu::init(app);
         workspace::recovery::install(&workspace, window, app);
         workspace::restart::install(&workspace, window, app);
-        workspace::applets::install(&workspace, window, app);
         // The host activates explicit launches/reopens. A background startup
         // rebuild must not steal OS focus if the user switched applications.
     }));

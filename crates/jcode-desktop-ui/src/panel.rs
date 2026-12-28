@@ -1848,61 +1848,6 @@ impl Panel {
                             _window.dispatch_action(Box::new(crate::ui_actions::OpenResume), app);
                             return;
                         }
-                        // First-run launch is local, including before a session connects.
-                        if images.is_empty() && content.trim() == "/applets" {
-                            _window.dispatch_action(
-                                Box::new(crate::ui_actions::OpenAppletShowcase),
-                                app,
-                            );
-                            return;
-                        }
-                        if images.is_empty()
-                            && matches!(content.trim(), "/onboarding-sim" | "/onboarding-preview")
-                        {
-                            _window.dispatch_action(
-                                Box::new(crate::ui_actions::ToggleOnboardingSimulator),
-                                app,
-                            );
-                            return;
-                        }
-                        if images.is_empty()
-                            && (crate::commands::is_accounts_command(&content)
-                                || content.trim() == "/subscribe")
-                            && let Some(panel) = weak.upgrade()
-                        {
-                            _window.dispatch_action(
-                                Box::new(crate::ui_actions::OpenAccounts {
-                                    source: panel.entity_id(),
-                                    login_command: None,
-                                }),
-                                app,
-                            );
-                            return;
-                        }
-                        // Usage resets open Desktop's review dialog. The daemon
-                        // never sees the command, and nothing is spent until the
-                        // dialog's confirm button.
-                        if images.is_empty()
-                            && let Some(command) = crate::commands::reset_command(&content)
-                        {
-                            let provider = match command {
-                                crate::commands::ResetCommand::OpenAi => {
-                                    crate::accounts::ResetProvider::OpenAi
-                                }
-                                crate::commands::ResetCommand::Claude => {
-                                    crate::accounts::ResetProvider::Claude
-                                }
-                                crate::commands::ResetCommand::Current => weak
-                                    .upgrade()
-                                    .map(|panel| reset_provider_for(panel.read(app)))
-                                    .unwrap_or(crate::accounts::ResetProvider::OpenAi),
-                            };
-                            _window.dispatch_action(
-                                Box::new(crate::ui_actions::OpenUsageReset { provider }),
-                                app,
-                            );
-                            return;
-                        }
                         // A draft has no runtime identity yet. The editor
                         // retains slash commands while ordinary prompts queue.
                         if let Some(panel) = weak.upgrade()
@@ -1913,38 +1858,7 @@ impl Panel {
                             });
                             return;
                         }
-                        if images.is_empty() && content.trim() == "/changelog" {
-                            _window
-                                .dispatch_action(Box::new(crate::ui_actions::OpenChangelog), app);
-                            return;
-                        }
-                        if images.is_empty()
-                            && content.trim() == "/publish"
-                            && let Some(panel) = weak.upgrade()
-                            && panel.read(app).publish_checkout().is_some()
-                        {
-                            _window.dispatch_action(
-                                Box::new(crate::ui_actions::PublishDesktop {
-                                    source: panel.entity_id(),
-                                }),
-                                app,
-                            );
-                        }
                         if let Some(panel) = weak.upgrade() {
-                            // Login owns a separate, transient panel just like the
-                            // Accounts footer. Never cover the source conversation.
-                            if images.is_empty()
-                                && content.split_whitespace().next() == Some("/login")
-                            {
-                                _window.dispatch_action(
-                                    Box::new(crate::ui_actions::OpenAccounts {
-                                        source: panel.entity_id(),
-                                        login_command: Some(content),
-                                    }),
-                                    app,
-                                );
-                                return;
-                            }
                             panel.update(app, |this, cx| {
                                 if this.preview_state.is_some() {
                                     this.handle_preview_command(&content, cx);
@@ -2122,9 +2036,6 @@ impl Panel {
             self.submit_or_queue(prompt, Vec::new(), true, cx);
             return true;
         }
-        if self.login_command(trimmed, cx) {
-            return true;
-        }
         if let Some(command) = queue::parse_poke_command(trimmed) {
             match command {
                 Ok(command) => self.handle_poke_command(command, cx),
@@ -2293,28 +2204,6 @@ impl Panel {
                     "Make interactive, logical commits for the current uncommitted work. Inspect git state first, group related changes into coherent commits, preserve unrelated work, validate appropriately, and report the commits created plus remaining changes.",
                     cx,
                 ),
-                "/publish" => {
-                    let item = match self.publish_checkout() {
-                        Some(_) => Item::Assistant(
-                            "Opened the publish tracker. Commit, push, release, and publish progress appears in its panel.".into(),
-                        ),
-                        None => Item::Error(
-                            "`/publish` is only available in Jcode Desktop self-development sessions.".into(),
-                        ),
-                    };
-                    self.items.push(item);
-                }
-                "/restart-all" | "/restart-all desktop" => {
-                    let restart_server = trimmed == "/restart-all";
-                    self.items.push(match crate::restart_spawn::spawn_worker(restart_server) {
-                        Ok(()) => Item::Assistant(if restart_server {
-                            "Restarting the Jcode server and every Desktop window. Windows, sessions, drafts, and layout come back in a few seconds.".into()
-                        } else {
-                            "Restarting every Desktop window. Windows, sessions, drafts, and layout come back in a few seconds.".into()
-                        }),
-                        Err(error) => Item::Error(format!("Could not start the restart: {error}")),
-                    });
-                }
                 "/commit-push" | "/commit-and-push" => self.submit_command_prompt(
                     "Make logical commits for the current uncommitted work, preserving unrelated work and validating appropriately. Then push to the tracking branch without force-pushing, and report the commits and push result.",
                     cx,

@@ -6617,7 +6617,6 @@ impl Workspace {
                                                 )
                                                 .child("chat"),
                                         )
-                                        .child(self.render_tutorial_tab(cx))
                                         .child(
                                             div()
                                                 .id("sidebar-files-tab")
@@ -6668,126 +6667,6 @@ impl Workspace {
                                             "settings",
                                             cx,
                                         ))
-                                        .child(
-                                            div()
-                                                .id("sidebar-orchestration")
-                                                .debug_selector(|| "sidebar-orchestration".into())
-                                                .flex_none()
-                                                .border_1()
-                                                .border_color(Theme::global().PANEL_BORDER)
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_t_md()
-                                                .h(px(30.0))
-                                                .flex()
-                                                .items_center()
-                                                .cursor_pointer()
-                                                .text_size(px(11.0))
-                                                .text_color(Theme::global().TEXT_DIM)
-                                                .hover(|el| {
-                                                    el.bg(Theme::global().HEADER_BG)
-                                                        .text_color(Theme::global().TEXT)
-                                                })
-                                                .on_mouse_down(
-                                                    gpui::MouseButton::Left,
-                                                    cx.listener(|this, _, window, cx| {
-                                                        this.open_orchestration(
-                                                            &OpenOrchestration,
-                                                            window,
-                                                            cx,
-                                                        )
-                                                    }),
-                                                )
-                                                .child("orchestration"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("sidebar-unfinished-work")
-                                                .debug_selector(|| "sidebar-unfinished-work".into())
-                                                .flex_none()
-                                                .border_1()
-                                                .border_color(Theme::global().PANEL_BORDER)
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_t_md()
-                                                .h(px(30.0))
-                                                .flex()
-                                                .items_center()
-                                                .cursor_pointer()
-                                                .text_size(px(11.0))
-                                                .text_color(Theme::global().TEXT_DIM)
-                                                .hover(|el| {
-                                                    el.bg(Theme::global().HEADER_BG)
-                                                        .text_color(Theme::global().TEXT)
-                                                })
-                                                .on_mouse_down(
-                                                    gpui::MouseButton::Left,
-                                                    cx.listener(|this, _event, window, cx| {
-                                                        this.new_unfinished_work(
-                                                            &NewUnfinishedWork,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }),
-                                                )
-                                                .child("todos"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("open-todoist")
-                                                .debug_selector(|| "open-todoist".into())
-                                                .flex_none()
-                                                .border_1()
-                                                .border_color(Theme::global().PANEL_BORDER)
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_t_md()
-                                                .h(px(30.0))
-                                                .flex()
-                                                .items_center()
-                                                .cursor_pointer()
-                                                .text_size(px(11.0))
-                                                .text_color(Theme::global().TEXT_DIM)
-                                                .hover(|el| {
-                                                    el.bg(Theme::global().HEADER_BG)
-                                                        .text_color(Theme::global().TEXT)
-                                                })
-                                                .on_mouse_down(
-                                                    gpui::MouseButton::Left,
-                                                    cx.listener(|this, _, window, cx| {
-                                                        this.open_todoist(&OpenTodoist, window, cx)
-                                                    }),
-                                                )
-                                                .child("todoist"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("open-gmail")
-                                                .debug_selector(|| "open-gmail".into())
-                                                .flex_none()
-                                                .border_1()
-                                                .border_color(Theme::global().PANEL_BORDER)
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_t_md()
-                                                .h(px(30.0))
-                                                .flex()
-                                                .items_center()
-                                                .cursor_pointer()
-                                                .text_size(px(11.0))
-                                                .text_color(Theme::global().TEXT_DIM)
-                                                .hover(|el| {
-                                                    el.bg(Theme::global().HEADER_BG)
-                                                        .text_color(Theme::global().TEXT)
-                                                })
-                                                .on_mouse_down(
-                                                    gpui::MouseButton::Left,
-                                                    cx.listener(|this, _, window, cx| {
-                                                        this.open_gmail(&OpenGmail, window, cx)
-                                                    }),
-                                                )
-                                                .child("email"),
-                                        )
                                         .child(
                                             div()
                                                 .id("sidebar-open-folder")
@@ -6859,7 +6738,6 @@ impl Workspace {
                     .child(div().flex_1().min_w_0().child(navigation))
             })
             // Folder mode's header already is the destination row.
-            .children((!folders).then(|| self.render_machine_switcher(None, cx)))
             .child(
                 div()
                     .flex_1()
@@ -6895,7 +6773,6 @@ impl Workspace {
                         |el| el.child(self.render_sidebar_scrollbar(cx)),
                     ),
             )
-            .child(self.render_sidebar_account(cx))
             .into_any_element()
     }
 
@@ -7611,32 +7488,8 @@ impl Workspace {
                     ),
             );
         }
-        let applet_settings = self.render_applet_settings(cx);
         settings
-            .child(self.render_account_settings(cx))
-            .child(self.render_account_email_setting(cx))
             .child(self.render_sound_settings(cx))
-            .children(applet_settings)
-            .when(!self.single_panel, |el| {
-                el.child(
-                    div()
-                        .id("settings-machines")
-                        .debug_selector(|| "settings-machines".into())
-                        .px_2()
-                        .py_2()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .bg(Theme::global().PANEL_BG)
-                        .hover(|el| el.bg(Theme::global().TOOL_BG))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.open_machines(window, cx);
-                            }),
-                        )
-                        .child("Machines and default new-panel location →"),
-                )
-            })
             .when(!self.single_panel, |el| {
                 el.child(
                     div()
