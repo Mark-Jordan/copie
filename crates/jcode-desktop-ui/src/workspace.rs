@@ -6004,11 +6004,35 @@ impl Workspace {
         });
         // Past contains the startup history and sessions closed in this
         // window. Later polls must not import unrelated sessions.
-        catalog.retain(|session| {
-            open_marks.contains_key(&session.session_id)
-                || session.user_connected
-                || self.sidebar_closed_sessions.contains(&session.session_id)
-        });
+        let mut keep_sessions = catalog
+            .iter()
+            .filter(|session| {
+                open_marks.contains_key(&session.session_id)
+                    || session.user_connected
+                    || self.sidebar_closed_sessions.contains(&session.session_id)
+            })
+            .map(|session| session.session_id.clone())
+            .collect::<HashSet<_>>();
+        loop {
+            let mut changed = false;
+            for session in &catalog {
+                if keep_sessions.contains(&session.session_id) {
+                    continue;
+                }
+                if session
+                    .parent_session_id
+                    .as_ref()
+                    .is_some_and(|parent| keep_sessions.contains(parent))
+                {
+                    keep_sessions.insert(session.session_id.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        catalog.retain(|session| keep_sessions.contains(&session.session_id));
         let original_catalog = duplicate_catalog_ids.then(|| catalog.clone());
         // Sort the owned render catalog in place, avoiding a second session clone.
         sort_sidebar_sessions(&mut catalog);
@@ -6019,6 +6043,7 @@ impl Workspace {
         // surfaces under its own branch when it works in a separate worktree.
         let mut agents: HashMap<String, (usize, usize)> = HashMap::new();
         let mut nested = HashSet::new();
+        let mut nested_children: HashMap<String, Vec<sidebar_swarm::Child>> = HashMap::new();
         for (root, children) in &swarm.children {
             let root_checkout = original_catalog
                 .as_ref()
@@ -6036,6 +6061,10 @@ impl Workspace {
                     continue;
                 }
                 nested.insert(child.session.session_id.clone());
+                nested_children
+                    .entry(root.clone())
+                    .or_default()
+                    .push(child.clone());
                 let entry = agents.entry(root.clone()).or_default();
                 entry.0 += 1;
                 if matches!(
@@ -6046,6 +6075,10 @@ impl Workspace {
                 }
             }
         }
+        let swarm_summaries = nested_children
+            .iter()
+            .map(|(root, children)| (root.clone(), sidebar_swarm::summary(children)))
+            .collect::<HashMap<_, _>>();
         // Fading local panels stay mounted, but must not reappear as history
         // or stale globally connected rows before their close completes.
         let closing_sessions = self
@@ -6145,6 +6178,7 @@ impl Workspace {
                 checkout_header: false,
                 section: None,
                 agents,
+                depth: 0,
             });
         }
         // The main working tree leads, then worktrees in order of first use.
@@ -6179,7 +6213,19 @@ impl Workspace {
                     .flatten()
             })
             .collect::<Vec<_>>();
-        let active_project = active_id.as_deref().and_then(|id| {
+        let active_root = active_id.as_deref().map(|id| {
+            swarm
+                .children
+                .iter()
+                .find(|(_, children)| {
+                    children
+                        .iter()
+                        .any(|child| child.session.session_id == id)
+                })
+                .map(|(root, _)| root.as_str())
+                .unwrap_or(id)
+        });
+        let active_project = active_root.and_then(|id| {
             members
                 .iter()
                 .position(|rows| rows.iter().any(|row| row.session.session_id == id))
@@ -6230,6 +6276,42 @@ impl Workspace {
                 ordered_sessions.push(row);
             }
         }
+        // Subagents are real sessions, so render them as smaller rows nested
+        // immediately under their parent instead of hiding them behind a badge.
+        let mut ordered_sessions_with_children = Vec::with_capacity(ordered_sessions.len());
+        for row in ordered_sessions {
+            let root_id = row.session.session_id.clone();
+            let collapsed = row.collapsed;
+            let project = row.project;
+            let checkout = row.checkout.clone();
+            ordered_sessions_with_children.push(row);
+            if collapsed {
+                continue;
+            }
+            let Some(children) = nested_children.get(&root_id) else {
+                continue;
+            };
+            for child in children {
+                let child_session = child.session.clone();
+                let open = open_marks.contains_key(&child_session.session_id);
+                ordered_sessions_with_children.push(SidebarRow {
+                    open,
+                    live: true,
+                    session: child_session,
+                    project,
+                    subdirectory: None,
+                    header: false,
+                    collapsed: false,
+                    divider: false,
+                    checkout: checkout.clone(),
+                    checkout_header: false,
+                    section: None,
+                    agents: (0, 0),
+                    depth: child.depth,
+                });
+            }
+        }
+        let ordered_sessions = ordered_sessions_with_children;
         let selection_order = ordered_sessions
             .iter()
             .filter(|row| row.open && !row.collapsed)
@@ -6250,6 +6332,7 @@ impl Workspace {
                     session_id: session.session_id.clone(),
                     open: row.open,
                     project: row.project,
+                    depth: row.depth,
                     header: row.header,
                     checkout_header: row.checkout_header,
                     divider: row.divider,
@@ -6257,7 +6340,8 @@ impl Workspace {
                     collapsed: row.collapsed,
                     selected,
                     saved: session.saved,
-                    details: (row.subdirectory.is_some()
+                    details: (row.depth > 0
+                        || row.subdirectory.is_some()
                         || sidebar_session_created_ms(&session.session_id).is_some()
                         || session.transcript_bytes.is_some_and(|bytes| bytes > 0)
                         || session
@@ -6395,10 +6479,27 @@ impl Workspace {
                             }
                             let selected =
                                 active_id.as_deref() == Some(session.session_id.as_str());
-                            let (icon, title) = sidebar_session_title_with_open_title(
-                                session,
-                                open_titles.get(&session.session_id).map(String::as_str),
-                            );
+                            let is_child = row.depth > 0;
+                            let child_status = if is_child {
+                                Some(match sidebar_swarm::status(session).0 {
+                                    "working" => "working",
+                                    "failed" => "failed",
+                                    "done" => "done",
+                                    "stopped" => "stopped",
+                                    "blocked" => "blocked",
+                                    _ => "idle",
+                                })
+                            } else {
+                                None
+                            };
+                            let (icon, title) = if is_child {
+                                ("↳", sidebar_swarm::title(session))
+                            } else {
+                                sidebar_session_title_with_open_title(
+                                    session,
+                                    open_titles.get(&session.session_id).map(String::as_str),
+                                )
+                            };
                             #[cfg(test)]
                             tests::SIDEBAR_TITLE_RENDERS.with(|count| count.set(count.get() + 1));
                             let directory = row.subdirectory.clone();
@@ -6409,7 +6510,15 @@ impl Workspace {
                                 .copied()
                                 .flatten()
                                 .or_else(|| this.sidebar_todo_progress.get(&session.session_id).copied());
-                            let meta = sidebar_session_meta(session);
+                            let meta = if is_child {
+                                let (status_label, _) = sidebar_swarm::status(session);
+                                match sidebar_session_meta(session) {
+                                    Some(meta) => Some(format!("{status_label} · {meta}")),
+                                    None => Some(status_label.to_string()),
+                                }
+                            } else {
+                                sidebar_session_meta(session)
+                            };
                             let edits = session.edit_stats.as_ref().filter(|stats| sidebar_edits::has_changes(stats)).map(|stats| {
                                 sidebar_edits::render(&session.session_id, stats.added, stats.removed, stats.approximate)
                             });
@@ -6443,6 +6552,29 @@ impl Workspace {
                             let hovered = this.sidebar_hovered_session.as_deref() == Some(session.session_id.as_str());
                             let working = activity.is_some();
                             let hover_id = session.session_id.clone();
+                            let swarm_summary = swarm_summaries.get(&session.session_id).cloned();
+                            let agent_tooltip = match swarm_summary {
+                                Some(summary) => format!(
+                                    "{agent_total} subagent{} in this checkout: {summary}",
+                                    if agent_total == 1 { "" } else { "s" },
+                                ),
+                                None => format!(
+                                    "{agent_total} subagent{} in this checkout{}",
+                                    if agent_total == 1 { "" } else { "s" },
+                                    if agent_working > 0 {
+                                        format!(", {agent_working} working")
+                                    } else {
+                                        String::new()
+                                    },
+                                ),
+                            };
+                            let row_height = if is_child { 16.0 } else { 18.0 };
+                            let title_size = if is_child { 11.0 } else { 12.0 };
+                            let icon_size = if is_child { 11.0 } else { 12.0 };
+                            let icon_width = if is_child { 13.0 } else { 16.0 };
+                            let details_indent = if is_child { 16.0 } else { 20.0 };
+                            let child_margin = if under_checkout { 30.0 } else { 22.0 }
+                                + row.depth.saturating_sub(1) as f32 * 10.0;
                             let title_pulse = working.then(|| {
                                 this.sidebar_title_pulses.get(
                                     &session.session_id,
@@ -6473,12 +6605,14 @@ impl Workspace {
                                         format!("sidebar-session-{sidebar_index}").into()
                                     })
                                     .ml_2()
-                                    .when(under_checkout, |el| el.ml(px(18.0)))
+                                    .when(under_checkout && !is_child, |el| el.ml(px(18.0)))
+                                    .when(is_child, |el| el.ml(px(child_margin)))
                                     .mr_2()
                                     .mb(px(2.0))
                                     .relative()
                                     .px_2()
                                     .py(px(2.0))
+                                    .when(is_child, |el| el.py(px(1.0)).mb(px(1.0)))
                                     .flex()
                                     .flex_col()
                                     .gap(px(1.0))
@@ -6523,19 +6657,19 @@ impl Workspace {
                                             .flex()
                                             .items_center()
                                             .gap_1()
-                                            .h(px(18.0))
+                                            .h(px(row_height))
                                             .child(
                                                 div()
-                                                    .w(px(16.0))
+                                                    .w(px(icon_width))
                                                     .flex_none()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(icon_size))
                                                     .child(icon),
                                             )
                                             .child({
                                                 let container = div()
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .max_h(px(18.0))
+                                                    .max_h(px(row_height))
                                                     .truncate()
                                                     .debug_selector(move || {
                                                         format!(
@@ -6543,7 +6677,7 @@ impl Workspace {
                                                         )
                                                         .into()
                                                     })
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(title_size))
                                                     .line_height(relative(1.5))
                                                     // Past sessions stay listed but read dimmer than live ones.
                                                     .when(!live, |el| el.text_color(Theme::global().TEXT_DIM));
@@ -6570,11 +6704,9 @@ impl Workspace {
                                                     .bg(if agent_working > 0 { Theme::global().ACCENT_DIM } else { Theme::global().TOOL_BG })
                                                     .text_size(px(9.0))
                                                     .text_color(Theme::global().TEXT_DIM)
-                                                    .tooltip(move |_, cx| cx.new(|_| remotes::HeaderTooltip(format!(
-                                                        "{agent_total} swarm agent{} in this checkout{}",
-                                                        if agent_total == 1 { "" } else { "s" },
-                                                        if agent_working > 0 { format!(", {agent_working} working") } else { String::new() },
-                                                    ).into())).into())
+                                                    .tooltip(move |_, cx| cx.new(|_| remotes::HeaderTooltip(
+                                                        agent_tooltip.clone().into(),
+                                                    )).into())
                                                     .child(gpui::svg().data(include_bytes!("../../../assets/icons/swarm.svg").as_slice()).size(px(9.0)).text_color(Theme::global().TEXT_DIM))
                                                     .child(agent_total.to_string()),
                                             ))
@@ -6680,13 +6812,27 @@ impl Workspace {
                                     .when(details.is_some() || edits.is_some() || todo_progress.is_some(), |row| {
                                         row.child(
                                             div()
-                                                .pl(px(20.0))
+                                                .pl(px(details_indent))
                                                 .flex()
                                                 .items_center()
                                                 .gap_2()
                                                 .min_w_0()
                                                 .text_size(px(9.0))
                                                 .text_color(Theme::global().TEXT_DIM)
+                                                .when_some(child_status, |line, status| {
+                                                    line.child(
+                                                        div()
+                                                            .flex_none()
+                                                            .size(px(5.0))
+                                                            .rounded_full()
+                                                            .bg(match status {
+                                                                "working" => Theme::global().ACCENT,
+                                                                "failed" | "blocked" => Theme::global().ERROR,
+                                                                "done" => Theme::global().OK,
+                                                                _ => Theme::global().TEXT_FAINT,
+                                                            }),
+                                                    )
+                                                })
                                                 .child(
                                                     div()
                                                         .flex_1()
@@ -7736,6 +7882,7 @@ impl Workspace {
         settings
             .child(self.render_sound_settings(cx))
             .child(self.render_voice_settings(cx))
+            .child(self.render_agent_settings(cx))
             .when(!self.single_panel, |el| {
                 el.child(
                     div()
@@ -7744,6 +7891,68 @@ impl Workspace {
                         .child(crate::i18n::tr("Color palettes are in the Theme tab.")),
                 )
             })
+            .into_any_element()
+    }
+
+    /// Built-in pi agents are opt-in. The pi backend reads the same config
+    /// file before each turn, so toggling this takes effect on the next turn.
+    fn render_agent_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let agents = crate::config::agents();
+        div()
+            .id("settings-agents")
+            .debug_selector(|| "settings-agents".into())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_color(Theme::global().TEXT_DIM)
+                    .child(crate::i18n::tr("Agents")),
+            )
+            .child(
+                div()
+                    .id("settings-subagents")
+                    .debug_selector(|| "settings-subagents".into())
+                    .px_2()
+                    .py_2()
+                    .rounded_sm()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .bg(Theme::global().PANEL_BG)
+                    .hover(|el| el.bg(Theme::global().TOOL_BG))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|_this, _, _, cx| {
+                            let current = crate::config::agents();
+                            if let Err(error) =
+                                crate::config::set_agents(!current.subagents, current.swarm)
+                            {
+                                eprintln!("failed to persist agent settings: {error}");
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(crate::i18n::tr("Built-in subagents"))
+                    .child(
+                        div()
+                            .text_color(if agents.subagents {
+                                Theme::global().ACCENT
+                            } else {
+                                Theme::global().TEXT_DIM
+                            })
+                            .child(if agents.subagents { "On" } else { "Off" }),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Subagents run as real child pi sessions under the parent session.",
+                    )),
+            )
             .into_any_element()
     }
 
@@ -9904,6 +10113,7 @@ struct SidebarSessionLayout {
     session_id: String,
     open: bool,
     project: usize,
+    depth: usize,
     header: bool,
     checkout_header: bool,
     divider: bool,
@@ -9932,6 +10142,8 @@ struct SidebarRow {
     section: Option<&'static str>,
     /// Nested swarm agents: (total, working).
     agents: (usize, usize),
+    /// 0 for a root session, 1+ for a nested subagent.
+    depth: usize,
 }
 
 fn sync_sidebar_session_layout(
@@ -10137,7 +10349,7 @@ fn sidebar_session_meta(session: &jcode_sdk::SessionInfo) -> Option<String> {
 
 fn compact_working_dir(path: &str) -> String {
     match crate::platform_dirs::tilde(path) {
-        home if home == "~" => "~ (home)".into(),
+        home if home == "~" => crate::i18n::tr("~ (home)").into(),
         shortened => shortened,
     }
 }
