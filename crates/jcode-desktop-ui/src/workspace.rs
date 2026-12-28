@@ -6937,7 +6937,7 @@ impl Workspace {
                                                         this.open_folder(&OpenFolder, window, cx);
                                                     }),
                                                 )
-                                                .child(crate::i18n::tr("folder")),
+                                                .child("folder"),
                                         )
                                         .child(
                                             div()
