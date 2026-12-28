@@ -9,16 +9,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_view = SidebarView::Settings;
-        if !self.single_panel {
-            self.show_sidebar = true;
-            self.compact_sidebar_open =
-                responsive::is_compact(f32::from(window.viewport_size().width));
-        }
         // Menu actions must work even when the composer, rather than the
         // workspace, owned focus. Nothing replaces the current chat entity.
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+        self.open_settings_modal(window, cx);
     }
 
     pub(super) fn close_single_panel_settings(
@@ -26,55 +19,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_view = SidebarView::Sessions;
-        self.focus_active(window, cx);
-        cx.notify();
-    }
-
-    pub(super) fn render_single_panel_settings(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        div()
-            .debug_selector(|| "standalone-settings".into())
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(Theme::global().PANEL_BG)
-            .text_color(Theme::global().TEXT)
-            .font_family(Theme::global().FONT_UI)
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::open_settings))
-            .on_action(cx.listener(Self::new_panel))
-            .on_action(cx.listener(|this, _: &ClosePanel, window, cx| {
-                this.close_single_panel_settings(window, cx);
-            }))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_single_panel_settings(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div().p_3().child(
-                    div()
-                        .id("standalone-settings-back")
-                        .debug_selector(|| "standalone-settings-back".into())
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .bg(Theme::global().TOOL_BG)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_single_panel_settings(window, cx);
-                        }))
-                        .child(crate::i18n::tr("Back to chat")),
-                ),
-            )
-            .child(div().flex_1().min_h_0().child(self.render_settings(cx)))
-            .child(
-                div()
-                    .relative()
-                    .h(px(28.0))
-                    .child(self.render_version_footer(360.0, cx)),
-            )
+        self.close_settings(window, cx);
     }
 }
 
@@ -147,10 +92,11 @@ mod tests {
         });
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("standalone-settings").is_some());
-        assert!(vcx.debug_bounds("settings-minimap").is_none());
-        assert!(vcx.debug_bounds("settings-folder-tabs").is_none());
+        assert!(vcx.debug_bounds("settings-minimap").is_some());
+        assert!(vcx.debug_bounds("settings-folder-tabs").is_some());
+        assert!(vcx.debug_bounds("settings-section-shortcuts").is_some());
         assert!(vcx.debug_bounds("settings-machines").is_none());
-        let back = vcx.debug_bounds("standalone-settings-back").unwrap();
+        let back = vcx.debug_bounds("settings-close").unwrap();
         vcx.simulate_click(back.center(), gpui::Modifiers::default());
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("standalone-settings").is_none());

@@ -23,6 +23,8 @@ pub(crate) mod resume;
 
 #[path = "workspace_menu.rs"]
 mod menu;
+#[path = "workspace_settings.rs"]
+mod settings_modal;
 #[path = "workspace_single_panel.rs"]
 mod single_panel;
 #[path = "workspace_mobile_close.rs"]
@@ -392,6 +394,54 @@ enum SidebarView {
     Accounts,
     Theme,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SettingsSection {
+    #[default]
+    Workspace,
+    Appearance,
+    Language,
+    Shortcuts,
+    Sound,
+    Voice,
+    Agents,
+}
+
+impl SettingsSection {
+    const ALL: [Self; 7] = [
+        Self::Workspace,
+        Self::Appearance,
+        Self::Language,
+        Self::Shortcuts,
+        Self::Sound,
+        Self::Voice,
+        Self::Agents,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::Appearance => "appearance",
+            Self::Language => "language",
+            Self::Shortcuts => "shortcuts",
+            Self::Sound => "sound",
+            Self::Voice => "voice",
+            Self::Agents => "agents",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Workspace => "Workspace",
+            Self::Appearance => "Appearance",
+            Self::Language => "Language",
+            Self::Shortcuts => "Shortcuts",
+            Self::Sound => "Sound",
+            Self::Voice => "Voice",
+            Self::Agents => "Agents",
+        }
+    }
 }
 
 // Minimap: a compact card in the top right that maps every strip to
@@ -795,6 +845,9 @@ pub struct Workspace {
     layout_mode: crate::config::LayoutMode,
     folder_frame: folder_surface::SharedFrame,
     sidebar_view: SidebarView,
+    settings_open: bool,
+    settings_section: SettingsSection,
+    settings_return_view: Option<SidebarView>,
     worktrees: sidebar_worktrees::State,
     tutorial_page: usize,
     onboarding_launch: onboarding_simulator::LaunchState,
@@ -1151,6 +1204,9 @@ impl Workspace {
             sidebar_hover_motion: responsive::VisibilityMotion::default(),
             last_canvas_width: None,
             sidebar_view: SidebarView::Sessions,
+            settings_open: false,
+            settings_section: SettingsSection::default(),
+            settings_return_view: None,
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
             onboarding_launch: onboarding_simulator::LaunchState::default(),
@@ -1457,7 +1513,10 @@ impl Workspace {
                     "theme" => SidebarView::Theme,
                     "learn" => SidebarView::Learn,
                     "sessions" => SidebarView::Sessions,
-                    _ => SidebarView::Settings,
+                    _ => {
+                        workspace.settings_open = true;
+                        SidebarView::Settings
+                    }
                 };
                 workspace.show_sidebar = true;
                 workspace.compact_sidebar_open = true;
@@ -1572,6 +1631,9 @@ impl Workspace {
             sidebar_hover_motion: responsive::VisibilityMotion::default(),
             last_canvas_width: None,
             sidebar_view: SidebarView::Sessions,
+            settings_open: false,
+            settings_section: SettingsSection::default(),
+            settings_return_view: None,
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
             onboarding_launch: onboarding_simulator::LaunchState::default(),
@@ -1808,6 +1870,7 @@ impl Workspace {
             && (!snapshot.sidebar_past_persisted || snapshot.sidebar_closed_sessions.is_empty());
         self.sidebar_closed_sessions = snapshot.sidebar_closed_sessions;
         self.sidebar_view = snapshot.sidebar_view;
+        self.settings_open = self.sidebar_view == SidebarView::Settings;
         self.tutorial_page = snapshot.tutorial_page.min(2);
         self.slots.clear();
         // Saved indices refer to the saved slot list. Some saved slots are
@@ -7228,7 +7291,7 @@ impl Workspace {
                         SidebarView::Learn => self.render_tutorial_guides(cx),
                         SidebarView::Files => self.render_files_sidebar(cx),
                         SidebarView::Theme => self.render_theme_settings(cx),
-                        SidebarView::Settings => self.render_settings(cx),
+                        SidebarView::Settings => div().into_any_element(),
                         SidebarView::Accounts => self.render_accounts(cx).unwrap_or_else(|| {
                             div()
                                 .debug_selector(|| "accounts-empty".into())
@@ -7822,9 +7885,13 @@ impl Workspace {
             .hover(|el| el.bg(Theme::global().HEADER_BG))
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.sidebar_view = view;
-                    cx.notify();
+                cx.listener(move |this, _, window, cx| {
+                    if view == SidebarView::Settings {
+                        this.open_settings_modal(window, cx);
+                    } else {
+                        this.sidebar_view = view;
+                        cx.notify();
+                    }
                 }),
             )
             .child(label)
@@ -7832,8 +7899,7 @@ impl Workspace {
     }
 
     fn render_theme_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let active = Theme::active_preset();
-        let mut picker = div()
+        div()
             .id("theme-settings")
             .debug_selector(|| "theme-settings".into())
             .p_3()
@@ -7847,170 +7913,8 @@ impl Workspace {
                 div()
                     .text_color(Theme::global().TEXT_DIM)
                     .child(crate::i18n::tr("Choose a palette. Changes save automatically.")),
-            );
-        for (index, preset) in ThemePreset::ALL.into_iter().enumerate() {
-            picker = picker.child(
-                div()
-                    .id(("theme-preset", index))
-                    .debug_selector(move || format!("theme-preset-{index}"))
-                    .flex_none()
-                    .px_3()
-                    .py_2()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .text_color(if preset == active {
-                        Theme::global().ACCENT
-                    } else {
-                        Theme::global().TEXT
-                    })
-                    .when(preset == active, |el| el.bg(Theme::global().ACCENT_DIM))
-                    .hover(|el| el.bg(Theme::global().TOOL_BG))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| this.select_theme(preset, cx)),
-                    )
-                    .child(if preset == active {
-                        format!("{}  ✓", crate::i18n::tr(preset.label()))
-                    } else {
-                        crate::i18n::tr(preset.label()).to_owned()
-                    }),
-            );
-        }
-        picker.into_any_element()
-    }
-
-    fn render_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let mut settings = div()
-            .id("workspace-settings")
-            .debug_selector(|| "workspace-settings".into())
-            .p_3()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_size(px(11.0))
-            .child(div().text_size(px(14.0)).child(crate::i18n::tr("Settings")))
-            .when(!self.single_panel, |el| {
-                el.child(
-                    div()
-                        .text_color(Theme::global().TEXT_DIM)
-                        .child(crate::i18n::tr("Current window")),
-                )
-            });
-        settings = settings.child(self.render_language_setting(cx));
-        for (id, label, enabled) in [
-            ("settings-minimap", "Workspace minimap", self.show_minimap),
-            (
-                "settings-showcase",
-                "Show pressed shortcuts",
-                self.showcase_mode,
-            ),
-        ]
-        .into_iter()
-        .filter(|_| !self.single_panel)
-        {
-            settings = settings.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .flex_none()
-                    .px_2()
-                    .py_2()
-                    .rounded_sm()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(Theme::global().PANEL_BG)
-                    .hover(|el| el.bg(Theme::global().TOOL_BG))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if id == "settings-minimap" {
-                                this.show_minimap = !this.show_minimap;
-                                cx.notify();
-                            } else {
-                                this.toggle_showcase(&ToggleShowcase, window, cx);
-                            }
-                        }),
-                    )
-                    .child(crate::i18n::tr(label))
-                    .child(
-                        div()
-                            .text_color(if enabled {
-                                Theme::global().ACCENT
-                            } else {
-                                Theme::global().TEXT_DIM
-                            })
-                            .child(if enabled {
-                                crate::i18n::tr("On")
-                            } else {
-                                crate::i18n::tr("Off")
-                            }),
-                    ),
-            );
-        }
-        if !self.single_panel {
-            let folder_tabs = self.layout_mode == crate::config::LayoutMode::FolderTabs;
-            settings = settings.child(
-                div()
-                    .id("settings-folder-tabs")
-                    .debug_selector(|| "settings-folder-tabs".into())
-                    .flex_none()
-                    .px_2()
-                    .py_2()
-                    .rounded_sm()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(Theme::global().PANEL_BG)
-                    .hover(|el| el.bg(Theme::global().TOOL_BG))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.layout_mode =
-                                if this.layout_mode == crate::config::LayoutMode::FolderTabs {
-                                    crate::config::LayoutMode::Normal
-                                } else {
-                                    crate::config::LayoutMode::FolderTabs
-                                };
-                            this.camera_dirty.fill(true);
-                            if let Err(error) = crate::config::persist_layout_mode(this.layout_mode)
-                            {
-                                eprintln!("failed to persist workspace layout mode: {error}");
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(crate::i18n::tr("Workspace layout"))
-                    .child(
-                        div()
-                            .text_color(if folder_tabs {
-                                Theme::global().ACCENT
-                            } else {
-                                Theme::global().TEXT_DIM
-                            })
-                            .child(if folder_tabs {
-                                crate::i18n::tr("Folder tabs")
-                            } else {
-                                crate::i18n::tr("Normal")
-                            }),
-                    ),
-            );
-        }
-        settings
-            .child(self.render_sound_settings(cx))
-            .child(self.render_voice_settings(cx))
-            .child(self.render_agent_settings(cx))
-            .when(!self.single_panel, |el| {
-                el.child(
-                    div()
-                        .mt_2()
-                        .text_color(Theme::global().TEXT_DIM)
-                        .child(crate::i18n::tr("Color palettes are in the Theme tab.")),
-                )
-            })
+            )
+            .child(self.render_theme_preset_list(cx))
             .into_any_element()
     }
 
@@ -9593,6 +9497,7 @@ impl Render for Workspace {
                     && !this.overview
                     && !this.overview_progress.is_animating()
                     && !this.account_sign_in.visible
+                    && !this.settings_open
                     && !this.show_beta_notice
                     && this.onboarding_launch.error.is_none()
                     && this.rename_editor.is_none()
@@ -9617,6 +9522,11 @@ impl Render for Workspace {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.settings_open && event.keystroke.key == "escape" {
+                    this.close_settings(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.rename_editor.is_some() && event.keystroke.key == "escape" {
                     this.close_rename_editor(cx);
                     cx.stop_propagation();
@@ -9807,6 +9717,9 @@ impl Render for Workspace {
             .children(self.render_applet_overlays(window, cx))
             .children(self.render_applet_consent(cx))
             .children(self.render_applet_toast(cx))
+            .when(self.settings_open, |root| {
+                root.child(self.render_settings_overlay(cx))
+            })
             .when(self.sidebar_resizing, |root| {
                 root.child(self.render_sidebar_resize_overlay(cx))
             });
@@ -17123,6 +17036,7 @@ mod tests {
         vcx.run_until_parked();
         click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
         assert!(vcx.debug_bounds("workspace-settings").is_some());
+        assert!(vcx.debug_bounds("settings-overlay").is_some());
         assert!(vcx.debug_bounds("theme-settings").is_none());
         assert!(vcx.debug_bounds("sidebar-session-list").is_none());
         let initial_layout = workspace.read_with(vcx, |w, _| w.layout_mode);
@@ -17140,26 +17054,40 @@ mod tests {
             workspace.read_with(vcx, |w, _| w.layout_mode),
             initial_layout
         );
-        for selector in ["settings-minimap", "settings-showcase"] {
-            let initial = workspace.read_with(vcx, |w, _| (w.show_minimap, w.showcase_mode));
-            for _ in 0..2 {
-                let before = workspace.read_with(vcx, |w, _| (w.show_minimap, w.showcase_mode));
-                let button = vcx.debug_bounds(selector).unwrap();
-                vcx.simulate_click(button.center(), gpui::Modifiers::default());
-                vcx.run_until_parked();
-                let after = workspace.read_with(vcx, |w, _| (w.show_minimap, w.showcase_mode));
-                if selector == "settings-minimap" {
-                    assert_eq!(after, (!before.0, before.1));
-                    assert_eq!(vcx.debug_bounds("minimap").is_some(), after.0);
-                } else {
-                    assert_eq!(after, (before.0, !before.1));
-                }
-            }
-            assert_eq!(
-                workspace.read_with(vcx, |w, _| (w.show_minimap, w.showcase_mode)),
-                initial
-            );
+        let initial_minimap = workspace.read_with(vcx, |w, _| w.show_minimap);
+        for _ in 0..2 {
+            let before = workspace.read_with(vcx, |w, _| w.show_minimap);
+            let button = vcx.debug_bounds("settings-minimap").unwrap();
+            vcx.simulate_click(button.center(), gpui::Modifiers::default());
+            vcx.run_until_parked();
+            let after = workspace.read_with(vcx, |w, _| w.show_minimap);
+            assert_eq!(after, !before);
+            assert_eq!(vcx.debug_bounds("minimap").is_some(), after);
         }
+        assert_eq!(
+            workspace.read_with(vcx, |w, _| w.show_minimap),
+            initial_minimap
+        );
+        let shortcuts = vcx.debug_bounds("settings-section-shortcuts").unwrap();
+        vcx.simulate_click(shortcuts.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let initial_showcase = workspace.read_with(vcx, |w, _| w.showcase_mode);
+        for _ in 0..2 {
+            let before = workspace.read_with(vcx, |w, _| w.showcase_mode);
+            let button = vcx.debug_bounds("settings-showcase").unwrap();
+            vcx.simulate_click(button.center(), gpui::Modifiers::default());
+            vcx.run_until_parked();
+            let after = workspace.read_with(vcx, |w, _| w.showcase_mode);
+            assert_eq!(after, !before);
+        }
+        assert_eq!(
+            workspace.read_with(vcx, |w, _| w.showcase_mode),
+            initial_showcase
+        );
+        let close = vcx.debug_bounds("settings-close").unwrap();
+        vcx.simulate_click(close.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("workspace-settings").is_none());
         click_sidebar_navigation(&workspace, vcx, "sidebar-theme-tab");
         assert!(vcx.debug_bounds("workspace-settings").is_none());
         assert!(vcx.debug_bounds("theme-settings").is_some());

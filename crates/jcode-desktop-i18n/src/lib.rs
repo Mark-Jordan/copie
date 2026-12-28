@@ -215,6 +215,13 @@ zh_hans_table! {
 
     // Settings.
     "Settings" => "设置",
+    "Appearance" => "外观",
+    "Language" => "语言",
+    "Workspace" => "工作区",
+    "Shortcuts" => "快捷键",
+    "Sound" => "声音",
+    "Voice" => "语音",
+    "Show the shortcut and action on screen while you use the workspace." => "使用工作区时在屏幕上显示快捷键和对应操作。",
     "Current window" => "当前窗口",
     "Workspace minimap" => "工作区小地图",
     "Show pressed shortcuts" => "显示按下的快捷键",

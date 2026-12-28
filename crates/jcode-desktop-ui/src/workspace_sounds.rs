@@ -75,6 +75,8 @@ mod tests {
             sounds::set_enabled(false, cx);
             let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
             workspace.sidebar_view = SidebarView::Settings;
+            workspace.settings_open = true;
+            workspace.settings_section = SettingsSection::Sound;
             workspace
         });
         vcx.run_until_parked();

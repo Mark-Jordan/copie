@@ -108,16 +108,18 @@ fn destination_picker_cloud_changes_default_without_spawning(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn settings_machine_entry_opens_the_connectable_picker(cx: &mut gpui::TestAppContext) {
+fn settings_modal_does_not_embed_the_removed_machine_picker(cx: &mut gpui::TestAppContext) {
     let (workspace, vcx) = cx.add_window_view(|_, cx| {
         let mut w = Workspace::for_test(learning::Coach::new(), cx);
         w.push_test_panel("existing", cx);
         w.sidebar_view = SidebarView::Settings;
+        w.settings_open = true;
         w
     });
-    click(vcx, "settings-machines");
-    assert!(vcx.debug_bounds("machines-picker").is_some());
-    assert!(vcx.debug_bounds("machine-host-input").is_some());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("workspace-settings").is_some());
+    assert!(vcx.debug_bounds("settings-machines").is_none());
+    assert!(vcx.debug_bounds("machines-picker").is_none());
     workspace.read_with(vcx, |w, _| {
         assert_eq!(w.sidebar_view, SidebarView::Settings)
     });

@@ -115,7 +115,11 @@ impl Workspace {
         self.sidebar_roller
             .move_to(self.sidebar_roller.target + distance(index, self.sidebar_roller.target));
         if let Some(view) = TABS[index].2 {
-            self.sidebar_view = view;
+            if view == SidebarView::Settings {
+                self.open_settings_modal(window, cx);
+            } else {
+                self.sidebar_view = view;
+            }
             self.sidebar_roller.view = Some(view);
         } else {
             match index {

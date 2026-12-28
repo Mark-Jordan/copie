@@ -109,6 +109,9 @@ mod tests {
         crate::workspace::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("workspace-settings").is_some());
+        let language = vcx.debug_bounds("settings-section-language").unwrap();
+        vcx.simulate_click(language.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
         assert_eq!(
             workspace.read_with(vcx, |_, _| i18n::language()),
             Language::En

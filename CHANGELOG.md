@@ -12,6 +12,7 @@
 - HTML previews now use light or dark ink styling with bundled offline fonts. Choose **CSS → Original** to remove the preset.
 - Click a node or line in a Mermaid flowchart to highlight connections, copy a label, or zoom in without leaving the conversation. Labels wrap to fit narrow panels.
 - Settings now has an interface language switch. English stays the default and 中文 is available; the choice is saved to your config and applied to every open window, including menus, panels, status messages and update diagnostics.
+- Settings now opens as a centered floating window with categorized navigation for workspace, appearance, language, shortcuts, sound, voice and agents. Every existing setting stays available, and Escape, the Close button or the backdrop returns to the previous view.
 
 ### Jcode Desktop 0.9.0
 

@@ -35,6 +35,7 @@ impl Workspace {
             && (index != 0
                 || self.active != index
                 || self.slots.iter().skip(1).any(|slot| !slot.closing)
+                || self.settings_open
                 || self.sidebar_view == SidebarView::Settings
                 || self.account_sign_in.visible
                 || self.resume.is_some())

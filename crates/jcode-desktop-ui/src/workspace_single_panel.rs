@@ -102,11 +102,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        if self.sidebar_view == SidebarView::Settings {
-            return self
-                .render_single_panel_settings(cx)
-                .pt(px(content_top_inset(false, window.is_fullscreen())));
-        }
         // Layout preferences and hot-reload snapshots cannot turn this window
         // back into a workspace. No strip router is mounted, so touchpad motion
         // belongs entirely to the transcript and its controls.
@@ -170,7 +165,12 @@ impl Workspace {
             .capture_key_down(cx.listener(Self::copilot_key_down))
             .capture_key_up(cx.listener(Self::copilot_key_up))
             .capture_action(cx.listener(Self::rename_session))
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.settings_open && event.keystroke.key == "escape" {
+                    this.close_settings(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.rename_editor.is_some() && event.keystroke.key == "escape" {
                     this.close_rename_editor(cx);
                     cx.stop_propagation();
@@ -221,6 +221,9 @@ impl Workspace {
             )
             .when(self.rename_editor.is_some(), |root| {
                 root.child(self.render_rename_editor(cx))
+            })
+            .when(self.settings_open, |root| {
+                root.child(self.render_settings_overlay(cx))
             })
             .when_some(self.render_update_chip(cx), |root, chip| root.child(chip));
         if Theme::is_transitioning() {
