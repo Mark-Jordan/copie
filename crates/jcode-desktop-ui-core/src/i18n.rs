@@ -1183,6 +1183,20 @@ zh_hans_table! {
     "Cycle width" => "循环切换宽度",
     "Full width / restore" => "全宽 / 恢复",
     "Hold {}, then press a key. Or click a row." => "按住 {}，然后按一个键；也可以点击一行。",
+    "v{} · Unreleased" => "v{} · 未发布",
+    "No new changes in this build" => "此构建没有新变更",
+    "You’ve already seen these commits. Recent changes are listed below." => "你已经看过这些提交。最近的变更列在下方。",
+    "{} new {}" => "{} 个新{}",
+    "change" => "变更",
+    "changes" => "变更",
+    "Included in this build since your last visit." => "自上次访问以来此构建包含的内容。",
+    "Latest updates" => "最新更新",
+    "A quick look at what’s changed in Jcode Desktop." => "快速了解 Jcode Desktop 的变化。",
+    "Your previous build is outside the included history. Showing recent changes." => "你之前的构建不在包含的历史范围内。以下显示最近的变更。",
+    "Jcode Desktop {}" => "Jcode Desktop {} 版",
+    "Jcode Desktop {} · Development preview" => "Jcode Desktop {} · 开发预览版",
+    "{} · Development preview" => "{} · 开发预览版",
+    "Highlights" => "亮点",
 }
 
 #[cfg(test)]

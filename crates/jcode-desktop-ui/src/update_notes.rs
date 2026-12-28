@@ -121,7 +121,9 @@ fn group(entries: &[Entry], current_version: &str) -> Vec<Group> {
                 version: entry
                     .version
                     .clone()
-                    .unwrap_or_else(|| format!("v{current_version} · Unreleased")),
+                    .unwrap_or_else(|| {
+                        crate::i18n::tr_fmt("v{} · Unreleased", &[current_version])
+                    }),
                 date: entry.date.clone(),
                 entries: Vec::new(),
             });
@@ -149,27 +151,33 @@ pub(crate) struct Summary {
 fn summarize(entries: &[Entry], seen: Seen) -> Summary {
     let (heading, description, count) = match seen {
         Seen::New(0) => (
-            "No new changes in this build".into(),
-            "You’ve already seen these commits. Recent changes are listed below.",
+            crate::i18n::tr("No new changes in this build").to_string(),
+            crate::i18n::tr(
+                "You’ve already seen these commits. Recent changes are listed below.",
+            ),
             entries.len(),
         ),
         Seen::New(count) => (
-            format!(
+            crate::i18n::tr_fmt(
                 "{} new {}",
-                count,
-                if count == 1 { "change" } else { "changes" }
+                &[
+                    &count.to_string(),
+                    crate::i18n::tr(if count == 1 { "change" } else { "changes" }),
+                ],
             ),
-            "Included in this build since your last visit.",
+            crate::i18n::tr("Included in this build since your last visit."),
             count,
         ),
         Seen::FirstVisit => (
-            "Latest updates".into(),
-            "A quick look at what’s changed in Jcode Desktop.",
+            crate::i18n::tr("Latest updates").to_string(),
+            crate::i18n::tr("A quick look at what’s changed in Jcode Desktop."),
             entries.len(),
         ),
         Seen::OutsideHistory => (
-            "Latest updates".into(),
-            "Your previous build is outside the included history. Showing recent changes.",
+            crate::i18n::tr("Latest updates").to_string(),
+            crate::i18n::tr(
+                "Your previous build is outside the included history. Showing recent changes.",
+            ),
             entries.len(),
         ),
     };
@@ -219,7 +227,10 @@ fn release_version(raw: &str) -> Option<semver::Version> {
 
 fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
     let mut result = ReleaseOverview {
-        title: format!("Jcode Desktop {}", current.trim().trim_start_matches('v')),
+        title: crate::i18n::tr_fmt(
+            "Jcode Desktop {}",
+            &[current.trim().trim_start_matches('v')],
+        ),
         release: current.trim().trim_start_matches('v').to_owned(),
         headline: None,
         notes_version: String::new(),
@@ -232,12 +243,15 @@ fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
     if development {
         target.pre = semver::Prerelease::EMPTY;
         result.notes_version = target.to_string();
-        result.title = format!("Jcode Desktop {target} · Development preview");
-        result.release = format!("{target} · Development preview");
+        result.title = crate::i18n::tr_fmt(
+            "Jcode Desktop {} · Development preview",
+            &[&target.to_string()],
+        );
+        result.release = crate::i18n::tr_fmt("{} · Development preview", &[&target.to_string()]);
     }
 
     let mut matched = false;
-    let mut label = Some("Highlights");
+    let mut label = Some(crate::i18n::tr("Highlights"));
     let mut continuation = false;
     let mut awaiting_headline = true;
     let mut fenced = false;
@@ -277,10 +291,10 @@ fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
         }
         if let Some(heading) = line.strip_prefix("#### ") {
             label = match heading.trim().to_ascii_lowercase().as_str() {
-                "themes" => Some("Themes"),
-                "highlights" => Some("Highlights"),
-                "improvements" => Some("Improvements"),
-                "fixes" => Some("Fixes"),
+                "themes" => Some(crate::i18n::tr("Themes")),
+                "highlights" => Some(crate::i18n::tr("Highlights")),
+                "improvements" => Some(crate::i18n::tr("Improvements")),
+                "fixes" => Some(crate::i18n::tr("Fixes")),
                 // Do not accidentally present installation or download steps
                 // as release highlights when the document gains new sections.
                 _ => None,
