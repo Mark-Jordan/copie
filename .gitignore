@@ -2,3 +2,19 @@
 **/target/
 /target-*/
 __pycache__/
+
+# Local user configuration and secrets.
+# Only *.example.* templates are tracked; never commit the real files.
+/config.toml
+/config.json
+/models.json
+/auth.json
+/.env
+.env.*
+!.env.example
+
+# Local logs and runtime state.
+*.log
+log.txt
+/state/
+/voice/

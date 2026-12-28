@@ -1,0 +1,32 @@
+# pi-gui desktop configuration template.
+#
+# Copy this file to the real config location and edit it there:
+#   Windows: %LOCALAPPDATA%\pi-gui\config.toml
+#   Other:   $XDG_STATE_HOME/pi-gui/config.toml
+#   Override the path with the PI_GUI_CONFIG environment variable.
+#
+# Never commit the real config.toml: it can contain machine-specific paths and
+# personal settings.
+
+[appearance]
+layout_mode = "folder_tabs"
+theme = "Pure Black"
+text_scale = 1.0
+reduce_motion = false
+
+[workspace]
+# Working directory used by the session picker and new sessions.
+# pinned_working_dir = "C:\\path\\to\\your\\project"
+sidebar = true
+session_refresh_seconds = 5
+
+[terminal]
+scrollback_lines = 10000
+
+[sounds]
+enabled = false
+
+[voice]
+# On-device speech-to-text is opt-in. Models are downloaded from Settings.
+enabled = false
+model = ""

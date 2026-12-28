@@ -1,56 +1,138 @@
-# Jcode Desktop
+# pi-gui
 
-A native desktop client for [Jcode](https://github.com/1jehuang/jcode), with AI coding sessions, terminals, and remote machines in one workspace.
+A Windows desktop UI for the `pi` coding agent, built by forking
+[jcode-desktop](https://github.com/1jehuang/jcode-desktop) (MIT) and replacing
+its backend with a `pi --mode rpc` adapter.
 
-**[Download](https://jcode.sh/desktop)**
+`pi-gui` is a distinct application from the installed `jcode-desktop`: it uses
+its own instance socket/mutex, app id, state directory and config file, so both
+can run at the same time.
 
-- [Compare Desktop releases](https://jcode.sh/releases#visual-desktop) using the same examples in published Linux builds.
-- [User and developer guide](docs/desktop-guide.md)
-- [Product vision](PRODUCT.md)
+## Backend design (first milestone)
 
-## Single-panel windows
+`Bridge::spawn()` calls `pi_backend::spawn()` instead of starting the jcode
+daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 
-Run `jcode-desktop --single-panel` for one chat panel in its own native window,
-without the workspace sidebar, tabs, or navigation. Each invocation opens a new
-independent window, even with other Jcode windows already open.
-Run `jcode-desktop --resume` to start that window at the session browser instead,
-with searchable history and a conversation preview.
-See [single-panel mode](docs/single-panel.md) for controls and details.
+- `pi_backend/launch.rs` resolves pi: `PI_DESKTOP_PI` (path to `cli.js`, an
+  exe, or `pi.cmd`), else `pi.cmd`/`pi.exe` on `PATH`. `.cmd` shims are mapped
+  to the sibling `node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`
+  and run with Node directly (`PI_DESKTOP_NODE` overrides the node binary).
+- `pi_backend/rpc.rs` owns one `pi --mode rpc` child per attached session:
+  JSONL framing on LF, id-correlated requests, extension dialogs auto-cancelled,
+  stderr tail kept for diagnostics, orderly shutdown via stdin close then kill.
+- `pi_backend/sessions.rs` reads `~/.pi/agent/sessions/--<cwd>--/*.jsonl`
+  (honors `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`) into the
+  sidebar catalog and converts pi `AgentMessage` values into desktop history
+  rows (`user`, `assistant`, `tool` cards, images).
+- `pi_backend/mod.rs` bridges commands and events:
+  - CreateSession spawns a new pi process in the requested directory, emits
+    `SessionCreated`, then `SessionConnected` + `History` + `ModelInfo` +
+    `RuntimeInfo` (model picker routes) + `SessionStatus`.
+  - Watch resumes the session file with `--session <file>`.
+  - Send uses `prompt` (with `streamingBehavior: "steer"` while a run is
+    active), Cancel uses `abort`, SetModel maps the picker route to
+    `provider` + `modelId`, Rename/Compact/SetEffort map to
+    `set_session_name`/`compact`/`set_thinking_level`, Fork uses `clone`.
+  - pi events map to `TextDelta`, `ReasoningDelta/Done`, `ToolStart`,
+    `ToolInputDelta`, `ToolOutputDelta`, `ToolDone`, `TokenUsage`,
+    `TurnStopped`/`TurnDone` (on `agent_settled`), retry phases, compaction
+    status, and `SessionRenamed`.
+- `crates/jcode-desktop-ui/src/panel.rs` history rendering turns restored
+  `role = "tool"` rows into tool cards (previously only live events showed
+  tools).
 
-## Voice input
+## pi-gui identity
 
-Hover over the microphone icon beside the composer to see the platform shortcut.
-Hold the voice key to transcribe live, then release it to let Jev route the
-utterance. Releasing while the microphone is still connecting cancels that attempt.
+- Package/binary: `pi-gui` (`target\debug\pi-gui.exe`), window title `pi-gui`.
+- Instance socket/pipe/mutex: `pi-gui*` (no forwarding to `jcode-desktop`).
+- App id: `pi-gui`; state dir `%LOCALAPPDATA%\pi-gui` (or `$XDG_STATE_HOME/pi-gui`);
+  log file `pi-gui.log`.
+- Config: `PI_GUI_CONFIG` (fallback `JCODE_DESKTOP_CONFIG`) else
+  `<state dir>/config.toml`, written in standalone `[section]` format.
+- jcode self-update, install redirect, release check and telemetry are disabled
+  (`update_entry::updates_enabled() == false`); `/update` reports unavailable.
+- The jcode-desktop changelog panel is not opened on startup, so a fresh launch
+  goes straight into the startup draft and creates a pi session.
+- The Jcode email sign-in onboarding (with its simulated model demo) is never
+  shown at startup, and its settings row is hidden.
 
-- **Copilot keyboards:** hold the physical Copilot key in the focused Jcode
-  window, including standalone chat windows. On Linux, leave the key unbound in
-  the compositor so both press and release reach that window. Losing focus ends
-  local capture safely. A spawn-only global toggle binding cannot implement
-  push-to-talk and may target the wrong window.
-- **macOS:** hold **Command+Shift+M**. The native global shortcut forwards both
-  edges when available. If another app owns it, the focused-window handler remains.
-- **Click or composer fallback:** click the microphone or press **Ctrl+Shift+V**
-  to start/stop recording without holding a key.
+## Configuration
 
-Audio streams to Nari. After local transcription, Jev sends or queues agent work,
-performs a supported navigation action, or preserves uncertain input in the draft.
-A persistent decision card shows the questions, Yes probabilities, and result.
-Existing typed text and attachments are preserved. See
-[voice routing](docs/voice-session-navigation.md) for provider setup and limits.
-Explicit `--voice-press` and `--voice-release` commands are available for
-integrations that can deliver both edges to an existing main host.
+Templates only live in the repository:
 
-## Development
+- `config.example.toml` - copy to `%LOCALAPPDATA%\pi-gui\config.toml` and edit
+  there.
+- `models.example.json` - template for the pi provider/model file
+  (`~/.pi/agent/models.json`), with placeholder credentials.
 
-With Rust and a sibling [Jcode checkout](https://github.com/1jehuang/jcode):
+Never commit the real config files. The `.gitignore` excludes local
+`config.toml`, `models.json`, `auth.json`, `.env` files, logs and runtime state.
 
-```sh
-cargo run -p jcode-desktop
+## Build and run
+
+Rust 1.101, MSVC toolchain:
+
+```powershell
+cargo build -p pi-gui -p jcode-desktop-ui
+.\target\debug\pi-gui.exe
+# open a specific pi session directly:
+.\target\debug\pi-gui.exe --session=<pi session id>
 ```
 
-Press **Ctrl+R** to rebuild and hot-reload UI changes.
+The `.cargo/config.toml` disables the POSIX `rustc-parallel-frontend` wrapper so
+plain `cargo` works on Windows.
 
-Agent sessions opened in this checkout automatically use
-[Desktop self-development mode](docs/desktop-selfdev.md), with a Desktop-specific
-system prompt and `desktop_selfdev` tool, separate from CLI/TUI selfdev.
+Tests:
+
+```powershell
+cargo test -p jcode-desktop-harness pi_backend
+# live end-to-end roundtrip against the local pi + model config:
+cargo test -p jcode-desktop-harness pi_backend -- --include-ignored --nocapture
+```
+
+## Voice input (local, opt-in)
+
+Settings has a **Voice input (on-device)** toggle, off by default. While it is
+on, the composer shows the microphone and Settings lists the open-source
+models. Each model has a Download button that pulls the engine
+(`sherpa-onnx-v1.12.14-win-x64-shared`) and the model archive from the
+official `k2-fsa/sherpa-onnx` GitHub release URLs into
+`%LOCALAPPDATA%\pi-gui\voice`; the model is usable as soon as the download
+finishes.
+
+| Model | Languages | Size |
+| --- | --- | --- |
+| Zipformer Small CTC (default) | Chinese only | 25 MB |
+| Paraformer Small | Chinese only | 74 MB |
+| SenseVoice Small | Chinese, English, Cantonese, Japanese, Korean | 155 MB |
+| Whisper Tiny | Chinese, English and more | 111 MB |
+
+Audio never leaves the computer: recording uses the local microphone and the
+model runs through the local `sherpa-onnx` streaming engine, which pi-gui keeps
+warm as a helper process (stopped on quit or when voice input is turned off).
+For the default streaming model the transcript appears in the composer above the
+input while you speak (`Listening…` then `Transcribing…`); the other models
+still transcribe the finished recording in one shot. The Jcode Nari cloud voice,
+account, cloud, applet, onboarding, changelog and self-dev surfaces were
+removed from the UI.
+
+## Known limitations
+
+- The UI still compiles against jcode protocol crates and keeps dormant
+  jcode-only code (accounts, cloud, swarm, applets, remote hosts, selfdev,
+  terminal panels) whose UI entry points are removed but whose modules still
+  build.
+- Remote/SSH sessions, fork-with-prompt, rewind, applets, todo tools, and
+  slash-command runtime commands are not implemented.
+- pi extension dialogs (`select`/`confirm`/`input`/`editor`) are auto-cancelled
+  because the desktop has no dialog surface yet.
+- Restored history shows tool cards as finished; reasoning blocks are not
+  persisted into the restored transcript.
+- One pi process per open session; closing a panel (`Unwatch`) stops it.
+- Sending a prompt from the real window was verified by hand and by an
+  automated OS-keyboard smoke test: the prompt reached pi and the model
+  replied.
+
+## License
+
+MIT. Derived from [jcode-desktop](https://github.com/1jehuang/jcode-desktop).
