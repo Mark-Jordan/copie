@@ -172,7 +172,16 @@ fn render_shortcut_keys(shortcut: &str, icons: bool) -> gpui::AnyElement {
                     .px_1()
                     .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
-                    .child(if part == "/" { "or" } else { part }.to_owned())
+                    .child(
+                        if part == "/" {
+                            crate::i18n::tr("or")
+                        } else if part == "then" {
+                            crate::i18n::tr("then")
+                        } else {
+                            part
+                        }
+                        .to_owned(),
+                    )
                     .into_any_element()
             } else {
                 div()
@@ -264,12 +273,12 @@ impl Render for CoachDetails {
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.0.label)
+            .child(crate::i18n::tr(self.0.label))
             .child(shortcut_keys(&self.0.keys))
             .child(
                 div()
                     .text_color(theme.TEXT_DIM)
-                    .child(self.0.because.clone()),
+                    .child(crate::i18n::tr_dyn(&self.0.because).to_owned()),
             )
     }
 }
@@ -308,6 +317,7 @@ impl Workspace {
         } else {
             label
         };
+        let label = crate::i18n::tr(label);
         let slide = if transition::policy(Transition::Coach).duration.is_zero() {
             0.0
         } else {

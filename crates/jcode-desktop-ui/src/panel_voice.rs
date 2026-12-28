@@ -219,8 +219,10 @@ impl Panel {
     pub(crate) fn keep_voice_draft(&mut self, text: &str, cx: &mut Context<Self>) {
         self.voice.decision = None;
         self.voice.error = Some(
-            "Jev chose: Quick action · Navigation unavailable. Transcript kept in the draft."
-                .into(),
+            crate::i18n::tr(
+                "Jev chose: Quick action · Navigation unavailable. Transcript kept in the draft.",
+            )
+            .into(),
         );
         self.input
             .update(cx, |input, cx| input.append_dictation(&tag::wrap(text), cx));
@@ -278,12 +280,12 @@ impl Panel {
             Phase::Idle => match (&self.voice.error, &self.voice.decision) {
                 (Some(error), _) => (global_pill_error(error), true),
                 (None, Some(decision)) => (global_pill_decision(decision), true),
-                (None, None) => ("Added to draft".into(), true),
+                (None, None) => (crate::i18n::tr("Added to draft").into(), true),
             },
-            Phase::Checking => ("Connecting…".into(), false),
-            Phase::Recording => ("Listening".into(), false),
-            Phase::Transcribing => ("Transcribing…".into(), false),
-            Phase::Routing => ("Jev is choosing…".into(), false),
+            Phase::Checking => (crate::i18n::tr("Connecting…").into(), false),
+            Phase::Recording => (crate::i18n::tr("Listening").into(), false),
+            Phase::Transcribing => (crate::i18n::tr("Transcribing…").into(), false),
+            Phase::Routing => (crate::i18n::tr("Jev is choosing…").into(), false),
         };
         Some(Snapshot {
             title,
@@ -419,7 +421,9 @@ impl Panel {
 
     fn start_voice_with_hold(&mut self, hold_capture: bool, cx: &mut Context<Self>) {
         if self.preview_state.is_some() || crate::harness::screenshot_mode() {
-            self.voice.error = Some("Microphone access is disabled in offline previews.".into());
+            self.voice.error = Some(
+                crate::i18n::tr("Microphone access is disabled in offline previews.").into(),
+            );
             cx.notify();
             return;
         }
@@ -673,7 +677,8 @@ impl Panel {
             }
             Ok(_) => {
                 self.restore_voice_draft(cx);
-                self.voice.error = Some("No speech was detected. Try recording again.".into());
+                self.voice.error =
+                    Some(crate::i18n::tr("No speech was detected. Try recording again.").into());
             }
             Err(error) => {
                 self.restore_voice_draft(cx);
@@ -753,9 +758,9 @@ impl Panel {
         self.submit_or_queue(tag::wrap(&text), Vec::new(), false, cx);
         self.voice.decision = self.voice.global_capture.then(|| {
             if self.prompt_queue.waiting_for_connection {
-                "Queued until connected".into()
+                crate::i18n::tr("Queued until connected").into()
             } else {
-                "Sent to agent".into()
+                crate::i18n::tr("Sent to agent").into()
             }
         });
         jcode_voice::timing::mark("ui sent transcript");
@@ -870,7 +875,9 @@ impl Panel {
                     quick_action = Some(action);
                     None
                 } else {
-                    Some("Jev chose: Quick action · Navigation unavailable. Transcript kept in the draft.".into())
+                    Some(crate::i18n::tr(
+                        "Jev chose: Quick action · Navigation unavailable. Transcript kept in the draft.",
+                    ).into())
                 }
             }
             Ok(VoiceIntent::Dictation) => None,
@@ -881,10 +888,16 @@ impl Panel {
                     .as_ref()
                     .and_then(|sessions| sessions.iter().find(|s| s.session_id == id))
                     .cloned();
-                target.is_none().then(|| "Jev could not match a session in your last 20. Transcript kept in the draft.".to_string())
+                target.is_none().then(|| {
+                    crate::i18n::tr(
+                        "Jev could not match a session in your last 20. Transcript kept in the draft.",
+                    )
+                    .to_string()
+                })
             }
-            Err(error) => Some(format!(
-                "Jev routing unavailable: {error}. Transcript kept in the draft."
+            Err(error) => Some(crate::i18n::tr_fmt(
+                "Jev routing unavailable: {}. Transcript kept in the draft.",
+                &[&error.to_string()],
             )),
         };
         let text = std::mem::take(&mut self.voice.live_transcript);
@@ -894,15 +907,17 @@ impl Panel {
             // Send ASAP like Enter: an active turn is steered, not queued behind.
             self.submit_or_queue(tag::wrap(&text), Vec::new(), false, cx);
             self.voice.decision = Some(if self.prompt_queue.waiting_for_connection {
-                "Jev chose: Coding agent · Queued until connected".into()
+                crate::i18n::tr("Jev chose: Coding agent · Queued until connected").into()
             } else {
-                "Jev chose: Coding agent · Sent now".into()
+                crate::i18n::tr("Jev chose: Coding agent · Sent now").into()
             });
         } else if let Some(action) = quick_action {
-            self.voice.decision = Some("Jev chose: Quick action · Navigation".into());
+            self.voice.decision =
+                Some(crate::i18n::tr("Jev chose: Quick action · Navigation").into());
             cx.emit(VoiceActionRequested(action, text));
         } else if let Some(session) = target {
-            self.voice.decision = Some("Jev chose: Quick action · Open session".into());
+            self.voice.decision =
+                Some(crate::i18n::tr("Jev chose: Quick action · Open session").into());
             // Emit only an exact member of the bounded snapshot, never a model-supplied path.
             cx.emit(VoiceSessionRequested(session, text));
         } else {
@@ -919,9 +934,9 @@ impl Panel {
     /// visible from release to send.
     pub(super) fn render_voice_pending(&self) -> Option<gpui::AnyElement> {
         let status = match self.voice.phase {
-            Phase::Recording => "Listening…",
-            Phase::Transcribing => "Transcribing…",
-            Phase::Routing => "Jev routing…",
+            Phase::Recording => crate::i18n::tr("Listening…"),
+            Phase::Transcribing => crate::i18n::tr("Transcribing…"),
+            Phase::Routing => crate::i18n::tr("Jev routing…"),
             _ => return None,
         };
         // Dictation previews its words inside the composer, so the pill only
@@ -1015,10 +1030,10 @@ impl Panel {
         let phase = self.voice.phase;
         let active = phase != Phase::Idle;
         let label = match phase {
-            Phase::Idle => "Start voice",
-            Phase::Checking => "Cancel microphone connection",
-            Phase::Recording => "Stop voice",
-            Phase::Transcribing | Phase::Routing => "Cancel voice request",
+            Phase::Idle => crate::i18n::tr("Start voice"),
+            Phase::Checking => crate::i18n::tr("Cancel microphone connection"),
+            Phase::Recording => crate::i18n::tr("Stop voice"),
+            Phase::Transcribing | Phase::Routing => crate::i18n::tr("Cancel voice request"),
         };
         let tooltip_status = voice_tooltip(label, &self.status_line());
         let icon_color = if active { theme.BG } else { theme.TEXT_DIM };

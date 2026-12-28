@@ -243,11 +243,11 @@ impl State {
 
     fn primary_label(&self) -> &'static str {
         match self.stage {
-            Stage::Welcome => "Sign in with email",
-            Stage::Sending => "Sending code…",
-            Stage::Code { .. } => "Verify",
-            Stage::Verifying { .. } => "Verifying…",
-            Stage::Complete { .. } => "Signed in",
+            Stage::Welcome => crate::i18n::tr("Sign in with email"),
+            Stage::Sending => crate::i18n::tr("Sending code…"),
+            Stage::Code { .. } => crate::i18n::tr("Verify"),
+            Stage::Verifying { .. } => crate::i18n::tr("Verifying…"),
+            Stage::Complete { .. } => crate::i18n::tr("Signed in"),
         }
     }
 }
@@ -259,7 +259,7 @@ fn network<T>(operation: impl std::future::Future<Output = T>) -> Result<T, Stri
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|_| "Could not start sign-in. Please try again.".to_string())
+        .map_err(|_| crate::i18n::tr("Could not start sign-in. Please try again.").to_string())
         .map(|runtime| runtime.block_on(operation))
 }
 
@@ -529,10 +529,14 @@ impl Workspace {
         let candidates = std::mem::take(&mut self.account_sign_in.candidates);
         if !selected.is_empty() && live() && rehearsal() {
             let count = selected.len();
-            self.status = format!(
-                "Rehearsal: would import {count} login{}",
-                if count == 1 { "" } else { "s" }
-            );
+            self.status = if count == 1 {
+                crate::i18n::tr("Rehearsal: would import 1 login").to_owned()
+            } else {
+                crate::i18n::tr_fmt(
+                    "Rehearsal: would import {} logins",
+                    &[&count.to_string()],
+                )
+            };
             self.finish_account_sign_in(window, cx);
             return;
         }
@@ -551,16 +555,24 @@ impl Workspace {
                 let result = import.await;
                 let _ = this.update(cx, |this, cx| {
                     this.status = match result {
-                        Ok(Ok(outcome)) if outcome.imported == count => format!(
-                            "Imported {count} login{}",
-                            if count == 1 { "" } else { "s" }
+                        Ok(Ok(outcome)) if outcome.imported == count => {
+                            if count == 1 {
+                                crate::i18n::tr("Imported 1 login").to_owned()
+                            } else {
+                                crate::i18n::tr_fmt(
+                                    "Imported {} logins",
+                                    &[&count.to_string()],
+                                )
+                            }
+                        }
+                        Ok(Ok(outcome)) => crate::i18n::tr_fmt(
+                            "Imported {} of {} logins. Check Accounts for details.",
+                            &[&outcome.imported.to_string(), &count.to_string()],
                         ),
-                        Ok(Ok(outcome)) => format!(
-                            "Imported {} of {count} logins. Check Accounts for details.",
-                            outcome.imported
-                        ),
-                        Ok(Err(error)) => format!("Could not import logins: {error}"),
-                        Err(error) => format!("Could not import logins: {error}"),
+                        Ok(Err(error)) => {
+                            crate::i18n::tr_fmt("Could not import logins: {}", &[&error.to_string()])
+                        }
+                        Err(error) => crate::i18n::tr_fmt("Could not import logins: {}", &[&error]),
                     };
                     this.account_sign_in.import_task = None;
                     accounts::request_refresh();
@@ -624,8 +636,10 @@ impl Workspace {
         // Skip always works, even if the preference cannot be written. Surface
         // the failure in the workspace rather than trapping the user here.
         if crate::config::persist_account_sign_in_handled().is_err() {
-            self.status =
-                "Could not save the welcome preference. Sign-in may be offered next launch.".into();
+            self.status = crate::i18n::tr(
+                "Could not save the welcome preference. Sign-in may be offered next launch.",
+            )
+            .into();
         }
         self.account_sign_in.visible = false;
         self.restore_account_theme(cx);
@@ -677,7 +691,7 @@ impl Workspace {
             let mut input = PromptInput::new(
                 cx,
                 if code {
-                    "6-digit code"
+                    crate::i18n::tr("6-digit code")
                 } else {
                     "you@example.com"
                 },
@@ -747,8 +761,9 @@ impl Workspace {
                 if digits.len() == 6 {
                     self.verify_account_code(digits, cx);
                 } else {
-                    self.account_sign_in.error =
-                        Some("Enter the 6-digit code from the email.".into());
+                    self.account_sign_in.error = Some(
+                        crate::i18n::tr("Enter the 6-digit code from the email.").into(),
+                    );
                     if let Some(input) = self.account_sign_in.input.clone() {
                         input.update(cx, |input, cx| input.set_content(text, cx));
                     }
@@ -786,9 +801,9 @@ impl Workspace {
         self.account_sign_in.keyboard_choice = None;
         if !looks_like_email(&email) {
             self.account_sign_in.error = Some(if email.is_empty() {
-                "Enter your email to sign in.".into()
+                crate::i18n::tr("Enter your email to sign in.").into()
             } else {
-                "Enter a valid email address.".into()
+                crate::i18n::tr("Enter a valid email address.").into()
             });
             if let Some(input) = self.account_sign_in.input.clone() {
                 input.update(cx, |input, cx| input.set_content(email, cx));
@@ -897,9 +912,14 @@ impl Workspace {
                     Ok(Ok(EmailCodeResult::Incorrect { attempts_remaining })) => retry(
                         this,
                         match attempts_remaining {
-                            Some(1) => "That code is not right. 1 try left.".into(),
-                            Some(n) => format!("That code is not right. {n} tries left."),
-                            None => "That code is not right.".into(),
+                            Some(1) => {
+                                crate::i18n::tr("That code is not right. 1 try left.").into()
+                            }
+                            Some(n) => crate::i18n::tr_fmt(
+                                "That code is not right. {} tries left.",
+                                &[&n.to_string()],
+                            ),
+                            None => crate::i18n::tr("That code is not right.").into(),
                         },
                         cx,
                     ),
@@ -909,7 +929,10 @@ impl Workspace {
                         this.account_sign_in.input =
                             Some(this.new_account_input(email.clone(), cx));
                         this.account_sign_in_failed(
-                            "That code expired. Send a new one, or skip for now.".into(),
+                            crate::i18n::tr(
+                                "That code expired. Send a new one, or skip for now.",
+                            )
+                            .into(),
                             cx,
                         );
                     }
@@ -945,7 +968,12 @@ impl Workspace {
         self.account_sign_in.input = None;
         self.account_sign_in.error = crate::config::persist_account_sign_in_handled()
             .err()
-            .map(|_| "Signed in, but the welcome preference could not be saved.".into());
+            .map(|_| {
+                crate::i18n::tr(
+                    "Signed in, but the welcome preference could not be saved.",
+                )
+                .into()
+            });
         self.account_sign_in.keyboard_choice = None;
         accounts::request_refresh();
         cx.notify();
@@ -1173,9 +1201,9 @@ impl Workspace {
     fn account_onboarding_header(&self) -> gpui::Div {
         let theme = Theme::global();
         let title = match &self.account_sign_in.stage {
-            Stage::Code { .. } | Stage::Verifying { .. } => "Check your email",
-            Stage::Complete { .. } => "You're signed in",
-            _ => "Welcome to Jcode",
+            Stage::Code { .. } | Stage::Verifying { .. } => crate::i18n::tr("Check your email"),
+            Stage::Complete { .. } => crate::i18n::tr("You're signed in"),
+            _ => crate::i18n::tr("Welcome to Jcode"),
         };
         div()
             .flex()
@@ -1219,8 +1247,10 @@ impl Workspace {
         }
         let theme = Theme::global();
         let signed_in = match &state.stage {
-            Stage::Complete { email } => Some(format!("Signed in as {email}")),
-            _ if state.connected => Some("Signed in to Jcode".to_string()),
+            Stage::Complete { email } => {
+                Some(crate::i18n::tr_fmt("Signed in as {}", &[email]))
+            }
+            _ if state.connected => Some(crate::i18n::tr("Signed in to Jcode").to_string()),
             _ => None,
         };
         let mut section =
@@ -1264,7 +1294,7 @@ impl Workspace {
                         .debug_selector(|| "account-sign-in-sent".into())
                         .text_size(px(12.0))
                         .text_color(theme.TEXT_DIM)
-                        .child(format!("We emailed a code to {email}")),
+                        .child(crate::i18n::tr_fmt("We emailed a code to {}", &[&email])),
                 )
                 .child(
                     div()
@@ -1376,7 +1406,10 @@ impl Workspace {
                                     .text_size(px(11.0))
                                     .text_color(theme.TEXT_DIM)
                                     .truncate()
-                                    .child(format!("from {}", detected.sources.join(", "))),
+                                    .child(crate::i18n::tr_fmt(
+                                        "from {}",
+                                        &[&detected.sources.join(", ")],
+                                    )),
                             ),
                     )
                     .child(
@@ -1553,7 +1586,7 @@ impl Workspace {
             let row = login_row(
                 candidate_logo(candidate.provider_summary()),
                 candidate.provider_summary().to_string(),
-                format!("from {}", candidate.source_name()),
+                crate::i18n::tr_fmt("from {}", &[candidate.source_name()]),
                 div().child(toggle),
             )
             .id(("account-import", index))
@@ -1571,9 +1604,9 @@ impl Workspace {
         let active = Theme::active_preset();
         let expanded = state.theme_expanded;
         let label = if expanded {
-            "Hide themes".to_string()
+            crate::i18n::tr("Hide themes").to_string()
         } else {
-            format!("Theme: {}", active.label())
+            crate::i18n::tr_fmt("Theme: {}", &[active.label()])
         };
         let toggle = div()
             .id("account-theme-toggle")
@@ -1726,7 +1759,7 @@ fn import_slider(importing: bool, focused: bool) -> gpui::Div {
             .justify_center()
             .text_size(px(12.0))
             .text_color(if active { theme.BG } else { theme.TEXT_DIM })
-            .child(text)
+            .child(crate::i18n::tr(text))
     };
     let (width, knob) = (px(116.0), px(58.0));
     div()
@@ -1775,7 +1808,7 @@ fn section(title: &'static str) -> gpui::Div {
         div()
             .text_size(px(15.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .child(title),
+            .child(crate::i18n::tr(title)),
     )
 }
 
@@ -1783,7 +1816,7 @@ fn subheading(text: &'static str) -> gpui::Div {
     div()
         .text_size(px(11.0))
         .text_color(Theme::global().TEXT_DIM)
-        .child(text)
+        .child(crate::i18n::tr(text))
 }
 
 fn empty_note(id: &'static str, text: &'static str) -> gpui::Div {
@@ -1791,7 +1824,7 @@ fn empty_note(id: &'static str, text: &'static str) -> gpui::Div {
         .debug_selector(move || id.into())
         .text_size(px(13.0))
         .text_color(Theme::global().TEXT_DIM)
-        .child(text)
+        .child(crate::i18n::tr(text))
 }
 
 fn login_row(logo: &str, name: String, detail: String, trailing: gpui::Div) -> gpui::Div {
@@ -1910,7 +1943,7 @@ fn account_button(
                 el.bg(theme.ACCENT.opacity(0.08))
             }
         })
-        .child(label)
+        .child(crate::i18n::tr(label))
 }
 
 #[cfg(test)]

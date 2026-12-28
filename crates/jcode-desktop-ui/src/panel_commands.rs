@@ -57,15 +57,19 @@ impl Panel {
             };
             match result {
                 Ok(settings) => {
-                    self.items.push(Item::Assistant(format!(
-                        "{command}: `{}`. Use `{command} <{}>` to change it.",
-                        settings.value(key).unwrap_or_default(),
-                        setting_choices(key)
+                    self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                        "{}: `{}`. Use `{} <{}>` to change it.",
+                        &[
+                            command,
+                            &settings.value(key).unwrap_or_default(),
+                            command,
+                            setting_choices(key),
+                        ],
                     )));
                 }
-                Err(error) => self.items.push(Item::Error(format!(
-                    "{error} Usage: `{command} <{}>`.",
-                    setting_choices(key)
+                Err(error) => self.items.push(Item::Error(crate::i18n::tr_fmt(
+                    "{} Usage: `{} <{}>`.",
+                    &[&error, command, setting_choices(key)],
                 ))),
             }
             self.transcript_measurements.dirty = true;
@@ -74,20 +78,34 @@ impl Panel {
             return true;
         }
         match command {
-            "/version" if args.is_empty() => self.items.push(Item::Assistant(format!(
+            "/version" if args.is_empty() => self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                 "pi-gui {}\n\nRevision: `{}`\n\n{}\n\nPlatform: `{}/{}`",
-                crate::build_info::version(), crate::build_info::revision(), crate::build_info::age(),
-                std::env::consts::OS, std::env::consts::ARCH
+                &[
+                    &crate::build_info::version(),
+                    &crate::build_info::revision(),
+                    &crate::build_info::age(),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                ],
             ))),
             "/git" | "/diff" => {
                 let diff = command == "/diff";
                 let staged = args == "--staged" || args == "--cached";
                 if !args.is_empty() && !(diff && staged) {
-                    self.items.push(Item::Error(format!("Usage: `{command}{}`.", if diff { " [--staged]" } else { "" })));
+                    self.items.push(Item::Error(crate::i18n::tr_fmt(
+                        "Usage: `{}{}`.",
+                        &[command, if diff { " [--staged]" } else { "" }],
+                    )));
                 } else if crate::harness::remote_host(&self.session_id).is_some() {
-                    self.items.push(Item::Error(format!("{command} cannot inspect the remote checkout from this Desktop. Open the session's remote terminal to run `git {}` there.", if diff { "diff" } else { "status" })));
+                    self.items.push(Item::Error(crate::i18n::tr_fmt(
+                        "{} cannot inspect the remote checkout from this Desktop. Open the session's remote terminal to run `git {}` there.",
+                        &[command, if diff { "diff" } else { "status" }],
+                    )));
                 } else if let Some(directory) = self.working_dir.clone().filter(|dir| !dir.trim().is_empty()) {
-                    self.items.push(Item::Assistant(format!("Reading {} in `{directory}`…", if diff { "git diff" } else { "git status" })));
+                    self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                        "Reading {} in `{}`…",
+                        &[if diff { "git diff" } else { "git status" }, &directory],
+                    )));
                     cx.spawn(async move |this, cx| {
                         let result = cx.background_executor().spawn(async move { git_read(&directory, diff, staged) }).await;
                         let _ = this.update(cx, |panel, cx| {
@@ -100,38 +118,65 @@ impl Panel {
                         });
                     }).detach();
                 } else {
-                    self.items.push(Item::Error("This session has no working directory to inspect.".into()));
+                    self.items.push(Item::Error(
+                        crate::i18n::tr("This session has no working directory to inspect.").into(),
+                    ));
                 }
             }
             "/transcript" if args.is_empty() => {
                 if crate::harness::remote_host(&self.session_id).is_some() {
-                    self.items.push(Item::Error("The session transcript lives on the remote host, not this Desktop. Use the remote terminal to access its Jcode sessions directory.".into()));
+                    self.items.push(Item::Error(
+                        crate::i18n::tr("The session transcript lives on the remote host, not this Desktop. Use the remote terminal to access its Jcode sessions directory.").into(),
+                    ));
                 } else if valid_session_filename(&self.session_id) {
                     if let Some(home) = crate::harness::jcode_home() {
-                        self.open_command_file(home.join("sessions").join(format!("{}.json", self.session_id)), "Session transcript", cx);
+                        self.open_command_file(home.join("sessions").join(format!("{}.json", self.session_id)), crate::i18n::tr("Session transcript"), cx);
                     } else {
-                        self.items.push(Item::Error("Could not locate the Jcode sessions directory.".into()));
+                        self.items.push(Item::Error(
+                            crate::i18n::tr("Could not locate the Jcode sessions directory.").into(),
+                        ));
                     }
                 } else {
-                    self.items.push(Item::Error("The session has not received a persisted session ID yet.".into()));
+                    self.items.push(Item::Error(
+                        crate::i18n::tr("The session has not received a persisted session ID yet.").into(),
+                    ));
                 }
             }
             "/config" if args.is_empty() || args == "show" => {
                 let mut config = crate::config::get().clone();
                 config.display = crate::config::display();
                 config.appearance.theme = crate::theme::Theme::active_preset().id().into();
-                self.items.push(Item::Assistant(format!("Desktop configuration: `{}`\n\n```toml\n{}\n```\n\nUse `/config open` to edit the file. Display commands apply live. Startup-only settings need a Desktop restart.", crate::config::path().display(), toml::to_string_pretty(&config).unwrap_or_default())));
+                self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                    "Desktop configuration: `{}`\n\n```toml\n{}\n```\n\nUse `/config open` to edit the file. Display commands apply live. Startup-only settings need a Desktop restart.",
+                    &[
+                        &crate::config::path().display().to_string(),
+                        &toml::to_string_pretty(&config).unwrap_or_default(),
+                    ],
+                )));
             }
-            "/config" if args == "open" => self.open_command_file(crate::config::path(), "Desktop configuration", cx),
+            "/config" if args == "open" => self.open_command_file(
+                crate::config::path(),
+                crate::i18n::tr("Desktop configuration"),
+                cx,
+            ),
             "/log" if args.is_empty() => {
                 let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
                 eprintln!("[desktop /log marker] unix_ms={timestamp} session={} transcript_items={}", self.session_id, self.items.len());
                 let path = jcode_desktop_model::platform_dirs::state_dir()
                     .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
                     .join("jcode-desktop.log");
-                self.items.push(Item::Assistant(format!("Marked the current location in the Desktop log. Marker: `{timestamp}`. Log: `{}`. Use `/log open` to open it.", path.display())));
+                self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                    "Marked the current location in the Desktop log. Marker: `{}`. Log: `{}`. Use `/log open` to open it.",
+                    &[&timestamp.to_string(), &path.display().to_string()],
+                )));
             }
-            "/log" if args == "open" => self.open_command_file(jcode_desktop_model::platform_dirs::state_dir().unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop")).join("jcode-desktop.log"), "Desktop log", cx),
+            "/log" if args == "open" => self.open_command_file(
+                jcode_desktop_model::platform_dirs::state_dir()
+                    .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
+                    .join("jcode-desktop.log"),
+                crate::i18n::tr("Desktop log"),
+                cx,
+            ),
             "/hotkeys" | "/keys" | "/keybindings" if args.is_empty() || args == "refresh" => {
                 let keymap = cx.key_bindings();
                 let keymap = keymap.borrow();
@@ -140,32 +185,49 @@ impl Panel {
                     let context = binding.predicate().map(|predicate| predicate.to_string()).unwrap_or_else(|| "Global".into());
                     format!("- `{keys}` → `{}` ({context})", binding.action().name())
                 }).collect::<Vec<_>>();
-                self.items.push(Item::Assistant(format!("## Desktop keybindings\n\nRegistered bindings in declaration order. Context determines availability, and later bindings take precedence. `/keys refresh` reads this live keymap again. Desktop uses GPUI rather than terminal key protocols. OS-reserved shortcuts may intercept a binding and are not detectable from this keymap.\n\n{}", rows.join("\n"))));
+                self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                    "## Desktop keybindings\n\nRegistered bindings in declaration order. Context determines availability, and later bindings take precedence. `/keys refresh` reads this live keymap again. Desktop uses GPUI rather than terminal key protocols. OS-reserved shortcuts may intercept a binding and are not detectable from this keymap.\n\n{}",
+                    &[&rows.join("\n")],
+                )));
             }
             "/colors" | "/color" => {
                 use crate::theme::{Theme, ThemePreset};
                 if args.is_empty() || args == "list" {
                     let choices = ThemePreset::ALL.iter().map(|preset| format!("- `{}`: {}", preset.id(), preset.label())).collect::<Vec<_>>().join("\n");
-                    self.items.push(Item::Assistant(format!("Current Desktop theme: `{}`.\n\nUse `/colors <theme-id>` to apply and save a theme.\n\n{choices}", Theme::active_preset().id())));
+                    self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                        "Current Desktop theme: `{}`.\n\nUse `/colors <theme-id>` to apply and save a theme.\n\n{}",
+                        &[Theme::active_preset().id(), &choices],
+                    )));
                 } else if let Some(preset) = ThemePreset::ALL.iter().copied().find(|preset| preset.id() == args) {
                     match crate::config::persist_theme(preset.id()) {
                         Ok(()) => {
                             Theme::select(preset);
-                            self.items.push(Item::Assistant(format!("Desktop theme set to **{}**.", preset.label())));
+                            self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                                "Desktop theme set to **{}**.",
+                                &[preset.label()],
+                            )));
                             cx.refresh_windows();
                         }
-                        Err(error) => self.items.push(Item::Error(format!("Could not save theme: {error}"))),
+                        Err(error) => self.items.push(Item::Error(crate::i18n::tr_fmt(
+                            "Could not save theme: {}",
+                            &[&error.to_string()],
+                        ))),
                     }
                 } else {
-                    self.items.push(Item::Error("Unknown Desktop theme. Use `/colors list` to see exact theme IDs.".into()));
+                    self.items.push(Item::Error(
+                        crate::i18n::tr("Unknown Desktop theme. Use `/colors list` to see exact theme IDs.").into(),
+                    ));
                 }
             }
             "/terminal-setup" if args.is_empty() => self.items.push(Item::Assistant(
-                "Desktop uses its built-in Handterm terminal engine, so terminal escape-sequence setup for the TUI is unnecessary. Open a terminal panel using Desktop's terminal shortcut. Scrollback is configured with `terminal.scrollback_lines` in `/config`. No shell configuration was changed.".into()
+                crate::i18n::tr("Desktop uses its built-in Handterm terminal engine, so terminal escape-sequence setup for the TUI is unnecessary. Open a terminal panel using Desktop's terminal shortcut. Scrollback is configured with `terminal.scrollback_lines` in `/config`. No shell configuration was changed.").into()
             )),
             "/screenshot" => self.export_debug_snapshot(args, cx),
             "/record" => self.record_debug_demo(args, cx),
-            "/version" | "/transcript" | "/config" | "/log" | "/hotkeys" | "/keys" | "/keybindings" | "/terminal-setup" => self.items.push(Item::Error(format!("Unexpected arguments for `{command}`."))),
+            "/version" | "/transcript" | "/config" | "/log" | "/hotkeys" | "/keys" | "/keybindings" | "/terminal-setup" => self.items.push(Item::Error(crate::i18n::tr_fmt(
+                "Unexpected arguments for `{}`.",
+                &[command],
+            ))),
             _ => return false,
         }
         self.transcript_measurements.dirty = true;
@@ -184,7 +246,10 @@ impl Panel {
             .get(&id)
             .is_some_and(|flag| flag.load(Ordering::Relaxed));
         if args == "status" {
-            self.items.push(Item::Assistant(format!("Desktop debug-demo recording: `{}`. This records JSON state, not video or audio. Use `/record start` or `/record stop`.", if running { "recording" } else { "stopped" })));
+            self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                "Desktop debug-demo recording: `{}`. This records JSON state, not video or audio. Use `/record start` or `/record stop`.",
+                &[crate::i18n::tr(if running { "recording" } else { "stopped" })],
+            )));
             return;
         }
         if args == "stop" || (args.is_empty() && running) {
@@ -193,9 +258,9 @@ impl Panel {
             }
             self.items.push(Item::Assistant(
                 if running {
-                    "Stopping debug-demo recording and flushing its JSONL file."
+                    crate::i18n::tr("Stopping debug-demo recording and flushing its JSONL file.")
                 } else {
-                    "No debug-demo recording is running in this panel."
+                    crate::i18n::tr("No debug-demo recording is running in this panel.")
                 }
                 .into(),
             ));
@@ -206,12 +271,14 @@ impl Panel {
             .map(str::trim)
             .filter(|path| !path.is_empty());
         if !args.is_empty() && args != "start" && requested_path.is_none() {
-            self.items.push(Item::Error("Usage: `/record [start|stop|status]`. Records a bounded JSON debug-state timeline, not video.".into()));
+            self.items.push(Item::Error(
+                crate::i18n::tr("Usage: `/record [start|stop|status]`. Records a bounded JSON debug-state timeline, not video.").into(),
+            ));
             return;
         }
         if running {
             self.items.push(Item::Assistant(
-                "A debug-demo recording is already running in this panel. Use `/record stop`."
+                crate::i18n::tr("A debug-demo recording is already running in this panel. Use `/record stop`.")
                     .into(),
             ));
             return;
@@ -228,7 +295,10 @@ impl Panel {
             .join("captures")
             .join(format!("desktop-demo-{timestamp}.jsonl"));
         let path = requested_path.map(PathBuf::from).unwrap_or(default_path);
-        self.items.push(Item::Assistant(format!("Recording a Desktop debug-state demo to `{}`. This is JSONL, not video or audio, and includes transcript and draft content. Automatically stops after 60 seconds or 8 MiB. Use `/record stop`, and review the file before sharing.", path.display())));
+        self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+            "Recording a Desktop debug-state demo to `{}`. This is JSONL, not video or audio, and includes transcript and draft content. Automatically stops after 60 seconds or 8 MiB. Use `/record stop`, and review the file before sharing.",
+            &[&path.display().to_string()],
+        )));
         cx.spawn(async move |this, cx| {
             let result = async {
                 let open_path = path.clone();
@@ -275,8 +345,18 @@ impl Panel {
             }
             let _ = this.update(cx, |panel, cx| {
                 panel.items.push(match result {
-                    Ok((samples, bytes)) => Item::Assistant(format!("Saved debug-demo recording: `{}` ({samples} snapshots, {bytes} bytes). This is JSONL debug state, not a screen recording.", path.display())),
-                    Err(error) => Item::Error(format!("Debug-demo recording failed: {error}. Partial file: `{}`.", path.display())),
+                    Ok((samples, bytes)) => Item::Assistant(crate::i18n::tr_fmt(
+                        "Saved debug-demo recording: `{}` ({} snapshots, {} bytes). This is JSONL debug state, not a screen recording.",
+                        &[
+                            &path.display().to_string(),
+                            &samples.to_string(),
+                            &bytes.to_string(),
+                        ],
+                    )),
+                    Err(error) => Item::Error(crate::i18n::tr_fmt(
+                        "Debug-demo recording failed: {}. Partial file: `{}`.",
+                        &[&error, &path.display().to_string()],
+                    )),
                 });
                 panel.transcript_measurements.dirty = true;
                 cx.notify();
@@ -303,7 +383,10 @@ impl Panel {
                     Ok(directory) => directory.join(requested),
                     Err(error) => {
                         self.items
-                            .push(Item::Error(format!("Cannot resolve capture path: {error}")));
+                            .push(Item::Error(crate::i18n::tr_fmt(
+                                "Cannot resolve capture path: {}",
+                                &[&error.to_string()],
+                            )));
                         return;
                     }
                 }
@@ -325,8 +408,14 @@ impl Panel {
             }).await;
             let _ = this.update(cx, |panel, cx| {
                 panel.items.push(match result {
-                    Ok(path) => Item::Assistant(format!("Captured Desktop debug state: `{}`. This is a JSON snapshot, not a screen image. It contains the current session transcript and draft, so review it before sharing.", path.display())),
-                    Err(error) => Item::Error(format!("Could not capture Desktop debug state: {error}")),
+                    Ok(path) => Item::Assistant(crate::i18n::tr_fmt(
+                        "Captured Desktop debug state: `{}`. This is a JSON snapshot, not a screen image. It contains the current session transcript and draft, so review it before sharing.",
+                        &[&path.display().to_string()],
+                    )),
+                    Err(error) => Item::Error(crate::i18n::tr_fmt(
+                        "Could not capture Desktop debug state: {}",
+                        &[&error],
+                    )),
                 });
                 panel.transcript_measurements.dirty = true;
                 cx.notify();
@@ -341,10 +430,13 @@ impl Panel {
                 .spawn(async move {
                     match std::fs::metadata(&path) {
                         Ok(metadata) if metadata.is_file() => Ok(path),
-                        Ok(_) => Err(format!("{label} is not a file: `{}`.", path.display())),
-                        Err(error) => Err(format!(
-                            "Could not open {label}: `{}` ({error}).",
-                            path.display()
+                        Ok(_) => Err(crate::i18n::tr_fmt(
+                            "{} is not a file: `{}`.",
+                            &[label, &path.display().to_string()],
+                        )),
+                        Err(error) => Err(crate::i18n::tr_fmt(
+                            "Could not open {}: `{}` ({}).",
+                            &[label, &path.display().to_string(), &error.to_string()],
                         )),
                     }
                 })
@@ -353,9 +445,9 @@ impl Panel {
                 match checked {
                     Ok(path) => {
                         cx.open_with_system(&path);
-                        panel.items.push(Item::Assistant(format!(
-                            "Requested opening {label}: `{}`.",
-                            path.display()
+                        panel.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                            "Requested opening {}: `{}`.",
+                            &[label, &path.display().to_string()],
                         )));
                     }
                     Err(error) => panel.items.push(Item::Error(error)),
@@ -385,9 +477,9 @@ fn create_new_private_file(path: &std::path::Path) -> Result<std::fs::File, Stri
         options.mode(0o600);
     }
     options.open(path).map_err(|error| {
-        format!(
-            "`{}`: {error}. Existing files are never overwritten.",
-            path.display()
+        crate::i18n::tr_fmt(
+            "`{}`: {}. Existing files are never overwritten.",
+            &[&path.display().to_string(), &error.to_string()],
         )
     })
 }
@@ -424,19 +516,21 @@ fn git_read(directory: &str, diff: bool, staged: bool) -> Result<String, String>
     jcode_desktop_harness::platform::no_console_window(&mut command);
     let output = command
         .output()
-        .map_err(|error| format!("Could not run git: {error}"))?;
+        .map_err(|error| crate::i18n::tr_fmt("Could not run git: {}", &[&error.to_string()]))?;
     if !output.status.success() {
-        return Err(format!(
+        return Err(crate::i18n::tr_fmt(
             "Git failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            &[String::from_utf8_lossy(&output.stderr).trim()],
         ));
     }
     let output = String::from_utf8_lossy(&output.stdout);
     if output.trim().is_empty() {
         return Ok(if diff {
-            "No tracked-file changes in this diff. Untracked files appear in `/git`."
+            crate::i18n::tr(
+                "No tracked-file changes in this diff. Untracked files appear in `/git`.",
+            )
         } else {
-            "Working tree is clean."
+            crate::i18n::tr("Working tree is clean.")
         }
         .into());
     }
@@ -449,14 +543,17 @@ fn git_read(directory: &str, diff: bool, staged: bool) -> Result<String, String>
         .map(|line| format!("    {line}"))
         .collect::<Vec<_>>()
         .join("\n");
-    Ok(format!(
-        "## {}\n\n{code}{}",
-        if diff { "Git diff" } else { "Git status" },
-        if truncated {
-            "\n\nOutput truncated to 64,000 characters."
-        } else {
-            ""
-        }
+    Ok(crate::i18n::tr_fmt(
+        "## {}\n\n{}{}",
+        &[
+            crate::i18n::tr(if diff { "Git diff" } else { "Git status" }),
+            &code,
+            if truncated {
+                crate::i18n::tr("Output truncated to 64,000 characters.")
+            } else {
+                ""
+            },
+        ],
     ))
 }
 

@@ -115,19 +115,29 @@ fn recovery_kind(message: &str) -> RecoveryKind {
 // command-by-command rewrite. Copy details retains the complete original.
 pub(super) fn native_error_message(message: &str) -> String {
     if let Some(offer) = jcode_base::provider::parse_failover_prompt_message(message) {
-        return format!(
+        return crate::i18n::tr_fmt(
             "{} is unavailable. Switching to {} would resend about {} input tokens (~{} characters). Choose model to review and confirm a route. No model has been switched.",
-            offer.from_label,
-            offer.to_label,
-            offer.estimated_input_tokens,
-            offer.estimated_input_chars,
+            &[
+                &offer.from_label.to_string(),
+                &offer.to_label.to_string(),
+                &offer.estimated_input_tokens.to_string(),
+                &offer.estimated_input_chars.to_string(),
+            ],
         );
     }
     match recovery_kind(message) {
-        RecoveryKind::AccessCheck => "The provider couldn't verify model access. Your model hasn't changed. Try again shortly.",
-        RecoveryKind::Auth => "Account authentication failed. Log in again or choose another model.",
-        RecoveryKind::Model => "This model is unavailable for the current account. Choose another model.",
-        RecoveryKind::Quota => "The provider's usage or rate limit was reached. Choose another model or log in to a different account.",
+        RecoveryKind::AccessCheck => crate::i18n::tr(
+            "The provider couldn't verify model access. Your model hasn't changed. Try again shortly.",
+        ),
+        RecoveryKind::Auth => crate::i18n::tr(
+            "Account authentication failed. Log in again or choose another model.",
+        ),
+        RecoveryKind::Model => crate::i18n::tr(
+            "This model is unavailable for the current account. Choose another model.",
+        ),
+        RecoveryKind::Quota => crate::i18n::tr(
+            "The provider's usage or rate limit was reached. Choose another model or log in to a different account.",
+        ),
         RecoveryKind::Failover => unreachable!("parsed above"),
         RecoveryKind::Other => return crate::friendly_error::summarize(message),
     }.to_string()
@@ -154,7 +164,7 @@ fn action_pill(id: &'static str, index: usize, label: &'static str) -> gpui::Sta
         .text_color(Theme::global().TEXT)
         .cursor_pointer()
         .hover(|el| el.opacity(0.8))
-        .child(label)
+        .child(crate::i18n::tr(label))
 }
 
 impl Panel {
