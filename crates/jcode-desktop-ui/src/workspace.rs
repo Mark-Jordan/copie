@@ -668,6 +668,8 @@ pub struct WorkspaceSnapshot {
     hints_overlay: bool,
     #[serde(default)]
     folder_picker_sets_default: bool,
+    #[serde(default)]
+    folder_picker_computer: bool,
     folder_picker_dir: Option<PathBuf>,
     folder_picker_error: Option<String>,
     folder_search: Option<PromptInputSnapshot>,
@@ -902,6 +904,8 @@ pub struct Workspace {
     scroll_snap: scroll_snap::ScrollSnap,
     /// Saving a preference rather than opening a new session.
     folder_picker_sets_default: bool,
+    /// Showing the drive list instead of the contents of `folder_picker_dir`.
+    folder_picker_computer: bool,
     /// The panel whose location pill opened the browser, if any. Its folder
     /// is the one being switched.
     folder_picker_source: Option<gpui::EntityId>,
@@ -1231,6 +1235,7 @@ impl Workspace {
             gesture_seen: None,
             scroll_snap: Default::default(),
             folder_picker_sets_default: false,
+            folder_picker_computer: false,
             folder_picker_source: None,
             folder_picker_dir: None,
             folder_picker_error: None,
@@ -1629,6 +1634,7 @@ impl Workspace {
             gesture_seen: None,
             scroll_snap: Default::default(),
             folder_picker_sets_default: false,
+            folder_picker_computer: false,
             folder_picker_source: None,
             folder_picker_dir: None,
             folder_picker_error: None,
@@ -1771,6 +1777,7 @@ impl Workspace {
             overview: self.overview,
             hints_overlay: self.hints_overlay,
             folder_picker_sets_default: self.folder_picker_sets_default,
+            folder_picker_computer: self.folder_picker_computer,
             folder_picker_dir: self.folder_picker_dir.clone(),
             folder_picker_error: self.folder_picker_error.clone(),
             folder_search,
@@ -2014,6 +2021,7 @@ impl Workspace {
             transition::policy(Transition::Hints).duration,
         );
         self.folder_picker_sets_default = snapshot.folder_picker_sets_default;
+        self.folder_picker_computer = snapshot.folder_picker_computer;
         self.folder_picker_dir = snapshot.folder_picker_dir;
         self.folder_picker_error = snapshot.folder_picker_error;
         self.focus_restore = match snapshot.focus {
@@ -2046,7 +2054,7 @@ impl Workspace {
                 if self.folder_picker_sets_default {
                     "enter a directory path, then press enter to set default"
                 } else {
-                    "type a folder name or path, then press enter"
+                    "type a folder name, or a path then enter to go there"
                 },
                 move |query, _, _, app| {
                     let _ = weak.update(app, |this, cx| this.open_searched_folder(&query, cx));
@@ -2057,7 +2065,10 @@ impl Workspace {
                 true
             })
             .with_on_change(move |_, app| {
-                let _ = change_weak.update(app, |_, cx| cx.notify());
+                let _ = change_weak.update(app, |this, cx| {
+                    this.folder_picker_error = None;
+                    cx.notify();
+                });
             })
         })
     }
@@ -3959,6 +3970,7 @@ impl Workspace {
     fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
         self.remove_default_directory_panel(cx);
         self.folder_picker_sets_default = false;
+        self.folder_picker_computer = false;
         self.folder_picker_source = None;
         self.folder_picker_dir = Some(
             self.default_working_dir()
@@ -3981,51 +3993,195 @@ impl Workspace {
             self.set_searched_default_directory(query, cx);
             return;
         }
-        let Some(base) = self.folder_picker_dir.as_deref() else {
+        let query = strip_wrapping_quotes(query).to_string();
+        if self.folder_picker_computer {
+            self.open_searched_drive(&query, cx);
             return;
-        };
-        let expanded = if query == "~" {
-            self.default_working_dir().map(PathBuf::from)
-        } else if let Some(rest) = query.strip_prefix("~/") {
-            self.default_working_dir()
-                .map(|home| PathBuf::from(home).join(rest))
-        } else {
-            let path = PathBuf::from(query);
-            Some(if path.is_absolute() {
-                path
-            } else {
-                base.join(path)
-            })
-        };
-        let matched = expanded.filter(|path| path.is_dir()).or_else(|| {
-            let needle = query.to_lowercase();
-            let direct = base.join(query);
-            if direct.is_file() {
-                return direct.parent().map(Path::to_path_buf);
-            }
-            ranked_folder_matches_for_sessions(&self.sessions, base, &needle)
-                .into_iter()
-                .next()
-                .map(|(path, _)| path)
-        });
-        if let Some(path) = matched {
-            self.folder_picker_dir = Some(path);
+        }
+        if query.is_empty() {
             self.choose_browsed_folder(cx);
+            return;
+        }
+        let path_like = looks_like_folder_path(&query);
+        match self.resolve_folder_input(&query) {
+            Ok(path) if path_like => {
+                // Typing a path moves the browser there so the user can see
+                // its contents and confirm with the Select button. Only a
+                // plain folder name is treated as a shortcut to open it.
+                self.navigate_to(path, false, cx);
+            }
+            Ok(path) => {
+                self.folder_picker_dir = Some(path);
+                self.choose_browsed_folder(cx);
+            }
+            Err(error) => {
+                self.folder_picker_error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_searched_drive(&mut self, query: &str, cx: &mut Context<Self>) {
+        if query.is_empty() {
+            return;
+        }
+        if looks_like_folder_path(query) {
+            match self.expand_folder_path(query) {
+                Ok(path) => match validate_folder_path(&path) {
+                    Ok(path) => self.navigate_to(path, false, cx),
+                    Err(error) => {
+                        self.folder_picker_error = Some(error);
+                        cx.notify();
+                    }
+                },
+                Err(error) => {
+                    self.folder_picker_error = Some(error);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        let needle = query.trim().trim_end_matches(':').to_lowercase();
+        let drives = jcode_desktop_sys::drives();
+        let matched = drives
+            .iter()
+            .find(|drive| {
+                drive
+                    .letter
+                    .trim_end_matches(':')
+                    .eq_ignore_ascii_case(&needle)
+            })
+            .or_else(|| {
+                drives.iter().find(|drive| {
+                    drive
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.to_lowercase().contains(&needle))
+                })
+            })
+            .or_else(|| {
+                drives
+                    .iter()
+                    .find(|drive| drive.kind.label().to_lowercase().contains(&needle))
+            })
+            .cloned();
+        if let Some(drive) = matched {
+            self.navigate_to(drive.path, false, cx);
         } else {
-            self.folder_picker_error = Some(format!("no folder matches ‘{query}’"));
+            self.folder_picker_error = Some(format!(
+                "No drive matches ‘{query}’. Choose a drive from the list."
+            ));
             cx.notify();
         }
     }
 
+    /// Resolve a typed folder name or path without silently substituting a
+    /// fuzzy match for an explicit path.
+    fn resolve_folder_input(&self, query: &str) -> Result<PathBuf, String> {
+        let query = strip_wrapping_quotes(query);
+        if query.is_empty() {
+            return self
+                .folder_picker_dir
+                .clone()
+                .ok_or_else(|| "No folder is selected.".to_string());
+        }
+        let home = self.default_working_dir().map(PathBuf::from);
+        let base = self
+            .folder_picker_dir
+            .clone()
+            .or_else(|| home.clone())
+            .unwrap_or_else(filesystem_root);
+        if looks_like_folder_path(query) {
+            let path = expand_folder_input(query, &base, home.as_deref())?;
+            validate_folder_path(&path)
+        } else {
+            match_folder_by_name(&self.sessions, &base, query).ok_or_else(|| {
+                format!("No folder matches ‘{query}’. Check the name or enter a full path.")
+            })
+        }
+    }
+
+    fn expand_folder_path(&self, query: &str) -> Result<PathBuf, String> {
+        let home = self.default_working_dir().map(PathBuf::from);
+        let base = self
+            .folder_picker_dir
+            .clone()
+            .or_else(|| home.clone())
+            .unwrap_or_else(filesystem_root);
+        expand_folder_input(query, &base, home.as_deref())
+    }
+
+    fn show_computer(&mut self, cx: &mut Context<Self>) {
+        if jcode_desktop_sys::drives().is_empty() {
+            self.browse_to(filesystem_root(), cx);
+            return;
+        }
+        self.folder_picker_computer = true;
+        self.folder_picker_error = None;
+        self.clear_folder_search(cx);
+        cx.notify();
+    }
+
+    fn clear_folder_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(search) = self.folder_search.clone() {
+            search.update(cx, |input, cx| input.set_content(String::new(), cx));
+        }
+    }
+
     fn browse_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.navigate_to(path, true, cx);
+    }
+
+    fn navigate_to(&mut self, path: PathBuf, clear_search: bool, cx: &mut Context<Self>) {
         match directory_entries(&path) {
             Ok(_) => {
                 self.folder_picker_dir = Some(path);
                 self.folder_picker_error = None;
+                self.folder_picker_computer = false;
+                if clear_search {
+                    self.clear_folder_search(cx);
+                }
             }
             Err(error) => self.folder_picker_error = Some(error),
         }
         cx.notify();
+    }
+
+    fn confirm_folder_picker(&mut self, cx: &mut Context<Self>) {
+        let query = self
+            .folder_search
+            .as_ref()
+            .map(|search| search.read(cx).content.trim().to_string())
+            .unwrap_or_default();
+        if self.folder_picker_sets_default {
+            if query.is_empty() {
+                if let Some(path) = self.folder_picker_dir.clone() {
+                    self.set_default_directory(path, cx);
+                }
+            } else {
+                self.set_searched_default_directory(&query, cx);
+            }
+            return;
+        }
+        if self.folder_picker_computer {
+            self.folder_picker_error = Some("Choose a drive or folder first.".into());
+            cx.notify();
+            return;
+        }
+        if query.is_empty() {
+            self.choose_browsed_folder(cx);
+            return;
+        }
+        match self.resolve_folder_input(&query) {
+            Ok(path) => {
+                self.folder_picker_dir = Some(path);
+                self.choose_browsed_folder(cx);
+            }
+            Err(error) => {
+                self.folder_picker_error = Some(error);
+                cx.notify();
+            }
+        }
     }
 
     fn choose_browsed_folder(&mut self, cx: &mut Context<Self>) {
@@ -4035,10 +4191,20 @@ impl Workspace {
             }
             return;
         }
-        let Some(path) = self.folder_picker_dir.take() else {
+        let Some(path) = self.folder_picker_dir.clone() else {
             return;
         };
+        let path = match validate_folder_path(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.folder_picker_error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        self.folder_picker_dir = None;
         self.folder_picker_error = None;
+        self.folder_picker_computer = false;
         self.folder_search = None;
         // Enter removes the focused search before the runtime responds. Restore
         // a mounted target on the next render so navigation keeps working even
@@ -4055,6 +4221,7 @@ impl Workspace {
     fn close_folder_picker(&mut self, cx: &mut Context<Self>) {
         self.remove_default_directory_panel(cx);
         self.folder_picker_sets_default = false;
+        self.folder_picker_computer = false;
         self.folder_picker_source = None;
         self.folder_picker_dir = None;
         self.folder_picker_error = None;
@@ -6770,7 +6937,7 @@ impl Workspace {
                                                         this.open_folder(&OpenFolder, window, cx);
                                                     }),
                                                 )
-                                                .child("folder"),
+                                                .child(crate::i18n::tr("folder")),
                                         )
                                         .child(
                                             div()
@@ -8270,7 +8437,11 @@ impl Workspace {
             .as_ref()
             .map(|search| search.read(cx).content.trim().to_lowercase())
             .unwrap_or_default();
-        let entries = if self.folder_picker_sets_default {
+        let sets_default = self.folder_picker_sets_default;
+        let computer = self.folder_picker_computer;
+        let entries = if computer {
+            Vec::new()
+        } else if sets_default {
             default_directory::ranked_directories(&self.sessions, &directory, &query)
         } else {
             self.ranked_folder_matches(&directory, &query)
@@ -8285,7 +8456,64 @@ impl Workspace {
             .border_b_1()
             .border_color(Theme::global().PANEL_BORDER);
 
-        if let Some(parent) = directory.parent().map(Path::to_path_buf) {
+        if computer {
+            let drives = jcode_desktop_sys::drives();
+            if drives.is_empty() {
+                list = list.child(
+                    div()
+                        .debug_selector(|| "folder-picker-empty".into())
+                        .px_4()
+                        .py_3()
+                        .text_color(Theme::global().TEXT_DIM)
+                        .child("No drives were found. Type a folder path instead."),
+                );
+            }
+            for (index, drive) in drives.into_iter().enumerate() {
+                let path = drive.path.clone();
+                let letter = drive.letter.clone();
+                let label = drive
+                    .label
+                    .clone()
+                    .filter(|label| !label.trim().is_empty());
+                let kind = drive.kind.label();
+                list = list.child(
+                    div()
+                        .id(("folder-picker-drive", index))
+                        .debug_selector(move || format!("folder-picker-drive-{index}").into())
+                        .px_4()
+                        .py_2()
+                        .cursor_pointer()
+                        .hover(|el| el.bg(Theme::global().HEADER_BG))
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            this.navigate_to(path.clone(), true, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(match label {
+                                            Some(label) => format!("▸  {letter}  {label}"),
+                                            None => format!("▸  {letter}"),
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(Theme::global().TEXT_DIM)
+                                        .child(kind),
+                                ),
+                        ),
+                );
+            }
+        } else if let Some(parent) = directory.parent().map(Path::to_path_buf) {
             list = list.child(
                 div()
                     .id("folder-picker-parent")
@@ -8318,12 +8546,12 @@ impl Workspace {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string())
             };
-            let sets_default = self.folder_picker_sets_default;
             let reason = if sets_default && self.pinned_working_dir.as_deref() == path.to_str() {
                 "current default".into()
             } else {
                 reason
             };
+            let row_path = path.clone();
             list = list.child(
                 div()
                     .id(("folder-picker-entry", index))
@@ -8335,9 +8563,9 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         cx.stop_propagation();
                         if sets_default {
-                            this.set_default_directory(path.clone(), cx);
+                            this.set_default_directory(row_path.clone(), cx);
                         } else {
-                            this.browse_to(path.clone(), cx);
+                            this.browse_to(row_path.clone(), cx);
                         }
                     }))
                     .child(
@@ -8353,6 +8581,33 @@ impl Workspace {
                                     .truncate()
                                     .child(format!("▸  {label}")),
                             )
+                            .when(!sets_default, |el| {
+                                el.child(
+                                    div()
+                                        .id(("folder-picker-select", index))
+                                        .debug_selector(move || {
+                                            format!("folder-picker-select-{index}").into()
+                                        })
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(Theme::global().PANEL_BORDER)
+                                        .text_size(px(10.0))
+                                        .text_color(Theme::global().TEXT_DIM)
+                                        .cursor_pointer()
+                                        .hover(|el| {
+                                            el.bg(Theme::global().ACCENT)
+                                                .text_color(Theme::global().BG)
+                                        })
+                                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                                            cx.stop_propagation();
+                                            this.folder_picker_dir = Some(path.clone());
+                                            this.choose_browsed_folder(cx);
+                                        }))
+                                        .child("select"),
+                                )
+                            })
                             .when(!reason.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -8460,7 +8715,15 @@ impl Workspace {
                             .pb_3()
                             .text_size(px(11.0))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child(if self.folder_picker_sets_default {
+                            .child(if computer {
+                                if self.folder_picker_sets_default {
+                                    "Choose a drive or folder to set as the default directory."
+                                        .to_string()
+                                } else {
+                                    "Choose a drive, click folders to browse, then select the project folder."
+                                        .to_string()
+                                }
+                            } else if self.folder_picker_sets_default {
                                 self.default_directory_description(&directory)
                             } else {
                                 directory.display().to_string()
@@ -8478,15 +8741,22 @@ impl Workspace {
                                     .debug_selector(|| "folder-picker-home".into())
                                     .px_3()
                                     .py_1()
-                                    .rounded_md()
+                                    .rounded_full()
                                     .cursor_pointer()
                                     .bg(Theme::global().HEADER_BG)
                                     .hover(|el| el.text_color(Theme::global().TEXT))
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _event, _window, cx| {
-                                            if let Some(home) = this.default_working_dir() {
-                                                this.browse_to(PathBuf::from(home), cx);
+                                            match this.default_working_dir() {
+                                                Some(home) => {
+                                                    this.browse_to(PathBuf::from(home), cx);
+                                                }
+                                                None => {
+                                                    this.folder_picker_error =
+                                                        Some("Could not find your home folder.".into());
+                                                    cx.notify();
+                                                }
                                             }
                                         }),
                                     )
@@ -8498,14 +8768,14 @@ impl Workspace {
                                     .debug_selector(|| "folder-picker-computer".into())
                                     .px_3()
                                     .py_1()
-                                    .rounded_md()
+                                    .rounded_full()
                                     .cursor_pointer()
                                     .bg(Theme::global().HEADER_BG)
                                     .hover(|el| el.text_color(Theme::global().TEXT))
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(|this, _event, _window, cx| {
-                                            this.browse_to(filesystem_root(), cx);
+                                            this.show_computer(cx);
                                         }),
                                     )
                                     .child("▣  computer"),
@@ -8545,7 +8815,7 @@ impl Workspace {
                                 .debug_selector(|| "folder-picker-open".into())
                                 .px_4()
                                 .py_2()
-                                .rounded_md()
+                                .rounded_full()
                                 .cursor_pointer()
                                 .bg(Theme::global().ACCENT)
                                 .text_color(Theme::global().BG)
@@ -8554,16 +8824,7 @@ impl Workspace {
                                 // newly repositioned strip and steal draft focus.
                                 .on_click(cx.listener(|this, _event, _window, cx| {
                                     cx.stop_propagation();
-                                    let query = this
-                                        .folder_search
-                                        .as_ref()
-                                        .map(|s| s.read(cx).content.trim().to_string())
-                                        .unwrap_or_default();
-                                    if this.folder_picker_sets_default && !query.is_empty() {
-                                        this.set_searched_default_directory(&query, cx);
-                                    } else {
-                                        this.choose_browsed_folder(cx);
-                                    }
+                                    this.confirm_folder_picker(cx);
                                 }))
                                 .child(if self.folder_picker_sets_default {
                                     "Set as default"
@@ -9312,7 +9573,192 @@ fn most_used_working_dir(sessions: &[jcode_sdk::SessionInfo]) -> Option<String> 
 }
 
 fn filesystem_root() -> PathBuf {
-    PathBuf::from(std::path::MAIN_SEPARATOR.to_string())
+    #[cfg(windows)]
+    {
+        if let Ok(current) = std::env::current_dir()
+            && let Some(std::path::Component::Prefix(prefix)) = current.components().next()
+        {
+            let mut root = PathBuf::from(prefix.as_os_str());
+            root.push(std::path::MAIN_SEPARATOR.to_string());
+            return root;
+        }
+        PathBuf::from("C:\\")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(std::path::MAIN_SEPARATOR.to_string())
+    }
+}
+
+fn strip_wrapping_quotes(text: &str) -> &str {
+    let trimmed = text.trim();
+    for quote in ['"', '\''] {
+        if let Some(inner) = trimmed
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner.trim();
+        }
+    }
+    trimmed
+}
+
+fn has_windows_drive_prefix(query: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let bytes = query.as_bytes();
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = query;
+        false
+    }
+}
+
+fn looks_like_folder_path(query: &str) -> bool {
+    query == "."
+        || query == ".."
+        || query.starts_with('~')
+        || query.contains('/')
+        || query.contains('\\')
+        || has_windows_drive_prefix(query)
+        || Path::new(query).is_absolute()
+}
+
+#[cfg(windows)]
+fn expand_windows_environment_variables(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            output.push_str(&rest[start..]);
+            return output;
+        };
+        let name = &after[..end];
+        let valid_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '(' | ')'));
+        match valid_name.then(|| std::env::var(name)).transpose() {
+            Ok(Some(value)) => output.push_str(&value),
+            _ => {
+                output.push('%');
+                output.push_str(name);
+                output.push('%');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    output.push_str(rest);
+    output
+}
+
+#[cfg(windows)]
+fn normalize_windows_folder_input(input: &str) -> String {
+    let bytes = input.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if bytes.len() == 2 {
+            return format!("{}:\\", &input[..1]);
+        }
+        if bytes[2] != b'\\' && bytes[2] != b'/' {
+            // "D:projects" is drive-relative on Windows. Treat it as
+            // "D:\projects" so typing a drive root is predictable.
+            return format!("{}\\{}", &input[..2], &input[2..]);
+        }
+    }
+    input.to_string()
+}
+
+fn expand_folder_input(query: &str, base: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    let query = strip_wrapping_quotes(query);
+    if query == "~" {
+        return home
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "Could not find your home folder.".to_string());
+    }
+    if let Some(rest) = query
+        .strip_prefix("~/")
+        .or_else(|| query.strip_prefix("~\\"))
+    {
+        let home = home.ok_or_else(|| "Could not find your home folder.".to_string())?;
+        return Ok(home.join(rest));
+    }
+    #[cfg(windows)]
+    let query = normalize_windows_folder_input(&expand_windows_environment_variables(query));
+    #[cfg(not(windows))]
+    let query = query.to_string();
+    let path = PathBuf::from(&query);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(base.join(path))
+    }
+}
+
+fn validate_folder_path(path: &Path) -> Result<PathBuf, String> {
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            std::fs::read_dir(path)
+                .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+            Ok(path.to_path_buf())
+        }
+        Ok(_) => Err(format!("That is a file, not a folder: {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("Folder not found: {}", path.display()))
+        }
+        Err(error) => Err(format!("Cannot open {}: {error}", path.display())),
+    }
+}
+
+fn match_folder_by_name(
+    sessions: &[jcode_sdk::SessionInfo],
+    base: &Path,
+    query: &str,
+) -> Option<PathBuf> {
+    let needle = query.to_lowercase();
+    let mut children = directory_entries(base).unwrap_or_default();
+    children.sort_by_key(|path| {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let rank = if name == needle {
+            0
+        } else if name.starts_with(&needle) {
+            1
+        } else if name.contains(&needle) {
+            2
+        } else {
+            3
+        };
+        (rank, name)
+    });
+    if let Some(path) = children.into_iter().find(|path| {
+        path.file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase().contains(&needle))
+    }) {
+        return Some(path);
+    }
+    if let Ok(entries) = std::fs::read_dir(base) {
+        for entry in entries.filter_map(Result::ok) {
+            if entry.path().is_file()
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&needle)
+            {
+                return Some(base.to_path_buf());
+            }
+        }
+    }
+    ranked_folder_matches_for_sessions(sessions, base, &needle)
+        .into_iter()
+        .next()
+        .map(|(path, _)| path)
 }
 
 fn contains_dot_directory(path: &Path, base: &Path) -> bool {
@@ -10286,6 +10732,7 @@ mod tests {
             overview: true,
             hints_overlay: true,
             folder_picker_sets_default: false,
+            folder_picker_computer: false,
             folder_picker_dir: Some(PathBuf::from("/workspace/src")),
             folder_picker_error: Some("example".into()),
             folder_search: None,
@@ -10530,6 +10977,7 @@ mod tests {
                     overview: false,
                     hints_overlay: false,
                     folder_picker_sets_default: false,
+                    folder_picker_computer: false,
                     folder_picker_dir: None,
                     folder_picker_error: None,
                     folder_search: None,
@@ -12640,9 +13088,148 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
+    #[gpui::test]
+    fn folder_picker_computer_lists_drives_and_clicking_one_browses(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| crate::bind_workspace_keys(cx));
+        let (bridge, commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(move |_window, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.bridge = bridge;
+            workspace
+        });
+        vcx.update(|window, cx| {
+            window.focus(&workspace.read(cx).focus_handle.clone(), cx);
+        });
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-o");
+        vcx.run_until_parked();
+
+        let computer = vcx
+            .debug_bounds("folder-picker-computer")
+            .expect("computer button should paint");
+        vcx.simulate_click(computer.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |workspace, _| {
+            assert!(workspace.folder_picker_computer);
+        });
+        let drive = vcx
+            .debug_bounds("folder-picker-drive-0")
+            .expect("Windows should list at least one drive");
+        vcx.simulate_click(drive.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |workspace, _| {
+            assert!(!workspace.folder_picker_computer);
+            let root = workspace
+                .folder_picker_dir
+                .as_ref()
+                .expect("clicking a drive should browse its root");
+            assert!(root.is_dir());
+            assert!(workspace.folder_picker_error.is_none());
+        });
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn chat_folder_picker_shows_error_for_missing_path(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::bind_workspace_keys(cx));
+        let (bridge, commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(move |_window, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.bridge = bridge;
+            workspace
+        });
+        vcx.update(|window, cx| {
+            window.focus(&workspace.read(cx).focus_handle.clone(), cx);
+        });
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-o");
+        vcx.run_until_parked();
+
+        workspace.update(vcx, |workspace, cx| {
+            workspace.open_searched_folder(r"C:\definitely-missing-pi-gui-folder\child", cx);
+        });
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |workspace, _| {
+            let error = workspace
+                .folder_picker_error
+                .as_ref()
+                .expect("missing path must show an error");
+            assert!(
+                error.to_lowercase().contains("folder not found"),
+                "unexpected error: {error}"
+            );
+            assert!(
+                workspace.folder_picker_dir.is_some(),
+                "a rejected path must keep the picker open"
+            );
+        });
+        assert!(vcx.debug_bounds("folder-picker-error").is_some());
+        assert!(vcx.debug_bounds("folder-picker-overlay").is_some());
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn chat_folder_picker_select_pill_opens_clicked_folder(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::bind_workspace_keys(cx));
+        let (bridge, commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(move |_window, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.bridge = bridge;
+            workspace
+        });
+        vcx.update(|window, cx| {
+            window.focus(&workspace.read(cx).focus_handle.clone(), cx);
+        });
+        vcx.run_until_parked();
+
+        let root = std::env::temp_dir().join(format!(
+            "jcode-picker-select-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let alpha = root.join("alpha");
+        std::fs::create_dir_all(&alpha).unwrap();
+
+        vcx.simulate_keystrokes("ctrl-o");
+        vcx.run_until_parked();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.folder_picker_dir = Some(root.clone());
+            workspace.folder_picker_error = None;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let select = vcx
+            .debug_bounds("folder-picker-select-0")
+            .expect("each folder row should offer a select action");
+        vcx.simulate_click(select.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        match commands
+            .try_recv()
+            .expect("selecting a folder should create a session")
+        {
+            Command::CreateSession { working_dir, .. } => {
+                assert_eq!(
+                    working_dir.as_deref(),
+                    Some(alpha.to_string_lossy().as_ref())
+                );
+            }
+            _ => panic!("folder selection sent the wrong runtime command"),
+        }
+        assert!(vcx.debug_bounds("folder-picker-overlay").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[gpui::test]
     fn folder_picker_dismissal_restores_navigation_focus(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| crate::bind_workspace_keys(cx));
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("project")).unwrap();
         let (workspace, vcx) = cx.add_window_view(|_, cx| {
             let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
             for name in ["left", "middle", "right"] {
@@ -12661,12 +13248,17 @@ mod tests {
         for button in ["folder-picker-cancel", "folder-picker-open", "enter"] {
             vcx.simulate_keystrokes("ctrl-o");
             vcx.run_until_parked();
+            workspace.update(vcx, |workspace, cx| {
+                workspace.folder_picker_dir = Some(root.path().to_path_buf());
+                cx.notify();
+            });
+            vcx.run_until_parked();
             vcx.update(|window, cx| {
                 let search = workspace.read(cx).folder_search.as_ref().unwrap();
                 assert!(search.read(cx).focus_handle.is_focused(window));
             });
             if button == "enter" {
-                vcx.simulate_keystrokes(". enter");
+                vcx.simulate_keystrokes("p r o j e c t enter");
             } else {
                 let bounds = vcx.debug_bounds(button).expect("picker button must render");
                 vcx.simulate_click(bounds.center(), gpui::Modifiers::default());

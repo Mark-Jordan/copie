@@ -16,6 +16,7 @@ impl Workspace {
             return;
         }
         self.folder_picker_sets_default = true;
+        self.folder_picker_computer = false;
         self.folder_picker_error = None;
         self.folder_search = Some(self.create_folder_search(cx));
         self.folder_picker_dir = Some(
@@ -129,25 +130,24 @@ impl Workspace {
     }
 
     pub(super) fn set_searched_default_directory(&mut self, query: &str, cx: &mut Context<Self>) {
-        let query = query.trim();
-        let path = if query == "~" {
-            self.default_working_dir().map(PathBuf::from)
-        } else if let Some(rest) = query.strip_prefix("~/") {
-            self.default_working_dir()
-                .map(|home| PathBuf::from(home).join(rest))
-        } else {
-            let path = PathBuf::from(query);
-            if path.is_absolute() {
-                Some(path)
-            } else {
-                self.folder_picker_dir.as_ref().map(|base| base.join(path))
-            }
-        };
-        if let Some(path) = path {
-            self.set_default_directory(path, cx);
-        } else {
+        let query = strip_wrapping_quotes(query);
+        if query.is_empty() {
             self.folder_picker_error = Some("Enter an existing directory path.".into());
             cx.notify();
+            return;
+        }
+        // Never silently substitute a fuzzy match or a file's parent for a
+        // saved preference. Expand the input first, then validate it exactly.
+        match self.expand_folder_path(query).map(|path| validate_folder_path(&path)) {
+            Ok(Ok(path)) => self.set_default_directory(path, cx),
+            Ok(Err(error)) => {
+                self.folder_picker_error = Some(error);
+                cx.notify();
+            }
+            Err(error) => {
+                self.folder_picker_error = Some(error);
+                cx.notify();
+            }
         }
     }
 

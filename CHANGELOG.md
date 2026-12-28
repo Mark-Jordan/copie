@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- The project folder picker now lists every Windows drive, navigates folders with mouse clicks, lets you select a folder directly from its row, and shows a clear error for paths that do not exist.
 - Close an idle local chat from your linked phone without archiving it. Desktop keeps the chat open if you have a draft, queued message, voice input or work in progress.
 - HTML previews now use light or dark ink styling with bundled offline fonts. Choose **CSS → Original** to remove the preset.
 - Click a node or line in a Mermaid flowchart to highlight connections, copy a label, or zoom in without leaving the conversation. Labels wrap to fit narrow panels.
