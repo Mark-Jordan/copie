@@ -1651,6 +1651,9 @@ zh_hans_table! {
     "Zoom" => "放大",
     "Select a node" => "选择一个节点",
     "Select a node or line" => "选择一个节点或连线",
+    "clipboard returned malformed RGBA data" => "剪贴板返回了格式错误的 RGBA 数据",
+    "could not identify clipboard image: {}" => "无法识别剪贴板图片：{}",
+    "could not read clipboard image: {}" => "无法读取剪贴板图片：{}",
 }
 
 #[cfg(test)]

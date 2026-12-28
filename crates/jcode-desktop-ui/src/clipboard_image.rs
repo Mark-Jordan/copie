@@ -37,7 +37,9 @@ pub fn read() -> Result<Option<ClipboardImage>, String> {
             let mut cursor = std::io::Cursor::new(Vec::new());
             image::DynamicImage::ImageRgba8(
                 image::RgbaImage::from_raw(width, height, rgba.into_owned())
-                    .ok_or_else(|| "clipboard returned malformed RGBA data".to_string())?,
+                    .ok_or_else(|| {
+                        crate::i18n::tr("clipboard returned malformed RGBA data").to_string()
+                    })?,
             )
             .write_to(&mut cursor, image::ImageFormat::Png)
             .map_err(|error| error.to_string())?;
@@ -75,10 +77,17 @@ fn read_wayland() -> Option<(String, Vec<u8>)> {
 fn decode_metadata(media_type: String, bytes: Vec<u8>) -> Result<ClipboardImage, String> {
     let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
-        .map_err(|error| format!("could not identify clipboard image: {error}"))?;
+        .map_err(|error| {
+            crate::i18n::tr_fmt(
+                "could not identify clipboard image: {}",
+                &[&error.to_string()],
+            )
+        })?;
     let (width, height) = reader
         .into_dimensions()
-        .map_err(|error| format!("could not read clipboard image: {error}"))?;
+        .map_err(|error| {
+            crate::i18n::tr_fmt("could not read clipboard image: {}", &[&error.to_string()])
+        })?;
     Ok(ClipboardImage {
         media_type,
         bytes,
