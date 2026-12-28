@@ -5807,7 +5807,7 @@ fn account_method_label(provider: Option<&str>, auth_method: Option<&str>) -> St
         (Some(provider), Some(method)) => format!("{provider} · {method}"),
         (Some(provider), None) => provider,
         (None, Some(method)) => method,
-        (None, None) => "Accounts".into(),
+        (None, None) => crate::i18n::tr("Accounts").into(),
     }
 }
 

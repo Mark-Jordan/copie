@@ -8619,7 +8619,7 @@ impl Workspace {
                     } else {
                         Theme::global().TEXT
                     })
-                    .child(skill.label),
+                    .child(crate::i18n::tr(skill.label)),
             )
             // The bar is the model's belief, not a usage count: it decays when
             // a shortcut goes unused, so it reads as "how well you know this".

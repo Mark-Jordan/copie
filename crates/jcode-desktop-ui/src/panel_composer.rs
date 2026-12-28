@@ -579,7 +579,7 @@ pub(super) fn composer_pill(id: &'static str) -> gpui::Stateful<gpui::Div> {
 /// the TUI's compact model label.
 pub(super) fn pretty_model_label(model: Option<&str>) -> String {
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-        return "Choose model".into();
+        return crate::i18n::tr("Choose model").into();
     };
     let pretty = jcode_provider_core::model_names::pretty_model_display_name(model);
     match pretty.strip_prefix("Claude ") {
