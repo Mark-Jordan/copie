@@ -170,11 +170,14 @@ const TRANSCRIPT_BOTTOM_GAP: f32 = 12.0;
 fn command_unavailable_message(input: &str) -> String {
     let name = input.split_whitespace().next().unwrap_or(input);
     match registered_command(name) {
-        Some(command) => format!(
-            "`{name}` is a Jcode command, but its {} behavior is not available in Desktop yet.",
-            command.help.to_ascii_lowercase()
+        Some(command) => crate::i18n::tr_fmt(
+            "`{}` is a Jcode command, but its {} behavior is not available in Desktop yet.",
+            &[name, &command.help.to_ascii_lowercase()],
         ),
-        None => format!("Unknown command: `{name}`. Type `/help` for available commands."),
+        None => crate::i18n::tr_fmt(
+            "Unknown command: `{}`. Type `/help` for available commands.",
+            &[name],
+        ),
     }
 }
 
@@ -447,7 +450,7 @@ impl TranscriptImage {
             self.source,
             jcode_sdk::RenderedImageSource::ToolResult { .. }
         )
-        .then_some("Image provided to model")
+        .then_some(crate::i18n::tr("Image provided to model"))
     }
 }
 
@@ -1231,14 +1234,14 @@ impl Panel {
             .map_err(|error| error.to_string())
             .and_then(|metadata| {
                 if metadata.len() > MAX_FILE_BYTES {
-                    Err(format!(
+                    Err(crate::i18n::tr_fmt(
                         "file is too large to preview ({} bytes)",
-                        metadata.len()
+                        &[&metadata.len().to_string()],
                     ))
                 } else {
                     std::fs::read_to_string(&path).map_err(|error| {
                         if error.kind() == std::io::ErrorKind::InvalidData {
-                            "binary files cannot be previewed".to_string()
+                            crate::i18n::tr("binary files cannot be previewed").to_string()
                         } else {
                             error.to_string()
                         }
@@ -1314,7 +1317,7 @@ impl Panel {
         panel.input = cx.new(|cx| {
             PromptInput::new(
                 cx,
-                "add a task, for example: Review PR tomorrow",
+                crate::i18n::tr("add a task, for example: Review PR tomorrow"),
                 move |content, _, _, app| {
                     let _ = weak.update(app, |panel, cx| panel.create_todoist_task(content, cx));
                 },
@@ -1537,10 +1540,13 @@ impl Panel {
             .gap_1();
         if tasks.is_empty() {
             let message = match &state.load {
-                TodoistLoadState::Loading => "Loading Todoist…".to_owned(),
-                TodoistLoadState::Ready => "No open tasks in this view.".to_owned(),
-                TodoistLoadState::Error(error) => format!(
-                    "{error}\n\nSet TODOIST_API_TOKEN, then refresh. The token is never written to Jcode config."
+                TodoistLoadState::Loading => crate::i18n::tr("Loading Todoist…").to_owned(),
+                TodoistLoadState::Ready => {
+                    crate::i18n::tr("No open tasks in this view.").to_owned()
+                }
+                TodoistLoadState::Error(error) => crate::i18n::tr_fmt(
+                    "{}\n\nSet TODOIST_API_TOKEN, then refresh. The token is never written to Jcode config.",
+                    &[&error.to_string()],
                 ),
             };
             list = list.child(
@@ -1656,9 +1662,9 @@ impl Panel {
                                 div()
                                     .text_size(px(10.))
                                     .text_color(Theme::global().TEXT_DIM)
-                                    .child(format!(
+                                    .child(crate::i18n::tr_fmt(
                                         "{} open · synced with Todoist",
-                                        state.tasks.len()
+                                        &[&state.tasks.len().to_string()],
                                     )),
                             ),
                     )
@@ -1749,7 +1755,7 @@ impl Panel {
     ) -> Self {
         let mut panel = Self::new(
             "unfinished-work".into(),
-            Some("unfinished work".into()),
+            Some(crate::i18n::tr("unfinished work").into()),
             None,
             bridge,
             cx,
@@ -1977,7 +1983,7 @@ impl Panel {
                 );
             }
             if this.is_pending_session() {
-                this.status = "Starting session · you can type now".into();
+                this.status = crate::i18n::tr("Starting session · you can type now").into();
                 this.input
                     .update(cx, |input, cx| input.set_pending_session(true, cx));
             }
@@ -2017,17 +2023,19 @@ impl Panel {
                 session_id: self.session_id.clone(),
             });
             self.record_stop(stop_reason::StopNotice::cancel_requested());
-            self.items.push(Item::Assistant("Stopped the active workflow. Queued prompts are preserved and paused, and no continuation was submitted.".into()));
+            self.items.push(Item::Assistant(
+                crate::i18n::tr("Stopped the active workflow. Queued prompts are preserved and paused, and no continuation was submitted.")
+                    .into(),
+            ));
             cx.notify();
             return true;
         }
         if matches!(trimmed, "/improve status" | "/refactor status") {
             let payload = self.latest_todo_payload().unwrap_or_default();
             self.items.push(Item::Todos(payload));
-            self.items.push(Item::Assistant(format!(
+            self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                 "Session workflow status: {}. Use `{}` to continue existing work.",
-                self.status,
-                trimmed.replace("status", "resume")
+                &[&self.status, &trimmed.replace("status", "resume")],
             )));
             cx.notify();
             return true;
@@ -2054,25 +2062,31 @@ impl Panel {
                 session_id: self.session_id.clone(),
                 model: model.to_string(),
             });
-            self.items
-                .push(Item::Assistant(format!("Switching model to `{model}`…")));
+            self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                "Switching model to `{}`…",
+                &[model],
+            )));
         } else if let Some(effort) = trimmed.strip_prefix("/effort ").map(str::trim) {
             let effort = effort.to_ascii_lowercase();
             if self.request_effort(&effort, cx) {
                 let input = self.input.clone();
                 cx.defer(move |cx| input.update(cx, |input, cx| input.close_effort_menu(cx)));
-                self.items.push(Item::Assistant(format!(
-                    "Reasoning effort set to `{effort}`."
+                self.items.push(Item::Assistant(crate::i18n::tr_fmt(
+                    "Reasoning effort set to `{}`.",
+                    &[&effort],
                 )));
             }
         } else if let Some(title) = trimmed.strip_prefix("/rename ").map(str::trim) {
             if title.is_empty() {
                 self.items.push(Item::Error(
-                    "Usage: `/rename <session name>` or `/rename --clear`.".into(),
+                    crate::i18n::tr("Usage: `/rename <session name>` or `/rename --clear`.").into(),
                 ));
             } else {
                 let title = (title != "--clear").then(|| title.to_string());
-                self.run_session_operation(SessionOperation::Rename(title), "Session renamed.");
+                self.run_session_operation(
+                    SessionOperation::Rename(title),
+                    crate::i18n::tr("Session renamed."),
+                );
             }
         } else if trimmed == "/save" || trimmed.starts_with("/save ") {
             let label = trimmed["/save".len()..].trim();
@@ -2082,20 +2096,23 @@ impl Panel {
             self.request_session_saved(false, None);
         } else if let Some(target) = trimmed.strip_prefix("/rewind ").map(str::trim) {
             if target == "undo" {
-                self.run_session_operation(SessionOperation::RewindUndo, "Rewind undone.");
+                self.run_session_operation(
+                    SessionOperation::RewindUndo,
+                    crate::i18n::tr("Rewind undone."),
+                );
             } else if let Ok(index) = target.parse::<usize>() {
                 if index == 0 {
                     self.items
-                        .push(Item::Error("Rewind numbering starts at 1.".into()));
+                        .push(Item::Error(crate::i18n::tr("Rewind numbering starts at 1.").into()));
                 } else {
                     self.run_session_operation(
                         SessionOperation::Rewind(index - 1),
-                        format!("Rewound to message {index}."),
+                        crate::i18n::tr_fmt("Rewound to message {}.", &[&index.to_string()]),
                     );
                 }
             } else {
                 self.items.push(Item::Error(
-                    "Usage: `/rewind <message number|undo>`.".into(),
+                    crate::i18n::tr("Usage: `/rewind <message number|undo>`.").into(),
                 ));
             }
         } else {
@@ -2116,11 +2133,11 @@ impl Panel {
                 }
                 "/clear" => self.run_session_operation(
                     SessionOperation::Clear,
-                    "Conversation history cleared.",
+                    crate::i18n::tr("Conversation history cleared."),
                 ),
                 "/compact" => self.run_session_operation(
                     SessionOperation::Compact,
-                    "Context compacted.",
+                    crate::i18n::tr("Context compacted."),
                 ),
                 "/help" | "/commands" | "/?" => {
                     self.items.push(Item::Assistant(help_markdown()))
@@ -2136,16 +2153,21 @@ impl Panel {
                 "/update" => {
                     let request = crate::updates::request_now();
                     let message = match request {
-                        crate::updates::UpdateRequest::Checking =>
-                            "Checking for pi-gui updates…",
-                        crate::updates::UpdateRequest::AlreadyChecking =>
-                            "pi-gui is already checking for updates.",
-                        crate::updates::UpdateRequest::Downloading =>
-                            "A pi-gui update is downloading in the background.",
-                        crate::updates::UpdateRequest::Restarting =>
-                            "Installing the update and restarting pi-gui…",
-                        crate::updates::UpdateRequest::Unavailable =>
+                        crate::updates::UpdateRequest::Checking => {
+                            crate::i18n::tr("Checking for pi-gui updates…")
+                        }
+                        crate::updates::UpdateRequest::AlreadyChecking => {
+                            crate::i18n::tr("pi-gui is already checking for updates.")
+                        }
+                        crate::updates::UpdateRequest::Downloading => {
+                            crate::i18n::tr("A pi-gui update is downloading in the background.")
+                        }
+                        crate::updates::UpdateRequest::Restarting => {
+                            crate::i18n::tr("Installing the update and restarting pi-gui…")
+                        }
+                        crate::updates::UpdateRequest::Unavailable => crate::i18n::tr(
                             "Automatic updates are unavailable in this build of pi-gui.",
+                        ),
                     };
                     self.items.push(Item::Assistant(message.into()));
                     #[cfg(not(target_os = "macos"))]
@@ -2157,8 +2179,9 @@ impl Panel {
                                 let result = match crate::updates::current() {
                                     crate::updates::UpdateState::Finished { message } => Some(Ok(message)),
                                     crate::updates::UpdateState::Failed { message } => Some(Err(message)),
-                                    crate::updates::UpdateState::ReadyToRestart { version } => Some(Ok(format!(
-                                        "pi-gui {version} is installed. Run `/update` again or click the update chip to restart into it now, or it starts the next time you open pi-gui."
+                                    crate::updates::UpdateState::ReadyToRestart { version } => Some(Ok(crate::i18n::tr_fmt(
+                                        "pi-gui {} is installed. Run `/update` again or click the update chip to restart into it now, or it starts the next time you open pi-gui.",
+                                        &[&version],
                                     ))),
                                     crate::updates::UpdateState::Idle => break,
                                     _ => None,
@@ -2183,22 +2206,22 @@ impl Panel {
                     let ladder = self.effort_ladder();
                     let current = self.reasoning_effort.as_deref().unwrap_or("default");
                     let keys = crate::effort::bound_keys_label(cx)
-                        .map(|keys| format!(" or {keys}"))
+                        .map(|keys| crate::i18n::tr_fmt(" or {}", &[&keys]))
                         .unwrap_or_default();
                     self.items.push(Item::Assistant(if ladder.is_empty() {
-                        "Reasoning effort is not available for this model.".into()
+                        crate::i18n::tr("Reasoning effort is not available for this model.").into()
                     } else {
-                        format!(
-                            "Effort: `{current}`. Use `/effort <{}>`{keys} to change it.",
-                            ladder.join("|")
+                        crate::i18n::tr_fmt(
+                            "Effort: `{}`. Use `/effort <{}>`{} to change it.",
+                            &[current, &ladder.join("|"), &keys],
                         )
                     }));
                 }
                 "/rename" => self.items.push(Item::Error(
-                    "Usage: `/rename <session name>` or `/rename --clear`.".into(),
+                    crate::i18n::tr("Usage: `/rename <session name>` or `/rename --clear`.").into(),
                 )),
                 "/rewind" => self.items.push(Item::Assistant(
-                    "Use `/rewind <message number>` to rewind, or `/rewind undo` to restore.".into(),
+                    crate::i18n::tr("Use `/rewind <message number>` to rewind, or `/rewind undo` to restore.").into(),
                 )),
                 "/commit" => self.submit_command_prompt(
                     "Make interactive, logical commits for the current uncommitted work. Inspect git state first, group related changes into coherent commits, preserve unrelated work, validate appropriately, and report the commits created plus remaining changes.",
@@ -2342,15 +2365,26 @@ impl Panel {
         }
         self.pending_save_requests -= 1;
         self.items.push(match (error, saved, label) {
-            (Some(error), true, _) => Item::Error(format!("Failed to save session: {error}")),
-            (Some(error), false, _) => Item::Error(format!("Failed to unsave session: {error}")),
-            (None, true, Some(label)) => Item::Assistant(format!(
-                "📌 Session saved as \"{label}\". It will appear at the top of /resume."
+            (Some(error), true, _) => Item::Error(crate::i18n::tr_fmt(
+                "Failed to save session: {}",
+                &[&error.to_string()],
+            )),
+            (Some(error), false, _) => Item::Error(crate::i18n::tr_fmt(
+                "Failed to unsave session: {}",
+                &[&error.to_string()],
+            )),
+            (None, true, Some(label)) => Item::Assistant(crate::i18n::tr_fmt(
+                "📌 Session saved as \"{}\". It will appear at the top of /resume.",
+                &[label],
             )),
             (None, true, None) => {
-                Item::Assistant("📌 Session saved. It will appear at the top of /resume.".into())
+                Item::Assistant(
+                    crate::i18n::tr("📌 Session saved. It will appear at the top of /resume.").into(),
+                )
             }
-            (None, false, _) => Item::Assistant("Session removed from saved.".into()),
+            (None, false, _) => {
+                Item::Assistant(crate::i18n::tr("Session removed from saved.").into())
+            }
         });
         true
     }
@@ -2364,7 +2398,8 @@ impl Panel {
             operation,
         });
         self.items.push(Item::Assistant(
-            "Requested the session change. The conversation will refresh after the runtime confirms it.".into(),
+            crate::i18n::tr("Requested the session change. The conversation will refresh after the runtime confirms it.")
+                .into(),
         ));
     }
 
@@ -3316,8 +3351,8 @@ impl Panel {
             match self.status.as_str() {
                 "thinking" => return "Thinking".into(),
                 "streaming" => return "Responding".into(),
-                "running_tools" => return "Running tools".into(),
-                "compacting" => return "Compacting context".into(),
+                "running_tools" => return crate::i18n::tr("Running tools").into(),
+                "compacting" => return crate::i18n::tr("Compacting context").into(),
                 _ => {}
             }
             if !self.streaming_reasoning.is_empty() {
@@ -3336,8 +3371,8 @@ impl Panel {
             "generating" => "Working".into(),
             "thinking" => "Thinking".into(),
             "streaming" => "Responding".into(),
-            "running_tools" => "Running tools".into(),
-            "compacting" => "Compacting context".into(),
+            "running_tools" => crate::i18n::tr("Running tools").into(),
+            "compacting" => crate::i18n::tr("Compacting context").into(),
             status => status.replace('_', " "),
         }
     }
@@ -3726,15 +3761,15 @@ impl Panel {
                 .text_size(px(11.))
                 .text_color(Theme::global().TEXT_DIM)
                 .child(if matches!(item, Item::Error(_)) {
-                    "Error details hidden"
+                    crate::i18n::tr("Error details hidden")
                 } else {
-                    "Background task"
+                    crate::i18n::tr("Background task")
                 })
                 .into_any_element();
         }
         let notice_title = match item {
             Item::Stopped(notice) => Some(notice.title()),
-            Item::CacheMiss(_) => Some("Cache miss"),
+            Item::CacheMiss(_) => Some(crate::i18n::tr("Cache miss")),
             _ => None,
         };
         if display.screenshot_mode
@@ -3769,7 +3804,10 @@ impl Panel {
                 .text_size(px(11.))
                 .text_color(Theme::global().TEXT_DIM)
                 .bg(Theme::global().USER_BG)
-                .child(format!("Video attachment · {}", image.media_type))
+                .child(crate::i18n::tr_fmt(
+                    "Video attachment · {}",
+                    &[&image.media_type],
+                ))
                 .into_any_element(),
             Item::Image(image) => {
                 if self.image_pane_open && !display.screenshot_mode {
@@ -3777,12 +3815,11 @@ impl Panel {
                 }
                 let panel = cx.entity().downgrade();
                 let label = if display.screenshot_mode {
-                    "Image attachment".to_string()
+                    crate::i18n::tr("Image attachment").to_string()
                 } else {
-                    image
-                        .label
-                        .clone()
-                        .unwrap_or_else(|| "Image attachment".to_string())
+                    image.label.clone().unwrap_or_else(|| {
+                        crate::i18n::tr("Image attachment").to_string()
+                    })
                 };
                 div()
                     .id(("transcript-image", index))
@@ -3940,9 +3977,12 @@ impl Panel {
                         .px_1()
                         .text_size(px(12.))
                         .text_color(Theme::global().TEXT_DIM)
-                        .child(format!(
-                            "{name} · {}",
-                            if *done { "finished" } else { "running" }
+                        .child(crate::i18n::tr_fmt(
+                            "{} · {}",
+                            &[
+                                name,
+                                crate::i18n::tr(if *done { "finished" } else { "running" }),
+                            ],
                         ))
                         .into_any_element();
                 }
@@ -5014,11 +5054,11 @@ impl Render for Panel {
                             div()
                                 .text_size(px(22.0))
                                 .text_color(Theme::global().TEXT)
-                                .child(if self.status.starts_with("lost:") {
+                                .child(crate::i18n::tr(if self.status.starts_with("lost:") {
                                     "Waiting to reconnect to this session…"
                                 } else {
                                     "What would you like to work on?"
-                                }),
+                                })),
                         )
                         .child(
                             div()
@@ -5312,13 +5352,13 @@ impl Render for Panel {
             }))
             .children(crate::harness::remote_host(&self.session_id).map(|host| {
                 let machine = if host == crate::managed_cloud::HOST {
-                    "Jcode Cloud".to_string()
+                    crate::i18n::tr("Jcode Cloud").to_string()
                 } else {
-                    format!("SSH · {host}")
+                    crate::i18n::tr_fmt("SSH · {}", &[&host])
                 };
                 let label = match self.working_dir.as_deref().filter(|d| !d.is_empty()) {
-                    Some(dir) => format!("Running on {machine} · {dir}"),
-                    None => format!("Running on {machine}"),
+                    Some(dir) => crate::i18n::tr_fmt("Running on {} · {}", &[&machine, dir]),
+                    None => crate::i18n::tr_fmt("Running on {}", &[&machine]),
                 };
                 div()
                     .debug_selector(|| "panel-remote-host".into())

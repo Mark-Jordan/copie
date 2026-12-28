@@ -1283,13 +1283,13 @@ impl Workspace {
             {
                 &[
                     remotes::MANAGED_CLOUD_STARTING,
-                    "Jcode Cloud requires an active paid Jcode subscription.",
+                    crate::i18n::tr("Jcode Cloud requires an active paid Jcode subscription."),
                 ]
             } else {
                 &[
                     remotes::MANAGED_CLOUD_STARTING,
-                    "Creating your Jcode Cloud machine…",
-                    "Installing Jcode on your cloud machine…",
+                    crate::i18n::tr("Creating your Jcode Cloud machine…"),
+                    crate::i18n::tr("Installing Jcode on your cloud machine…"),
                 ]
             };
             for (index, message) in phases.iter().enumerate() {
@@ -1945,10 +1945,16 @@ impl Workspace {
                     panel.status = match pending::remote_draft_host(&panel.session_id) {
                         Some(remotes::MANAGED_CLOUD_HOST) => {
                             panel.title = "Jcode Cloud".into();
-                            format!("{} Your queued prompts are preserved.", remotes::MANAGED_CLOUD_STARTING)
+                            crate::i18n::tr_fmt(
+                                "{} Your queued prompts are preserved.",
+                                &[remotes::MANAGED_CLOUD_STARTING],
+                            )
                         }
-                        Some(host) => format!("Reconnecting to {host}… Your queued prompts are preserved."),
-                        None => "Session creation failed: invalid saved remote destination. No local session was opened.".into(),
+                        Some(host) => crate::i18n::tr_fmt(
+                            "Reconnecting to {}… Your queued prompts are preserved.",
+                            &[&host],
+                        ),
+                        None => crate::i18n::tr("Session creation failed: invalid saved remote destination. No local session was opened.").into(),
                     };
                     cx.notify();
                 });
@@ -2052,9 +2058,9 @@ impl Workspace {
             PromptInput::new(
                 cx,
                 if self.folder_picker_sets_default {
-                    "enter a directory path, then press enter to set default"
+                    crate::i18n::tr("enter a directory path, then press enter to set default")
                 } else {
-                    "type a folder name, or a path then enter to go there"
+                    crate::i18n::tr("type a folder name, or a path then enter to go there")
                 },
                 move |query, _, _, app| {
                     let _ = weak.update(app, |this, cx| this.open_searched_folder(&query, cx));
@@ -2655,7 +2661,7 @@ impl Workspace {
                     if slot.panel.read(cx).session_id == session_id {
                         slot.panel.update(cx, |panel, cx| {
                             if panel.is_pending_session() {
-                                panel.status = "Session creation failed · draft retained".into();
+                                panel.status = crate::i18n::tr("Session creation failed · draft retained").into();
                             }
                             panel.items.push(crate::panel::Item::Error(reason.clone()));
                             crate::sounds::play(crate::sounds::Cue::Error, cx);
@@ -4068,8 +4074,9 @@ impl Workspace {
         if let Some(drive) = matched {
             self.navigate_to(drive.path, false, cx);
         } else {
-            self.folder_picker_error = Some(format!(
-                "No drive matches ‘{query}’. Choose a drive from the list."
+            self.folder_picker_error = Some(crate::i18n::tr_fmt(
+                "No drive matches ‘{}’. Choose a drive from the list.",
+                &[query],
             ));
             cx.notify();
         }
@@ -4083,7 +4090,7 @@ impl Workspace {
             return self
                 .folder_picker_dir
                 .clone()
-                .ok_or_else(|| "No folder is selected.".to_string());
+                .ok_or_else(|| crate::i18n::tr("No folder is selected.").to_string());
         }
         let home = self.default_working_dir().map(PathBuf::from);
         let base = self
@@ -4096,7 +4103,10 @@ impl Workspace {
             validate_folder_path(&path)
         } else {
             match_folder_by_name(&self.sessions, &base, query).ok_or_else(|| {
-                format!("No folder matches ‘{query}’. Check the name or enter a full path.")
+                crate::i18n::tr_fmt(
+                    "No folder matches ‘{}’. Check the name or enter a full path.",
+                    &[query],
+                )
             })
         }
     }
@@ -4164,7 +4174,8 @@ impl Workspace {
             return;
         }
         if self.folder_picker_computer {
-            self.folder_picker_error = Some("Choose a drive or folder first.".into());
+            self.folder_picker_error =
+                Some(crate::i18n::tr("Choose a drive or folder first.").into());
             cx.notify();
             return;
         }
@@ -4717,7 +4728,10 @@ impl Workspace {
                     div()
                         .debug_selector(|| "empty-strip-hint".into())
                         .text_color(Theme::global().TEXT)
-                        .child(format!("Workspace {} is empty", row + 1)),
+                        .child(crate::i18n::tr_fmt(
+                            "Workspace {} is empty",
+                            &[&(row + 1).to_string()],
+                        )),
                 )
                 .child(
                     div()
@@ -6340,8 +6354,7 @@ impl Workspace {
                     collapsed: row.collapsed,
                     selected,
                     saved: session.saved,
-                    details: (row.depth > 0
-                        || row.subdirectory.is_some()
+                    details: (row.subdirectory.is_some()
                         || sidebar_session_created_ms(&session.session_id).is_some()
                         || session.transcript_bytes.is_some_and(|bytes| bytes > 0)
                         || session
@@ -6394,7 +6407,10 @@ impl Workspace {
                     .items_center()
                     .gap_2()
                     .text_size(px(11.0))
-                    .child(format!("{} selected", self.sidebar_selection.ids.len()))
+                    .child(crate::i18n::tr_fmt(
+                        "{} selected",
+                        &[&self.sidebar_selection.ids.len().to_string()],
+                    ))
                     .child(
                         div()
                             .id("sidebar-close-selected")
@@ -6553,20 +6569,26 @@ impl Workspace {
                             let working = activity.is_some();
                             let hover_id = session.session_id.clone();
                             let swarm_summary = swarm_summaries.get(&session.session_id).cloned();
-                            let agent_tooltip = match swarm_summary {
-                                Some(summary) => format!(
-                                    "{agent_total} subagent{} in this checkout: {summary}",
-                                    if agent_total == 1 { "" } else { "s" },
-                                ),
-                                None => format!(
-                                    "{agent_total} subagent{} in this checkout{}",
-                                    if agent_total == 1 { "" } else { "s" },
-                                    if agent_working > 0 {
-                                        format!(", {agent_working} working")
-                                    } else {
-                                        String::new()
-                                    },
-                                ),
+                            let agent_tooltip = {
+                                let agents = if agent_total == 1 {
+                                    crate::i18n::tr("1 subagent in this checkout").to_owned()
+                                } else {
+                                    crate::i18n::tr_fmt(
+                                        "{} subagents in this checkout",
+                                        &[&agent_total.to_string()],
+                                    )
+                                };
+                                match swarm_summary {
+                                    Some(summary) => format!("{agents}: {summary}"),
+                                    None if agent_working > 0 => format!(
+                                        "{agents}, {}",
+                                        crate::i18n::tr_fmt(
+                                            "{} working",
+                                            &[&agent_working.to_string()],
+                                        )
+                                    ),
+                                    None => agents,
+                                }
                             };
                             let row_height = if is_child { 16.0 } else { 18.0 };
                             let title_size = if is_child { 11.0 } else { 12.0 };
@@ -6690,6 +6712,22 @@ impl Workspace {
                                                     None => container.child(title),
                                                 }
                                             })
+                                            .when_some(child_status, |row, status| row.child(
+                                                div()
+                                                    .id(("sidebar-session-status", sidebar_index))
+                                                    .debug_selector(move || {
+                                                        format!("sidebar-session-status-{sidebar_index}")
+                                                    })
+                                                    .flex_none()
+                                                    .text_size(px(8.5))
+                                                    .text_color(match status {
+                                                        "working" => Theme::global().ACCENT,
+                                                        "failed" | "blocked" => Theme::global().ERROR,
+                                                        "done" => Theme::global().OK,
+                                                        _ => Theme::global().TEXT_DIM,
+                                                    })
+                                                    .child(status),
+                                            ))
                                             .when(agent_total > 0, |row| row.child(
                                                 div()
                                                     .id(("sidebar-agents", sidebar_index))
@@ -6729,7 +6767,12 @@ impl Workspace {
                                                         .hover(|el| el.bg(Theme::global().TOOL_BG))
                                                         .tooltip(move |_, cx| {
                                                             cx.new(|_| remotes::HeaderTooltip(
-                                                                if pinned { "Unpin session" } else { "Pin session" }.into(),
+                                                                crate::i18n::tr(if pinned {
+                                                                    "Unpin session"
+                                                                } else {
+                                                                    "Pin session"
+                                                                })
+                                                                .into(),
                                                             ))
                                                             .into()
                                                         })
@@ -6767,7 +6810,7 @@ impl Workspace {
                                                         .hover(|el| el.bg(Theme::global().TOOL_BG))
                                                         .tooltip(|_, cx| {
                                                             cx.new(|_| remotes::HeaderTooltip(
-                                                                "Remove session from sidebar (transcript stays on disk)".into(),
+                                                                crate::i18n::tr("Remove session from sidebar (transcript stays on disk)").into(),
                                                             ))
                                                             .into()
                                                         })
@@ -6872,9 +6915,9 @@ impl Workspace {
                     .text_size(px(11.0))
                     .text_color(Theme::global().TEXT_DIM)
                     .child(if self.connected {
-                        "no previous sessions"
+                        crate::i18n::tr("no previous sessions")
                     } else {
-                        "loading sessions..."
+                        crate::i18n::tr("loading sessions...")
                     }),
             );
         }
@@ -7322,7 +7365,7 @@ impl Workspace {
                         .child(if available {
                             "Connected"
                         } else {
-                            "Not connected"
+                            crate::i18n::tr("Not connected")
                         }),
                 );
                 previous_availability = Some(available);
@@ -7498,7 +7541,7 @@ impl Workspace {
                             .tooltip(|_, cx| {
                                 cx.new(|_| {
                                     remotes::HeaderTooltip(
-                                        "Review a banked usage reset. Nothing is spent until you confirm."
+                                        crate::i18n::tr("Review a banked usage reset. Nothing is spent until you confirm.")
                                             .into(),
                                     )
                                 })
@@ -7537,7 +7580,7 @@ impl Workspace {
                                 .tooltip(|_, cx| {
                                     cx.new(|_| {
                                         remotes::HeaderTooltip(
-                                            "Opens Jcode pricing in your browser. Nothing is purchased here."
+                                            crate::i18n::tr("Opens Jcode pricing in your browser. Nothing is purchased here.")
                                                 .into(),
                                         )
                                     })
@@ -7590,7 +7633,10 @@ impl Workspace {
                         |period| report.period_amount(period).unwrap_or_else(|| "n/a".into());
                     // Estimates: the tooltip carries the caveat, not the row.
                     let summary =
-                        format!("today {} · total {}", amount("Today"), amount("Lifetime"));
+                        crate::i18n::tr_fmt(
+                            "today {} · total {}",
+                            &[&amount("Today"), &amount("Lifetime")],
+                        );
                     let label = report.account_label.clone().filter(|_| many);
                     history = history.child(
                         div()
@@ -8531,9 +8577,18 @@ impl Workspace {
                     .gap_4()
                     .text_size(px(11.0))
                     .text_color(Theme::global().TEXT_DIM)
-                    .child(format!("{}% learned", (overall * 100.0).round() as u32))
-                    .child(format!("{} keystrokes saved", self.coach.effort_saved))
-                    .child(format!("{} spent the long way", self.coach.effort_wasted)),
+                    .child(crate::i18n::tr_fmt(
+                        "{}% learned",
+                        &[&((overall * 100.0).round() as u32).to_string()],
+                    ))
+                    .child(crate::i18n::tr_fmt(
+                        "{} keystrokes saved",
+                        &[&self.coach.effort_saved.to_string()],
+                    ))
+                    .child(crate::i18n::tr_fmt(
+                        "{} spent the long way",
+                        &[&self.coach.effort_wasted.to_string()],
+                    )),
             );
 
         if let Some(next) = next {
@@ -8757,7 +8812,7 @@ impl Workspace {
                     .unwrap_or_else(|| path.display().to_string())
             };
             let reason = if sets_default && self.pinned_working_dir.as_deref() == path.to_str() {
-                "current default".into()
+                crate::i18n::tr("current default").into()
             } else {
                 reason
             };
@@ -8898,11 +8953,11 @@ impl Workspace {
                             .justify_between()
                             .child(div().text_size(px(14.0)).child(
                                 if self.folder_picker_sets_default {
-                                    "Default directory"
+                                    crate::i18n::tr("Default directory")
                                 } else if self.folder_picker_source.is_some() {
-                                    "switch folder"
+                                    crate::i18n::tr("switch folder")
                                 } else {
-                                    "open folder"
+                                    crate::i18n::tr("open folder")
                                 },
                             ))
                             .child(
@@ -8927,10 +8982,10 @@ impl Workspace {
                             .text_color(Theme::global().TEXT_DIM)
                             .child(if computer {
                                 if self.folder_picker_sets_default {
-                                    "Choose a drive or folder to set as the default directory."
+                                    crate::i18n::tr("Choose a drive or folder to set as the default directory.")
                                         .to_string()
                                 } else {
-                                    "Choose a drive, click folders to browse, then select the project folder."
+                                    crate::i18n::tr("Choose a drive, click folders to browse, then select the project folder.")
                                         .to_string()
                                 }
                             } else if self.folder_picker_sets_default {
@@ -8964,7 +9019,7 @@ impl Workspace {
                                                 }
                                                 None => {
                                                     this.folder_picker_error =
-                                                        Some("Could not find your home folder.".into());
+                                                        Some(crate::i18n::tr("Could not find your home folder.").into());
                                                     cx.notify();
                                                 }
                                             }
@@ -9037,9 +9092,9 @@ impl Workspace {
                                     this.confirm_folder_picker(cx);
                                 }))
                                 .child(if self.folder_picker_sets_default {
-                                    "Set as default"
+                                    crate::i18n::tr("Set as default")
                                 } else {
-                                    "open this folder"
+                                    crate::i18n::tr("open this folder")
                                 }),
                         ),
                     ),
@@ -9249,8 +9304,8 @@ impl Render for Workspace {
             self.coach_display_hint = Some(learning::Hint {
                 skill_id: "focus_first_last",
                 keys: "super-u / super-p",
-                label: "Jump to either end",
-                because: "Skip the extra steps. Go straight to the first or last panel.".into(),
+                label: crate::i18n::tr("Jump to either end"),
+                because: crate::i18n::tr("Skip the extra steps. Go straight to the first or last panel.").into(),
                 shown_at: learning::now(),
             });
             coach_progress = 1.0;
@@ -9887,13 +9942,13 @@ fn expand_folder_input(query: &str, base: &Path, home: Option<&Path>) -> Result<
     if query == "~" {
         return home
             .map(Path::to_path_buf)
-            .ok_or_else(|| "Could not find your home folder.".to_string());
+            .ok_or_else(|| crate::i18n::tr("Could not find your home folder.").to_string());
     }
     if let Some(rest) = query
         .strip_prefix("~/")
         .or_else(|| query.strip_prefix("~\\"))
     {
-        let home = home.ok_or_else(|| "Could not find your home folder.".to_string())?;
+        let home = home.ok_or_else(|| crate::i18n::tr("Could not find your home folder.").to_string())?;
         return Ok(home.join(rest));
     }
     #[cfg(windows)]
@@ -9912,14 +9967,28 @@ fn validate_folder_path(path: &Path) -> Result<PathBuf, String> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
             std::fs::read_dir(path)
-                .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+                .map_err(|error| {
+                    crate::i18n::tr_fmt(
+                        "Cannot open {}: {}",
+                        &[&path.display().to_string(), &error.to_string()],
+                    )
+                })?;
             Ok(path.to_path_buf())
         }
-        Ok(_) => Err(format!("That is a file, not a folder: {}", path.display())),
+        Ok(_) => Err(crate::i18n::tr_fmt(
+            "That is a file, not a folder: {}",
+            &[&path.display().to_string()],
+        )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("Folder not found: {}", path.display()))
+            Err(crate::i18n::tr_fmt(
+                "Folder not found: {}",
+                &[&path.display().to_string()],
+            ))
         }
-        Err(error) => Err(format!("Cannot open {}: {error}", path.display())),
+        Err(error) => Err(crate::i18n::tr_fmt(
+            "Cannot open {}: {}",
+            &[&path.display().to_string(), &error.to_string()],
+        )),
     }
 }
 
@@ -9979,7 +10048,12 @@ fn contains_dot_directory(path: &Path, base: &Path) -> bool {
 
 fn directory_entries(path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut entries = std::fs::read_dir(path)
-        .map_err(|error| format!("could not open {}: {error}", path.display()))?
+        .map_err(|error| {
+            crate::i18n::tr_fmt(
+                "could not open {}: {}",
+                &[&path.display().to_string(), &error.to_string()],
+            )
+        })?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             #[cfg(not(windows))]
@@ -10052,7 +10126,10 @@ fn ranked_folder_matches_for_sessions(
             {
                 reasons.insert(
                     base.to_path_buf(),
-                    format!("contains file · {}", entry.file_name().to_string_lossy()),
+                    crate::i18n::tr_fmt(
+                        "contains file · {}",
+                        &[&entry.file_name().to_string_lossy()],
+                    ),
                 );
                 candidates.push(base.to_path_buf());
             }
@@ -10092,7 +10169,9 @@ fn ranked_folder_matches_for_sessions(
             let reason = reasons
                 .remove(&path)
                 .unwrap_or_else(|| match usage.get(&path).copied() {
-                    Some((count, _)) if count > 1 => format!("frequent · {count} sessions"),
+                    Some((count, _)) if count > 1 => {
+                        crate::i18n::tr_fmt("frequent · {} sessions", &[&count.to_string()])
+                    }
                     Some(_) => "recent".into(),
                     None if path.file_name().is_some_and(|name| {
                         common_names.contains(&name.to_string_lossy().to_lowercase().as_str())
@@ -10282,24 +10361,24 @@ fn sidebar_session_created_ms(session_id: &str) -> Option<u64> {
 fn format_time_ago(created_ms: u64, now_ms: u64) -> String {
     let seconds = now_ms.saturating_sub(created_ms) / 1_000;
     if seconds < 60 {
-        return format!("{seconds}s ago");
+        return crate::i18n::tr_fmt("{}s ago", &[&seconds.to_string()]);
     }
     let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes}m ago");
+        return crate::i18n::tr_fmt("{}m ago", &[&minutes.to_string()]);
     }
     let hours = minutes / 60;
     if hours < 24 {
-        return format!("{hours}h ago");
+        return crate::i18n::tr_fmt("{}h ago", &[&hours.to_string()]);
     }
     let days = hours / 24;
     if days < 7 {
-        return format!("{days}d ago");
+        return crate::i18n::tr_fmt("{}d ago", &[&days.to_string()]);
     }
     if days < 30 {
-        return format!("{}w ago", days / 7);
+        return crate::i18n::tr_fmt("{}w ago", &[&(days / 7).to_string()]);
     }
-    format!("{}mo ago", days / 30)
+    crate::i18n::tr_fmt("{}mo ago", &[&(days / 30).to_string()])
 }
 
 /// `~1.2k tok`, matching the TUI picker's token display. The desktop only has
