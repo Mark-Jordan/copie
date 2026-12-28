@@ -6658,46 +6658,6 @@ impl Workspace {
                                                 )
                                                 .child("files"),
                                         )
-                                        .child(
-                                            div()
-                                                .id("sidebar-accounts-tab")
-                                                .debug_selector(|| "sidebar-accounts-tab".into())
-                                                .flex_none()
-                                                .border_1()
-                                                .border_color(Theme::global().PANEL_BORDER)
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_t_md()
-                                                .h(px(30.0))
-                                                .flex()
-                                                .items_center()
-                                                .when(
-                                                    self.sidebar_view == SidebarView::Accounts,
-                                                    |el| {
-                                                        el.h(px(34.0))
-                                                            .border_b_0()
-                                                            .bg(Theme::global().HEADER_BG)
-                                                    },
-                                                )
-                                                .cursor_pointer()
-                                                .text_size(px(11.0))
-                                                .text_color(
-                                                    if self.sidebar_view == SidebarView::Accounts {
-                                                        Theme::global().TEXT
-                                                    } else {
-                                                        Theme::global().TEXT_DIM
-                                                    },
-                                                )
-                                                .hover(|el| el.bg(Theme::global().HEADER_BG))
-                                                .on_mouse_down(
-                                                    gpui::MouseButton::Left,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        this.sidebar_view = SidebarView::Accounts;
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child("accounts"),
-                                        )
                                         .child(self.render_preference_tab(
                                             SidebarView::Theme,
                                             "theme",
@@ -11957,7 +11917,6 @@ mod tests {
         vcx.run_until_parked();
         for (selector, view) in [
             ("sidebar-files-tab", SidebarView::Files),
-            ("sidebar-accounts-tab", SidebarView::Accounts),
             ("sidebar-sessions-tab", SidebarView::Sessions),
         ] {
             click_sidebar_navigation(&workspace, vcx, selector);
@@ -11979,7 +11938,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn sidebar_accounts_tab_replaces_sessions_and_has_an_empty_state(
+    fn sidebar_accounts_view_replaces_sessions_and_has_an_empty_state(
         cx: &mut gpui::TestAppContext,
     ) {
         let (workspace, vcx) =
@@ -11987,7 +11946,15 @@ mod tests {
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("accounts-section").is_none());
         assert!(vcx.debug_bounds("accounts-empty").is_none());
-        click_sidebar_navigation(&workspace, vcx, "sidebar-accounts-tab");
+        assert!(
+            vcx.debug_bounds("sidebar-accounts-tab").is_none(),
+            "pi-gui has no Jcode accounts tab"
+        );
+        workspace.update(vcx, |w, cx| {
+            w.sidebar_view = SidebarView::Accounts;
+            cx.notify();
+        });
+        vcx.run_until_parked();
         assert_eq!(
             workspace.read_with(vcx, |w, _| w.sidebar_view),
             SidebarView::Accounts
@@ -12010,7 +11977,11 @@ mod tests {
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("accounts-section").is_some());
         assert!(vcx.debug_bounds("accounts-empty").is_none());
-        click_sidebar_navigation(&workspace, vcx, "sidebar-sessions-tab");
+        workspace.update(vcx, |w, cx| {
+            w.sidebar_view = SidebarView::Sessions;
+            cx.notify();
+        });
+        vcx.run_until_parked();
         assert!(vcx.debug_bounds("accounts-section").is_none());
         assert!(vcx.debug_bounds("sidebar-session-list").is_some());
     }

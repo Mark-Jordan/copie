@@ -103,7 +103,17 @@ impl JcodeAccount {
 }
 
 impl Workspace {
-    pub(super) fn render_sidebar_account(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn render_sidebar_account(&self, _cx: &mut Context<Self>) -> gpui::AnyElement {
+        // pi-gui has no Jcode account: provider credentials live in pi itself
+        // and are not managed from the sidebar.
+        div()
+            .id("sidebar-account-area")
+            .flex_none()
+            .into_any_element()
+    }
+
+    #[allow(dead_code)]
+    fn render_jcode_account_pill(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = Theme::global();
         let account = JcodeAccount::current();
         let signed_in = account.signed_in;
