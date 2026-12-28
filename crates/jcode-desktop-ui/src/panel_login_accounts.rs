@@ -200,7 +200,8 @@ fn usage_summary(report: &UsageReport) -> (Option<String>, Option<String>) {
         .into_iter()
         .flatten()
         .collect();
-    let usage = (!parts.is_empty()).then(|| format!("{} (est.)", parts.join(" · ")));
+    let usage = (!parts.is_empty())
+        .then(|| crate::i18n::tr_fmt("{} (est.)", &[&parts.join(" · ")]));
     (usage, plan)
 }
 
@@ -255,9 +256,9 @@ pub(super) fn build_rows(
                         .iter()
                         .any(|(key, value)| key == "Session resets" && value == "Not eligible")
                 }) {
-                    "Resets not eligible".to_owned()
+                    crate::i18n::tr("Resets not eligible").to_owned()
                 } else {
-                    "Reset availability unavailable".to_owned()
+                    crate::i18n::tr("Reset availability unavailable").to_owned()
                 }
             });
             AccountRow {
@@ -576,21 +577,23 @@ fn icon_reset(color: gpui::Rgba) -> gpui::Div {
 /// Caption for a login's banked resets, e.g. "2 resets banked".
 pub(super) fn banked_reset_label(reset: &BankedReset) -> String {
     match (reset.provider, reset.available_count) {
-        (ResetProvider::OpenAi, 1) => "1 reset banked".into(),
-        (ResetProvider::OpenAi, n) if n > 1 => format!("{n} resets banked"),
-        (ResetProvider::Claude, n) if n > 0 => "Session reset ready".into(),
+        (ResetProvider::OpenAi, 1) => crate::i18n::tr("1 reset banked").into(),
+        (ResetProvider::OpenAi, n) if n > 1 => {
+            crate::i18n::tr_fmt("{} resets banked", &[&n.to_string()])
+        }
+        (ResetProvider::Claude, n) if n > 0 => crate::i18n::tr("Session reset ready").into(),
         _ => match reset.next_available_at.as_deref() {
-            Some(at) => format!(
+            Some(at) => crate::i18n::tr_fmt(
                 "0 banked resets · next in {}",
-                jcode_base::usage::format_reset_time(at)
+                &[&jcode_base::usage::format_reset_time(at)],
             ),
-            None => "0 banked resets".into(),
+            None => crate::i18n::tr("0 banked resets").into(),
         },
     }
 }
 
 fn status_chip(label: &'static str, color: gpui::Rgba) -> gpui::Div {
-    chip_base(color).child(label)
+    chip_base(color).child(crate::i18n::tr(label))
 }
 
 fn chip_base(color: gpui::Rgba) -> gpui::Div {
@@ -786,11 +789,12 @@ impl Panel {
             .as_ref()
             .is_some_and(|state| state.selection_only);
         if row.active && !selecting {
-            name_line = name_line.child(chip("In use", theme.ACCENT));
+            name_line = name_line.child(chip(crate::i18n::tr("In use"), theme.ACCENT));
         }
         if !selecting && self.is_default_account(&row.key, position) {
             name_line = name_line.child(
-                chip("Default", theme.ACCENT).debug_selector(|| "login-default-account".into()),
+                chip(crate::i18n::tr("Default"), theme.ACCENT)
+                    .debug_selector(|| "login-default-account".into()),
             );
         }
         if let Some(plan) = &row.plan {
@@ -909,7 +913,10 @@ impl Panel {
                     .tooltip(|_, cx| {
                         cx.new(|_| {
                             super::usage::MeterTooltip(
-                                "Drag to reorder or move between Auto-switch and Manual".into(),
+                                crate::i18n::tr(
+                                    "Drag to reorder or move between Auto-switch and Manual",
+                                )
+                                .to_string(),
                             )
                         })
                         .into()
@@ -954,9 +961,14 @@ impl Panel {
                         .child(label)
                         .tooltip(move |_, cx| {
                             cx.new(|_| {
-                                super::usage::MeterTooltip(format!(
-                                    "Move {direction} in auto-switch order"
-                                ))
+                                super::usage::MeterTooltip(
+                                    crate::i18n::tr(if direction == "up" {
+                                        "Move up in auto-switch order"
+                                    } else {
+                                        "Move down in auto-switch order"
+                                    })
+                                    .to_string(),
+                                )
                             })
                             .into()
                         })
@@ -1051,7 +1063,10 @@ impl Panel {
                     .tooltip(|_, cx| {
                         cx.new(|_| {
                             super::usage::MeterTooltip(
-                                "Send one small live request through this account to confirm it works. Uses a little quota or credit.".into(),
+                                crate::i18n::tr(
+                                    "Send one small live request through this account to confirm it works. Uses a little quota or credit.",
+                                )
+                                .to_string(),
                             )
                         })
                         .into()
@@ -1065,7 +1080,7 @@ impl Panel {
         }
         let label = row.label.clone();
         if selecting {
-            element = element.child(chip("Select provider", theme.ACCENT));
+            element = element.child(chip(crate::i18n::tr("Select provider"), theme.ACCENT));
         }
         element = element.on_click(cx.listener(move |this, _, window, cx| {
             if selecting {
@@ -1198,8 +1213,8 @@ impl Panel {
         if !groups.pooled.is_empty() || !groups.manual.is_empty() {
             out.push(self.render_account_group(
                 "login-group-auto",
-                "Auto-switch",
-                "The first account is the default for new sessions. The rest take over in order when one runs out or fails. Drag the ≡ handle or use ↑ ↓ to reorder.",
+                crate::i18n::tr("Auto-switch"),
+                crate::i18n::tr("The first account is the default for new sessions. The rest take over in order when one runs out or fails. Drag the ≡ handle or use ↑ ↓ to reorder."),
                 &groups.pooled,
                 true,
                 &visible,
@@ -1207,8 +1222,8 @@ impl Panel {
             ));
             out.push(self.render_account_group(
                 "login-group-manual",
-                "Manual",
-                "Never switched to automatically. Used only when you pick it.",
+                crate::i18n::tr("Manual"),
+                crate::i18n::tr("Never switched to automatically. Used only when you pick it."),
                 &groups.manual,
                 false,
                 &visible,
@@ -1248,7 +1263,10 @@ impl Panel {
                             .text_size(px(12.))
                             .cursor_pointer()
                             .hover(|el| el.bg(theme.ACCENT.opacity(0.26)))
-                            .child(format!("+ Another {} account", provider.display_name))
+                            .child(crate::i18n::tr_fmt(
+                                "+ Another {} account",
+                                &[&provider.display_name],
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_login_provider_for(
                                     provider,
