@@ -197,7 +197,7 @@ impl Panel {
                 .text_xs()
                 .child(crate::i18n::tr_fmt(
                     "Offline preview · {}",
-                    &[state.id()],
+                    &[crate::i18n::tr(state.title())],
                 ))
                 .child(
                     div()

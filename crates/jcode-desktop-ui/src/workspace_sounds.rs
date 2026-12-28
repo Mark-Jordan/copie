@@ -41,7 +41,7 @@ impl Workspace {
                         cx.notify();
                     }))
                     .child(crate::i18n::tr("Sound effects"))
-                    .child(div().text_color(if enabled { Theme::global().ACCENT } else { Theme::global().TEXT_DIM }).child(if enabled { "On" } else { "Off" })),
+                    .child(div().text_color(if enabled { Theme::global().ACCENT } else { Theme::global().TEXT_DIM }).child(if enabled { crate::i18n::tr("On") } else { crate::i18n::tr("Off") })),
             )
             .child(div().text_color(Theme::global().TEXT_DIM).child(crate::i18n::tr("Soft cues for messages, attention, errors, finished tasks, and opening or closing panels. Off by default.")))
             .when(enabled, |el| el.child(

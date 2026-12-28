@@ -133,10 +133,10 @@ fn format_age(seconds: u64) -> String {
     const DAY: u64 = 24 * HOUR;
 
     match seconds {
-        0..60 => "just now".to_owned(),
-        60..3600 => format!("{}m ago", seconds / MINUTE),
-        3600..86400 => format!("{}h ago", seconds / HOUR),
-        _ => format!("{}d ago", seconds / DAY),
+        0..60 => crate::i18n::tr("just now").to_owned(),
+        60..3600 => crate::i18n::tr_fmt("{}m ago", &[&(seconds / MINUTE).to_string()]),
+        3600..86400 => crate::i18n::tr_fmt("{}h ago", &[&(seconds / HOUR).to_string()]),
+        _ => crate::i18n::tr_fmt("{}d ago", &[&(seconds / DAY).to_string()]),
     }
 }
 

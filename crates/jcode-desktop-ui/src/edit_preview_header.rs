@@ -100,11 +100,14 @@ impl TimedPreview {
                 cx.stop_propagation();
             });
         let status = if self.header.review.failed {
-            "Failed".to_owned()
+            crate::i18n::tr("Failed").to_owned()
         } else if !self.done {
             crate::i18n::tr("Editing…").to_owned()
         } else if countdown {
-            format!("{}s", (self.timer.remaining_fraction() * 5.).ceil() as u32)
+            crate::i18n::tr_fmt(
+                "{}s",
+                &[&((self.timer.remaining_fraction() * 5.).ceil() as u32).to_string()],
+            )
         } else {
             String::new()
         };

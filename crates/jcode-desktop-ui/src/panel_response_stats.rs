@@ -109,13 +109,22 @@ fn duration_label(seconds: f64) -> Option<String> {
     }
     let seconds = seconds.round() as u64;
     Some(if seconds == 0 {
-        "<1s".into()
+        crate::i18n::tr("<1s").into()
     } else if seconds < 60 {
-        format!("{seconds}s")
+        crate::i18n::tr_fmt("{}s", &[&seconds.to_string()])
     } else if seconds < 3600 {
-        format!("{}m {}s", seconds / 60, seconds % 60)
+        crate::i18n::tr_fmt(
+            "{}m {}s",
+            &[&(seconds / 60).to_string(), &(seconds % 60).to_string()],
+        )
     } else {
-        format!("{}h {}m", seconds / 3600, seconds % 3600 / 60)
+        crate::i18n::tr_fmt(
+            "{}h {}m",
+            &[
+                &(seconds / 3600).to_string(),
+                &(seconds % 3600 / 60).to_string(),
+            ],
+        )
     })
 }
 

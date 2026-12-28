@@ -1572,6 +1572,11 @@ zh_hans_table! {
     "Rate limit" => "速率限制",
     "Disconnected" => "已断开",
     "Login dialog error" => "登录对话框错误",
+    "image {}" => "图片 {}",
+    "<1s" => "<1 秒",
+    "{}s" => "{} 秒",
+    "{}m {}s" => "{} 分 {} 秒",
+    "{}h {}m" => "{} 小时 {} 分",
 }
 
 #[cfg(test)]

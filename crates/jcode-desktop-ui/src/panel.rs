@@ -5775,11 +5775,20 @@ fn available_model_names(routes: &[jcode_sdk::ModelRouteInfo]) -> Vec<String> {
 fn format_tool_elapsed(elapsed: Duration) -> String {
     let secs = elapsed.as_secs();
     if secs < 60 {
-        format!("{secs}s")
+        crate::i18n::tr_fmt("{}s", &[&secs.to_string()])
     } else if secs < 3600 {
-        format!("{}m {:02}s", secs / 60, secs % 60)
+        crate::i18n::tr_fmt(
+            "{}m {}s",
+            &[&(secs / 60).to_string(), &format!("{:02}", secs % 60)],
+        )
     } else {
-        format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
+        crate::i18n::tr_fmt(
+            "{}h {}m",
+            &[
+                &(secs / 3600).to_string(),
+                &format!("{:02}", secs % 3600 / 60),
+            ],
+        )
     }
 }
 

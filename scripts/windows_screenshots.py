@@ -34,6 +34,7 @@ STATES = {
     "accounts": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_ACCOUNTS": "1"}, "warm-neutral", False),
     "account-menu": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_ACCOUNT_MENU": "1"}, "warm-neutral", True),
     "changelog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_CHANGELOG": "1"}, "warm-neutral", False),
+    "settings": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings"}, "warm-neutral", True),
     "error-state": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_PREVIEW_STATE": "disconnected"}, "warm-neutral", True),
     # Caption acceptance: hovers, real maximize/restore click, and drag.
     "caption": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all"}, "warm-neutral", True),
@@ -474,7 +475,10 @@ def capture(name, binary, out_dir, timeout):
         for sub in ("home", "appdata", "localappdata", "jcode", "temp"):
             (root / sub).mkdir()
         config = root / "desktop.toml"
-        config.write_text(f'[appearance]\nlayout_mode = "folder_tabs"\ntheme = "{theme}"\n')
+        language = os.environ.get("JCODE_DESKTOP_SHOT_LANGUAGE", "en")
+        config.write_text(
+            f'[appearance]\nlayout_mode = "folder_tabs"\ntheme = "{theme}"\nlanguage = "{language}"\n'
+        )
         env = {key: os.environ[key] for key in ("SystemRoot", "SystemDrive", "WINDIR", "PATH", "PATHEXT",
                                                   "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
                if key in os.environ}

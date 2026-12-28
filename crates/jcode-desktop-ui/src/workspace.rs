@@ -1450,6 +1450,18 @@ impl Workspace {
                 workspace.sidebar_view = SidebarView::Learn;
                 workspace.tutorial_page = stage - 1;
             }
+            if let Ok(view) = std::env::var("JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW") {
+                workspace.sidebar_view = match view.as_str() {
+                    "accounts" => SidebarView::Accounts,
+                    "files" => SidebarView::Files,
+                    "theme" => SidebarView::Theme,
+                    "learn" => SidebarView::Learn,
+                    "sessions" => SidebarView::Sessions,
+                    _ => SidebarView::Settings,
+                };
+                workspace.show_sidebar = true;
+                workspace.compact_sidebar_open = true;
+            }
         } else if requested_session.is_none() {
             // A direct launch needs no draft. A configured remote default
             // would otherwise start a second session in that hidden slot.

@@ -1486,7 +1486,10 @@ impl PromptInput {
             let label = if media_type.starts_with("video/") {
                 media_type.clone()
             } else {
-                format!("image {}", self.attachments.len() + 1)
+                crate::i18n::tr_fmt(
+                    "image {}",
+                    &[&(self.attachments.len() + 1).to_string()],
+                )
             };
             if let Some(attachment) = Attachment::restore(AttachmentSnapshot {
                 media_type,
