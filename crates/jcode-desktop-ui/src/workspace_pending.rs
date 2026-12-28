@@ -83,20 +83,23 @@ impl Workspace {
         };
         let request_id = next_remote_draft_id(&host);
         self.remotes.failed = false;
-        self.remotes.status = Some(format!("Preparing connection to {host}…"));
+        self.remotes.status = Some(crate::i18n::tr_fmt(
+            "Preparing connection to {}…",
+            &[&host],
+        ));
         self.mount_session_draft(
             request_id.clone(),
             None,
             if host == remotes::MANAGED_CLOUD_HOST {
-                "Jcode Cloud unavailable".into()
+                crate::i18n::tr("Jcode Cloud unavailable").into()
             } else {
-                format!("Connecting to {host}…")
+                crate::i18n::tr_fmt("Connecting to {}…", &[&host])
             },
             cx,
         );
         let panel = self.slots[self.active].panel.clone();
         panel.update(cx, |panel, cx| {
-            panel.status = format!("Preparing connection to {host}…");
+            panel.status = crate::i18n::tr_fmt("Preparing connection to {}…", &[&host]);
             cx.notify();
         });
         self.create_remote_draft_session(host, request_id, cx);

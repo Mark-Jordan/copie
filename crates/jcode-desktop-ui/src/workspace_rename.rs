@@ -11,9 +11,9 @@ pub(super) struct Editor {
 fn validated_title(title: &str) -> Result<String, &'static str> {
     let title = title.trim();
     if title.is_empty() {
-        Err("Enter a session title.")
+        Err(crate::i18n::tr("Enter a session title."))
     } else if title.chars().any(char::is_control) {
-        Err("Use a single line for the session title.")
+        Err(crate::i18n::tr("Use a single line for the session title."))
     } else {
         Ok(title.to_owned())
     }
@@ -56,7 +56,7 @@ impl Workspace {
         let weak = cx.weak_entity();
         let cancel = weak.clone();
         let input = cx.new(|cx| {
-            let mut input = PromptInput::new(cx, "Session title", move |title, _, _, app| {
+            let mut input = PromptInput::new(cx, crate::i18n::tr("Session title"), move |title, _, _, app| {
                 let _ = weak.update(app, |this, cx| this.save_session_title(&title, cx));
             })
             .without_command_completion()
@@ -99,13 +99,15 @@ impl Workspace {
             .iter()
             .any(|slot| slot.panel == editor.target && !slot.closing)
         {
-            editor.error = Some("This session has been closed.".into());
+            editor.error = Some(crate::i18n::tr("This session has been closed.").into());
             cx.notify();
             return;
         }
         if editor.target.read(cx).is_busy() {
-            editor.error =
-                Some("Wait for this session to finish working, then save your title.".into());
+            editor.error = Some(
+                crate::i18n::tr("Wait for this session to finish working, then save your title.")
+                    .into(),
+            );
             cx.notify();
             return;
         }

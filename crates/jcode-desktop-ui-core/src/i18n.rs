@@ -1247,6 +1247,13 @@ zh_hans_table! {
     "Cache read: {} tokens." => "缓存读取：{} 个 token。",
     "Cache write: {} tokens." => "缓存写入：{} 个 token。",
     "Token usage was not reported." => "未上报 token 用量。",
+    "Enter a session title." => "请输入会话标题。",
+    "Use a single line for the session title." => "会话标题只能使用单行。",
+    "Session title" => "会话标题",
+    "This session has been closed." => "此会话已关闭。",
+    "Wait for this session to finish working, then save your title." => "请等此会话完成工作后再保存标题。",
+    "Preparing connection to {}…" => "正在准备连接到 {}…",
+    "Jcode Cloud unavailable" => "Jcode Cloud 不可用",
 }
 
 #[cfg(test)]
