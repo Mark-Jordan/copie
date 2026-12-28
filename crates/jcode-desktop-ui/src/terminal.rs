@@ -103,8 +103,10 @@ impl TerminalPanel {
         let resource_id = host.terminal_create(requested_id, working_dir.as_deref());
         let status = match (resource_id, requested_id) {
             (Some(_), _) => String::new(),
-            (None, Some(_)) => "terminal session is no longer available".into(),
-            _ => "terminal unavailable".into(),
+            (None, Some(_)) => {
+                crate::i18n::tr("terminal session is no longer available").into()
+            }
+            _ => crate::i18n::tr("terminal unavailable").into(),
         };
         let poll = cx.spawn(async move |this, cx| {
             let Some(id) = resource_id else { return };

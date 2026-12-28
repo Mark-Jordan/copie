@@ -319,7 +319,7 @@ fn command_suggestions_with_efforts(
             .filter(|model| query.is_empty() || model.to_ascii_lowercase().contains(&query))
             .map(|model| CommandSuggestion {
                 value: format!("/model {model}"),
-                help: "Switch this session".into(),
+                help: crate::i18n::tr("Switch this session").into(),
                 detail: None,
                 header: None,
                 toggle: None,
@@ -747,7 +747,10 @@ impl PromptInput {
 
     pub(crate) fn set_pending_session(&mut self, pending: bool, cx: &mut Context<Self>) {
         self.pending_session = pending;
-        if !pending && self.attachment_notice.as_deref() == Some(PENDING_COMMAND_NOTICE) {
+        if !pending
+            && self.attachment_notice.as_deref()
+                == Some(crate::i18n::tr(PENDING_COMMAND_NOTICE))
+        {
             self.attachment_notice = None;
         }
         cx.notify();
@@ -971,7 +974,7 @@ impl PromptInput {
                     || crate::commands::is_accounts_command(&self.content)
                     || crate::commands::reset_command(&self.content).is_some()))
         {
-            self.attachment_notice = Some(PENDING_COMMAND_NOTICE.into());
+            self.attachment_notice = Some(crate::i18n::tr(PENDING_COMMAND_NOTICE).into());
             cx.notify();
             return;
         }
@@ -1138,7 +1141,8 @@ impl PromptInput {
     ) {
         let label = image.label();
         let Some(preview) = preview_image(&image.media_type, image.bytes.clone()) else {
-            self.attachment_notice = Some("could not preview pasted image".into());
+            self.attachment_notice =
+                Some(crate::i18n::tr("could not preview pasted image").into());
             cx.notify();
             return;
         };
@@ -1162,7 +1166,9 @@ impl PromptInput {
             }
             Ok(None) => {}
             Err(error) => {
-                self.attachment_notice = Some(format!("image paste unavailable: {error}").into());
+                self.attachment_notice = Some(
+                    crate::i18n::tr_fmt("image paste unavailable: {}", &[&error.to_string()]).into(),
+                );
             }
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {

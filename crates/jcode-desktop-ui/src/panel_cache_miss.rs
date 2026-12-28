@@ -57,9 +57,9 @@ impl CacheMissNotice {
     /// Compact lead label matching Jcode TUI (`2.05K KV cache miss`).
     pub(super) fn label(&self) -> String {
         let kind = if self.is_refresh() {
-            "KV cache refresh"
+            crate::i18n::tr("KV cache refresh")
         } else {
-            "KV cache miss"
+            crate::i18n::tr("KV cache miss")
         };
         if self.missed_tokens > 0 {
             format!("{} {kind}", format_kv_tokens(self.missed_tokens))
@@ -76,13 +76,16 @@ impl CacheMissNotice {
             parts.push(reason);
         }
         if self.message.contains("[prefix unchanged]") {
-            parts.push("prefix unchanged".to_string());
+            parts.push(crate::i18n::tr("prefix unchanged").to_string());
         }
         if self.expected_tokens > 0 {
             let pct = ((self.read_tokens as f64 / self.expected_tokens as f64) * 100.0)
                 .round()
                 .clamp(0.0, 100.0);
-            parts.push(format!("{pct:.0}% hit"));
+            parts.push(crate::i18n::tr_fmt(
+                "{}% hit",
+                &[&format!("{pct:.0}")],
+            ));
         }
         if parts.is_empty() {
             String::new()

@@ -38,7 +38,9 @@ impl Panel {
         panel.todoist = None;
         // Even a detached input submitted programmatically must never send to
         // the synthetic document identity.
-        panel.input = cx.new(|cx| PromptInput::new(cx, "Read-only document", |_, _, _, _| {}));
+        panel.input = cx.new(|cx| {
+            PromptInput::new(cx, crate::i18n::tr("Read-only document"), |_, _, _, _| {})
+        });
         panel.side_document = Some(SideDocument {
             snapshot: SideDocumentSnapshot {
                 owner_session_id: owner_session_id.into(),
