@@ -123,7 +123,7 @@ impl State {
             return (
                 Project {
                     key: OTHER.into(),
-                    label: "No directory".into(),
+                    label: crate::i18n::tr("No directory").into(),
                     location: None,
                 },
                 None,
@@ -351,7 +351,9 @@ impl Workspace {
                     actions = actions.child(
                         sidebar_worktrees::header_action(
                             format!("sidebar-project-worktree-{index}").into(),
-                            "New worktree: start a branch in its own checkout",
+                            crate::i18n::tr(
+                                "New worktree: start a branch in its own checkout",
+                            ),
                             sidebar_worktrees::icon(sidebar_worktrees::BRANCH_ICON, 11.0),
                             true,
                             group,
@@ -371,7 +373,7 @@ impl Workspace {
                     actions = actions.child(
                         sidebar_worktrees::header_action(
                             format!("sidebar-project-new-{index}").into(),
-                            "New thread in this project",
+                            crate::i18n::tr("New thread in this project"),
                             div().child("+").into_any_element(),
                             true,
                             group,
@@ -393,7 +395,9 @@ impl Workspace {
                     actions = actions.child(
                         sidebar_worktrees::header_action(
                             format!("sidebar-project-delete-{index}").into(),
-                            "Remove project from the sidebar (files stay on disk)",
+                            crate::i18n::tr(
+                                "Remove project from the sidebar (files stay on disk)",
+                            ),
                             sidebar_worktrees::icon(sidebar_worktrees::TRASH_ICON, 11.0),
                             true,
                             group,
@@ -428,14 +432,17 @@ impl Workspace {
                 format!(
                     "{} · {}",
                     if checkout.linked {
-                        "Worktree"
+                        crate::i18n::tr("Worktree")
                     } else {
-                        "Main checkout"
+                        crate::i18n::tr("Main checkout")
                     },
                     compact_working_dir(&checkout.path)
                 ),
             ),
-            None => ("Outside Git".into(), "Threads outside any checkout".into()),
+            None => (
+                crate::i18n::tr("Outside Git").into(),
+                crate::i18n::tr("Threads outside any checkout").into(),
+            ),
         };
         let path = checkout.map(|checkout| checkout.path.clone());
         div()
@@ -491,7 +498,7 @@ impl Workspace {
                     sidebar_worktrees::hover_actions(group, 4.0).child(
                         sidebar_worktrees::header_action(
                             format!("sidebar-checkout-new-{index}").into(),
-                            "New thread on this branch",
+                            crate::i18n::tr("New thread on this branch"),
                             div().child("+").into_any_element(),
                             true,
                             group,

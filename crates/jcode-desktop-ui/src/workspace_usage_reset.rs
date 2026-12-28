@@ -68,7 +68,9 @@ fn network<T>(operation: impl std::future::Future<Output = T>) -> Result<T, Stri
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|_| "Could not start the reset check. Please try again.".to_string())
+        .map_err(|_| {
+            crate::i18n::tr("Could not start the reset check. Please try again.").to_string()
+        })
         .map(|runtime| runtime.block_on(operation))
 }
 
@@ -79,7 +81,10 @@ fn prepare(provider: ResetProvider, label: Option<String>) -> Result<PrepareResu
                 match jcode_base::usage::prepare_openai_usage_reset_for_account(label).await {
                     Ok(Some(pending)) => Ok(PrepareResult::Ready(Pending::OpenAi(pending))),
                     Ok(None) => Ok(PrepareResult::Nothing(
-                        "No banked OpenAI resets are available. Nothing was changed.".into(),
+                        crate::i18n::tr(
+                            "No banked OpenAI resets are available. Nothing was changed.",
+                        )
+                        .into(),
                     )),
                     Err(error) => Err(first_line(&error.to_string())),
                 }
@@ -115,7 +120,7 @@ fn redeem(pending: &Pending) -> RedeemResult {
                     (
                         outcome
                             .message()
-                            .replace("Use /usage", "Check the accounts list"),
+                            .replace("Use /usage", crate::i18n::tr("Check the accounts list")),
                         true,
                     )
                 }),
@@ -276,8 +281,8 @@ impl Workspace {
             return div().into_any_element();
         };
         let title = match dialog.provider {
-            ResetProvider::OpenAi => "Reset OpenAI usage limits",
-            ResetProvider::Claude => "Reset Claude session limit",
+            ResetProvider::OpenAi => crate::i18n::tr("Reset OpenAI usage limits"),
+            ResetProvider::Claude => crate::i18n::tr("Reset Claude session limit"),
         };
         let login = match &dialog.stage {
             Stage::Review(pending)
@@ -286,7 +291,9 @@ impl Workspace {
             _ => dialog
                 .account_label
                 .clone()
-                .unwrap_or_else(|| format!("default {} login", dialog.provider.label())),
+                .unwrap_or_else(|| {
+                    crate::i18n::tr_fmt("default {} login", &[dialog.provider.label()])
+                }),
         };
 
         let line = |text: String| {
@@ -298,11 +305,14 @@ impl Workspace {
         };
         let mut body = div().flex().flex_col().gap_1();
         let mut primary: Option<(&'static str, bool)> = None;
-        let mut cancel_label = "Cancel";
+        let mut cancel_label = crate::i18n::tr("Cancel");
         match &dialog.stage {
             Stage::Checking => {
                 body = body.child(line(
-                    "Checking which resets this login can use. Nothing is spent yet.".into(),
+                    crate::i18n::tr(
+                        "Checking which resets this login can use. Nothing is spent yet.",
+                    )
+                    .into(),
                 ));
             }
             Stage::Review(pending) => {
@@ -318,11 +328,11 @@ impl Workspace {
                         .text_color(theme.WARN)
                         .child(crate::i18n::tr("This spends one reset and cannot be undone. It does not buy credits or raise your plan limits.")),
                 );
-                primary = Some(("Reset now", true));
+                primary = Some((crate::i18n::tr("Reset now"), true));
             }
             Stage::Redeeming(_) => {
-                body = body.child(line("Requesting the reset…".into()));
-                primary = Some(("Resetting…", false));
+                body = body.child(line(crate::i18n::tr("Requesting the reset…").into()));
+                primary = Some((crate::i18n::tr("Resetting…"), false));
             }
             Stage::Done { message, ok } => {
                 body = body.child(
@@ -333,7 +343,7 @@ impl Workspace {
                         .text_color(if *ok { theme.OK } else { theme.TEXT_DIM })
                         .child(message.clone()),
                 );
-                cancel_label = "Close";
+                cancel_label = crate::i18n::tr("Close");
             }
             Stage::Uncertain { message, .. } => {
                 body = body
@@ -346,10 +356,13 @@ impl Workspace {
                             .child(message.clone()),
                     )
                     .child(line(
-                        "The reset may already have applied. Retrying sends the same request, so it cannot spend a second reset.".into(),
+                        crate::i18n::tr(
+                            "The reset may already have applied. Retrying sends the same request, so it cannot spend a second reset.",
+                        )
+                        .into(),
                     ));
-                primary = Some(("Retry same reset", true));
-                cancel_label = "Close";
+                primary = Some((crate::i18n::tr("Retry same reset"), true));
+                cancel_label = crate::i18n::tr("Close");
             }
         }
         let redeeming = matches!(dialog.stage, Stage::Redeeming(_));
