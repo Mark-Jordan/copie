@@ -471,6 +471,9 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
 /// Pre-load the streaming engine so the first recording streams text right
 /// away instead of waiting for the model to load.
 pub(crate) fn warm_engine() {
+    if !crate::config::voice().enabled {
+        return;
+    }
     let model = selected_model();
     if model.kind != Kind::StreamingCtc || !model_ready(model) {
         return;
