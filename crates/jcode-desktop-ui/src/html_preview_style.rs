@@ -81,7 +81,7 @@ impl Preview {
                 cx.new(|cx| {
                     let mut field = PromptInput::new(
                         cx,
-                        "CSS overrides, e.g. body { font-size: 18px }",
+                        crate::i18n::tr("CSS overrides, e.g. body { font-size: 18px }"),
                         |_, _, _, _| {},
                     )
                     .without_command_completion()
@@ -94,7 +94,8 @@ impl Preview {
         let too_long = editor.read(cx).content.len() > MAX_CSS;
         let mut choices = div().flex().items_center().flex_wrap().gap_2();
         for (label, themed) in [("Desktop theme", true), ("Original", false)] {
-            choices = choices.child(pill(label, label, self.styles.themed == themed).on_click(
+            let text = crate::i18n::tr(label);
+            choices = choices.child(pill(label, text, self.styles.themed == themed).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.styles.themed = themed;
                     this.sync_style();
@@ -103,7 +104,7 @@ impl Preview {
             ));
         }
         choices = choices
-            .child(pill("html-css-reset", "Reset", false).on_click(cx.listener(
+            .child(pill("html-css-reset", crate::i18n::tr("Reset"), false).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.styles.themed = true;
                     this.styles.overrides.clear();
@@ -115,7 +116,7 @@ impl Preview {
                 },
             )))
             .child(
-                pill("html-css-apply", "Apply CSS", true).on_click(cx.listener(
+                pill("html-css-apply", crate::i18n::tr("Apply CSS"), true).on_click(cx.listener(
                     |this, _, _, cx| {
                         if let Some(editor) = &this.styles.editor {
                             let text = &editor.read(cx).content;
@@ -145,9 +146,11 @@ impl Preview {
                         theme.TEXT_DIM
                     })
                     .child(if too_long {
-                        "CSS exceeds 16 KiB. Shorten it and apply again."
+                        crate::i18n::tr("CSS exceeds 16 KiB. Shorten it and apply again.")
                     } else {
-                        "Overrides apply to this preview only. Shift+Enter inserts a line break."
+                        crate::i18n::tr(
+                            "Overrides apply to this preview only. Shift+Enter inserts a line break.",
+                        )
                     }),
             )
     }

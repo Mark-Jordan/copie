@@ -57,7 +57,7 @@ impl Panel {
             .when(self.image_pane_open, |el| el.bg(theme.ACCENT_DIM))
             .hover(|el| el.bg(theme.QUOTE_BG))
             .tooltip(|_, cx| {
-                cx.new(|_| super::usage::MeterTooltip("Session images".into()))
+                cx.new(|_| super::usage::MeterTooltip(crate::i18n::tr("Session images").into()))
                     .into()
             })
             .child(
@@ -83,7 +83,7 @@ impl Panel {
         let label = image
             .label
             .clone()
-            .unwrap_or_else(|| "Image attachment".into());
+            .unwrap_or_else(|| crate::i18n::tr("Image attachment").into());
         div()
             .id(("transcript-image-link", index))
             .debug_selector(move || format!("transcript-image-link-{index}"))
@@ -95,9 +95,14 @@ impl Panel {
             .bg(Theme::global().USER_BG)
             .cursor_pointer()
             .hover(|el| el.text_color(Theme::global().TEXT))
-            .child(format!(
-                "{} · {label} · View in Images ↗",
-                image.model_input_caption().unwrap_or("Image attachment")
+            .child(crate::i18n::tr_fmt(
+                "{} · {} · View in Images ↗",
+                &[
+                    image
+                        .model_input_caption()
+                        .unwrap_or(crate::i18n::tr("Image attachment")),
+                    label.as_str(),
+                ],
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.image_pane_selected = Some(index);
@@ -150,7 +155,10 @@ impl Panel {
                             .truncate()
                             .text_size(px(13.))
                             .text_color(theme.TEXT)
-                            .child(format!("Session images · {}", indices.len())),
+                            .child(crate::i18n::tr_fmt(
+                                "Session images · {}",
+                                &[&indices.len().to_string()],
+                            )),
                     )
                     .child(
                         div()
@@ -203,7 +211,10 @@ impl Panel {
                                     .p_3()
                                     .text_size(px(12.))
                                     .text_color(theme.TEXT_DIM)
-                                    .child(format!("Could not display {}", image.media_type)),
+                                    .child(crate::i18n::tr_fmt(
+                                        "Could not display {}",
+                                        &[&image.media_type],
+                                    )),
                             )
                         }),
                 )
@@ -217,7 +228,7 @@ impl Panel {
                             image
                                 .label
                                 .clone()
-                                .unwrap_or_else(|| "Image attachment".into()),
+                                .unwrap_or_else(|| crate::i18n::tr("Image attachment").into()),
                         ),
                 )
                 .child(
@@ -229,7 +240,11 @@ impl Panel {
                         .flex_none()
                         .text_size(px(10.))
                         .text_color(theme.TEXT_FAINT)
-                        .child(image.model_input_caption().unwrap_or("Session attachment"))
+                        .child(
+                            image
+                                .model_input_caption()
+                                .unwrap_or(crate::i18n::tr("Session attachment")),
+                        )
                         .child(
                             div()
                                 .id("session-image-latest")
@@ -240,9 +255,9 @@ impl Panel {
                                 .cursor_pointer()
                                 .hover(|el| el.bg(theme.QUOTE_BG))
                                 .child(if self.image_pane_selected.is_none() {
-                                    "Following latest"
+                                    crate::i18n::tr("Following latest")
                                 } else {
-                                    "Follow latest"
+                                    crate::i18n::tr("Follow latest")
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.image_pane_selected = None;
@@ -312,7 +327,10 @@ impl Panel {
                                         .justify_center()
                                         .text_size(px(11.))
                                         .text_color(theme.TEXT_DIM)
-                                        .child(format!("Image {}", number + 1))
+                                        .child(crate::i18n::tr_fmt(
+                                            "Image {}",
+                                            &[&(number + 1).to_string()],
+                                        ))
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.image_pane_selected = Some(index);

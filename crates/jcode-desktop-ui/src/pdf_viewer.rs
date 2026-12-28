@@ -100,7 +100,9 @@ impl PdfViewer {
         let payload = self.payload.clone();
         let work = cx.background_executor().spawn(async move {
             let payload = payload.ok_or_else(|| {
-                anyhow::anyhow!("PDF data is unavailable. Ask the agent to reload this panel.")
+                anyhow::anyhow!(crate::i18n::tr(
+                    "PDF data is unavailable. Ask the agent to reload this panel."
+                ))
             })?;
             PdfDocument::from_base64(&payload).map(Arc::new)
         });
@@ -139,7 +141,7 @@ impl PdfViewer {
             let (width, height) = reader.into_dimensions()?;
             anyhow::ensure!(
                 width > 0 && height > 0 && width <= 4096 && height <= 4096,
-                "Invalid PDF page dimensions"
+                crate::i18n::tr("Invalid PDF page dimensions")
             );
             Ok::<_, anyhow::Error>((bytes, width as f32 / height as f32))
         });
@@ -251,14 +253,19 @@ impl Render for PdfViewer {
             .child(
                 div().id("pdf-page-number").px_2().child(
                     count
-                        .map(|count| format!("Page {} of {count}", self.state.page))
+                        .map(|count| {
+                            crate::i18n::tr_fmt(
+                                "Page {} of {}",
+                                &[&self.state.page.to_string(), &count.to_string()],
+                            )
+                        })
                         .unwrap_or_else(|| "PDF".into()),
                 ),
             )
             .children(
                 [
                     ("pdf-zoom-out", "−", -0.25f32),
-                    ("pdf-fit-width", "Fit width", 0.),
+                    ("pdf-fit-width", crate::i18n::tr("Fit width"), 0.),
                     ("pdf-zoom-in", "+", 0.25),
                 ]
                 .into_iter()

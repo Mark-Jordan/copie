@@ -600,8 +600,11 @@ impl Workspace {
         } else {
             "Super+J / Super+K"
         };
-        let tooltip: gpui::SharedString =
-            format!("Go to workspace {} ({shortcut})", target + 1).into();
+        let tooltip: gpui::SharedString = crate::i18n::tr_fmt(
+            "Go to workspace {} ({})",
+            &[&(target + 1).to_string(), shortcut],
+        )
+        .into();
         div()
             .debug_selector(|| "tab-next-workspace-slot".into())
             .absolute()
@@ -1089,7 +1092,12 @@ impl Workspace {
                     .occlude()
                     .cursor_pointer()
                     .tooltip(move |_, cx| {
-                        cx.new(|_| TabTooltip(format!("Workspace {}", row + 1).into()))
+                        cx.new(|_| {
+                            TabTooltip(
+                                crate::i18n::tr_fmt("Workspace {}", &[&(row + 1).to_string()])
+                                    .into(),
+                            )
+                        })
                             .into()
                     })
                     .child(

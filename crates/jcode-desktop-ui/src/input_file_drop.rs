@@ -27,7 +27,7 @@ impl PromptInput {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach files".into()),
+            prompt: Some(crate::i18n::tr("Attach files").into()),
         });
         cx.spawn_in(window, async move |input, cx| {
             let result = selection.await;
@@ -38,7 +38,12 @@ impl PromptInput {
                     Ok(Ok(None)) => {}
                     _ => {
                         input.attachment_notice =
-                            Some("File picker unavailable. Drag files here instead.".into());
+                            Some(
+                                crate::i18n::tr(
+                                    "File picker unavailable. Drag files here instead.",
+                                )
+                                .into(),
+                            );
                         cx.notify();
                     }
                 }
@@ -94,8 +99,8 @@ impl PromptInput {
             self.update_attachment_count();
         } else if !referenced.is_empty() {
             self.attachment_notice = Some(match referenced.len() {
-                1 => "file path added".into(),
-                count => format!("{count} file paths added").into(),
+                1 => crate::i18n::tr("file path added").into(),
+                count => crate::i18n::tr_fmt("{} file paths added", &[&count.to_string()]).into(),
             });
         }
         window.focus(&self.focus_handle.clone(), cx);

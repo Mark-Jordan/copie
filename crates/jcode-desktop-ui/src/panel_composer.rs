@@ -44,7 +44,7 @@ impl Panel {
         let theme = Theme::global();
         let screenshot_mode = crate::config::display().screenshot_mode;
         let account_label = if screenshot_mode {
-            "Account hidden".to_string()
+            crate::i18n::tr("Account hidden").to_string()
         } else {
             serving_account_label(
                 self.provider.as_deref(),
@@ -316,7 +316,10 @@ impl Panel {
                                         .tooltip(|_, cx| {
                                             cx.new(|_| {
                                                 super::usage::MeterTooltip(
-                                                    "Attach images, videos (up to 16 MiB), or file paths".into(),
+                                                    crate::i18n::tr(
+                                                        "Attach images, videos (up to 16 MiB), or file paths",
+                                                    )
+                                                    .into(),
                                                 )
                                             }).into()
                                         })
