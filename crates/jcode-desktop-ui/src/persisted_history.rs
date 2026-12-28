@@ -18,16 +18,19 @@ pub(crate) fn is_local_session_id(id: &str) -> bool {
 
 pub(crate) fn load(id: &str) -> Result<History, String> {
     if !is_local_session_id(id) {
-        return Err("Not a local session.".into());
+        return Err(crate::i18n::tr("Not a local session.").into());
     }
     let path = jcode_base::session::session_path(id)
-        .map_err(|_| "Conversation storage unavailable.".to_owned())?;
+        .map_err(|_| crate::i18n::tr("Conversation storage unavailable.").to_owned())?;
     load_path(&path)
 }
 
 pub(crate) fn load_path(path: &std::path::Path) -> Result<History, String> {
     let session = jcode_base::session::Session::load_from_path(path)
-        .map_err(|_| "Conversation preview unavailable. Resume to load this session.".to_owned())?;
+        .map_err(|_| {
+            crate::i18n::tr("Conversation preview unavailable. Resume to load this session.")
+                .to_owned()
+        })?;
     Ok(render(&session))
 }
 

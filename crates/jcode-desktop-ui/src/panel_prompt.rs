@@ -362,9 +362,9 @@ impl Panel {
                             cx.notify();
                         }))
                         .child(if expanded {
-                            "Collapse prompt"
+                            crate::i18n::tr("Collapse prompt")
                         } else {
-                            "… Expand prompt"
+                            crate::i18n::tr("… Expand prompt")
                         }),
                 )
             })

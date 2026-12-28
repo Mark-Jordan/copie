@@ -37,9 +37,9 @@ impl Panel {
             .provider_route_spec(provider.id, self.model.as_deref());
         let Some(spec) = spec else {
             if let Some(state) = self.login.as_mut() {
-                state.error = Some(format!(
+                state.error = Some(crate::i18n::tr_fmt(
                     "{} has no available model for this session.",
-                    provider.display_name
+                    &[&provider.display_name],
                 ));
             }
             cx.notify();
@@ -52,9 +52,9 @@ impl Panel {
                 model: spec.clone(),
             });
         }
-        self.items.push(Item::Assistant(format!(
+        self.items.push(Item::Assistant(crate::i18n::tr_fmt(
             "Switching provider to {}…",
-            provider.display_name
+            &[&provider.display_name],
         )));
         self.focus_input(window, cx);
         cx.notify();
@@ -97,11 +97,11 @@ impl Panel {
         } else if rows.is_empty() {
             body = body.child(
                 if state.status_loading || state.accounts.accounts.is_none() {
-                    "Loading providers…"
+                    crate::i18n::tr("Loading providers…")
                 } else if query.trim().is_empty() {
-                    "No connected providers. Add a sign-in in Accounts first."
+                    crate::i18n::tr("No connected providers. Add a sign-in in Accounts first.")
                 } else {
-                    "No matching providers."
+                    crate::i18n::tr("No matching providers.")
                 },
             );
         } else {

@@ -145,8 +145,13 @@ fn pill(theme: &Theme, text: String) -> Div {
         .child(text)
 }
 
-fn plural(count: usize, word: &str) -> String {
-    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+fn tool_count_label(count: usize) -> String {
+    let count_text = count.to_string();
+    if count == 1 {
+        crate::i18n::tr_fmt("{} tool", &[&count_text])
+    } else {
+        crate::i18n::tr_fmt("{} tools", &[&count_text])
+    }
 }
 
 pub(super) fn render(
@@ -188,10 +193,12 @@ pub(super) fn render(
                 .debug_selector(|| "mcp-list-summary".into())
                 .text_size(px(12.0))
                 .text_color(theme.TEXT_FAINT)
-                .child(format!(
+                .child(crate::i18n::tr_fmt(
                     "{} connected · {}",
-                    view.servers.len(),
-                    plural(view.tool_count(), "tool")
+                    &[
+                        &view.servers.len().to_string(),
+                        &tool_count_label(view.tool_count()),
+                    ],
                 )),
         )
         .when_some(tokens, |el, tokens| el.child(tokens));
@@ -232,7 +239,7 @@ pub(super) fn render(
                             .flex_none()
                             .text_size(px(12.0))
                             .text_color(theme.TEXT_FAINT)
-                            .child(plural(server.tools.len(), "tool")),
+                            .child(tool_count_label(server.tools.len())),
                     ),
             )
             .when(!server.tools.is_empty(), |el| {
@@ -249,7 +256,10 @@ pub(super) fn render(
                         )
                         .when(hidden > 0, |el| {
                             el.child(
-                                pill(theme, format!("+{hidden} more"))
+                                pill(
+                                    theme,
+                                    crate::i18n::tr_fmt("+{} more", &[&hidden.to_string()]),
+                                )
                                     .id(("mcp-list-more", index * 256 + n))
                                     .debug_selector(|| "mcp-list-more".into())
                                     .text_color(theme.LINK)
@@ -299,7 +309,7 @@ pub(super) fn render(
                         if server.enabled {
                             server.name.clone()
                         } else {
-                            format!("{} · disabled", server.name)
+                            crate::i18n::tr_fmt("{} · disabled", &[&server.name])
                         },
                     )
                 }),

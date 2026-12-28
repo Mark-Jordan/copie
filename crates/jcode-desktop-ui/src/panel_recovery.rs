@@ -203,7 +203,8 @@ impl Panel {
         // this pill was painted. Never replay the original user payload.
         if self.can_resume_error(index, message) {
             self.submit_or_queue(
-                "Continue the task from where you left off. Do not repeat tool calls or edits that already completed.".into(),
+                crate::i18n::tr("Continue the task from where you left off. Do not repeat tool calls or edits that already completed.")
+                    .into(),
                 Vec::new(),
                 false,
                 cx,

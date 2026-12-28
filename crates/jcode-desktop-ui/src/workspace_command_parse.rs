@@ -29,10 +29,10 @@ pub(crate) fn parse(content: &str) -> Option<WorkspaceCommand> {
     let tail = tail.trim();
     Some(match name {
         "/graphvis" if tail.is_empty() => GraphVis,
-        "/graphvis" => Invalid("Usage: /graphvis"),
+        "/graphvis" => Invalid(crate::i18n::tr("Usage: /graphvis")),
         "/observe" => Observe(tail.into()),
         "/splitview" | "/split-view" => Mirror(tail.into()),
-        "/btw" if tail.is_empty() => Invalid("Usage: /btw <side question>"),
+        "/btw" if tail.is_empty() => Invalid(crate::i18n::tr("Usage: /btw <side question>")),
         "/btw" | "/fork" | "/split" => Fork((!tail.is_empty()).then(|| tail.into())),
         "/ssh" => Machines((!tail.is_empty()).then(|| tail.into())),
         "/resume" | "/active" => Resume {
@@ -40,12 +40,12 @@ pub(crate) fn parse(content: &str) -> Option<WorkspaceCommand> {
             query: tail.into(),
         },
         "/catchup" if matches!(tail, "" | "list" | "next") => Catchup(tail == "next"),
-        "/catchup" => Invalid("Usage: /catchup [list|next]"),
+        "/catchup" => Invalid(crate::i18n::tr("Usage: /catchup [list|next]")),
         "/remote" => Remote(tail.into()),
         "/transfer" if tail.is_empty() => Transfer,
-        "/transfer" => Invalid("Usage: /transfer"),
+        "/transfer" => Invalid(crate::i18n::tr("Usage: /transfer")),
         "/server-reload" if tail.is_empty() => ServerReload,
-        "/server-reload" => Invalid("Usage: /server-reload"),
+        "/server-reload" => Invalid(crate::i18n::tr("Usage: /server-reload")),
         "/selfdev" => Selfdev(tail.into()),
         "/back" if tail.is_empty() => Back,
         "/workspace" if tail.is_empty() => Workspace,
@@ -72,7 +72,9 @@ pub(crate) fn parse(content: &str) -> Option<WorkspaceCommand> {
         | "/fast-macos-release"
         | "/remote-release"
         | "/cut-release"
-        | "/commit-push-release" => Invalid("This Desktop command does not accept arguments."),
+        | "/commit-push-release" => {
+            Invalid(crate::i18n::tr("This Desktop command does not accept arguments."))
+        }
         _ => return None,
     })
 }

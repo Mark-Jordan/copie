@@ -29,7 +29,9 @@ impl Decorations for DesktopText<'_> {
         mark.id(("pinned-todo-confidence", index))
             .debug_selector(|| "todo-row-confidence".into())
             .tooltip(move |_, cx| {
-                cx.new(|_| usage::MeterTooltip(format!("Confidence: {confidence}")))
+                cx.new(|_| {
+                    usage::MeterTooltip(crate::i18n::tr_fmt("Confidence: {}", &[&confidence]))
+                })
                     .into()
             })
             .into_any_element()
@@ -111,9 +113,9 @@ impl Panel {
                     .overflow_y_scroll()
                     .role(gpui::Role::Button)
                     .aria_label(if expanded {
-                        "Collapse todo list"
+                        crate::i18n::tr("Collapse todo list")
                     } else {
-                        "Expand todo list"
+                        crate::i18n::tr("Expand todo list")
                     })
                     .cursor_pointer()
                     .on_click(cx.listener(|panel, event: &gpui::ClickEvent, _, cx| {

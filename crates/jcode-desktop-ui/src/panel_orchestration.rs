@@ -125,9 +125,9 @@ impl Panel {
                     .text_size(px(12.))
                     .text_color(Theme::global().TEXT_DIM)
                     .child(if state.loaded {
-                        "No live sessions."
+                        crate::i18n::tr("No live sessions.")
                     } else {
-                        "Looking for live sessions…"
+                        crate::i18n::tr("Looking for live sessions…")
                     }),
             );
         }
@@ -161,7 +161,10 @@ impl Panel {
                             .debug_selector(|| "orchestration-summary".into())
                             .text_size(px(11.))
                             .text_color(Theme::global().TEXT_DIM)
-                            .child(format!("{} live · {running} running", state.sessions.len())),
+                            .child(crate::i18n::tr_fmt(
+                                "{} live · {} running",
+                                &[&state.sessions.len().to_string(), &running.to_string()],
+                            )),
                     ),
             )
             .child(div().flex_1().min_h_0().relative().child(list).child(
