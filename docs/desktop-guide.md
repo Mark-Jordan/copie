@@ -240,6 +240,7 @@ ai_font = "Urbanist"            # Assistant prose only (defaults to ui_font)
 mono_font = "JetBrainsMono Nerd Font"
 text_scale = 1.0                 # 0.75 through 2.0
 reduce_motion = false
+background_opacity = 1.0         # 0.2 through 1.0 in 5% steps
 
 [desktop.appearance.colors]
 bg = "#090909"                  # #RRGGBB or #RRGGBBAA
