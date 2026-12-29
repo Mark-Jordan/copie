@@ -277,6 +277,232 @@ fn clicking_terminal_in_workspace_keeps_terminal_focused_and_active(cx: &mut gpu
     });
 }
 
+#[gpui::test]
+fn caption_buttons_stay_clickable_after_terminal_opens(cx: &mut gpui::TestAppContext) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    // The user's layout is FolderTabs with several sessions open, and the
+    // terminal is opened into that row.
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-session-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ];
+    let press = |vcx: &mut gpui::VisualTestContext, selector: &'static str, area, context: &str| {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} painted {context}"));
+        let center = bounds.center();
+        vcx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} native hit test {context}"
+        );
+        // `handle_nc_mouse_down_msg` dispatches the press into GPUI before it
+        // records which caption button is held. If any listener claims it, the
+        // native caption action is skipped and the button is dead.
+        let down = vcx.update(|window, cx| {
+            assert!(
+                window.captured_hitbox().is_none(),
+                "no pointer capture may route the caption press elsewhere {context}"
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            )
+        });
+        assert!(
+            down.propagate,
+            "{selector} native press must not be swallowed by a GPUI listener {context}"
+        );
+        let up = vcx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            )
+        });
+        assert!(
+            up.propagate,
+            "{selector} native release must not be swallowed by a GPUI listener {context}"
+        );
+        vcx.run_until_parked();
+    };
+    let check_buttons = |vcx: &mut gpui::VisualTestContext, context: &str| {
+        for (selector, area) in buttons {
+            let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} painted {context}"));
+            vcx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+            vcx.run_until_parked();
+            assert_eq!(
+                vcx.update(|window, _| window.debug_window_control_area()),
+                Some(area),
+                "{selector} native hit test {context}"
+            );
+        }
+    };
+    check_buttons(vcx, "before a terminal exists");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "before a terminal exists");
+    }
+
+    focus(&workspace, vcx, true);
+    dispatch_keystrokes(vcx, "super-t");
+    vcx.run_until_parked();
+    check_buttons(vcx, "after a terminal opens");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "after a terminal opens");
+    }
+
+    // A terminal cursor blink notifies only the terminal panel view.
+    let panel = workspace.read_with(vcx, |w, _| w.slots[w.active].panel.clone());
+    vcx.update(|_, cx| {
+        panel.update(cx, |panel, cx| panel.notify_terminal_for_test(cx));
+    });
+    vcx.run_until_parked();
+    check_buttons(vcx, "after a terminal blink redraw");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "after a terminal blink redraw");
+    }
+}
+
+/// The caption hit test must not depend on a fresh mouse event. A workspace
+/// repaint while the pointer rests on a caption button (a streaming update, a
+/// terminal redraw, or activation) must keep reporting that button to
+/// `WM_NCHITTEST` instead of falling back to the drag caption.
+#[gpui::test]
+fn caption_buttons_stay_hittable_after_workspace_repaint(cx: &mut gpui::TestAppContext) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-repaint-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ];
+    for (selector, area) in buttons {
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"));
+        let center = bounds.center();
+        vcx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} before repaint"
+        );
+        // Repaint the workspace root without moving the mouse. The pointer is
+        // still over the button.
+        vcx.update(|_, cx| {
+            workspace.update(cx, |_, cx| cx.notify());
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} after workspace repaint without mouse movement"
+        );
+    }
+}
+
+/// `WM_NCHITTEST` carries the pointer position in lParam and is processed
+/// before the queued mouse-move messages. The platform callback must resolve
+/// the button from that position, not from the last mouse event, or a click
+/// that lands on a caption button while the cached pointer is still on the
+/// drag area is answered as `HTCAPTION` and drags the window.
+#[gpui::test]
+fn caption_hit_test_uses_the_message_position_not_the_last_mouse_event(
+    cx: &mut gpui::TestAppContext,
+) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-stale-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    let drag = vcx
+        .debug_bounds("window-caption-drag")
+        .expect("caption drag area painted");
+    let drag_point = gpui::point(drag.origin.x + gpui::px(8.0), drag.center().y);
+    vcx.simulate_mouse_move(drag_point, None, gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|window, _| window.debug_window_control_area()),
+        Some(gpui::WindowControlArea::Drag),
+        "pointer rests on the drag caption"
+    );
+
+    for (selector, area) in [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ] {
+        let center = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"))
+            .center();
+        // The hit test message names the button, while the cached mouse event
+        // still names the drag area.
+        assert_eq!(
+            vcx.hit_test_window_control_at(center),
+            Some(area),
+            "{selector} hit test at the message position"
+        );
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area_at(center)),
+            Some(area),
+            "{selector} window control area at the message position"
+        );
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(gpui::WindowControlArea::Drag),
+            "the cached pointer position must not be used for the hit test"
+        );
+    }
+}
+
 fn check_existing_service_panel(cx: &mut gpui::TestAppContext, chord: &str, session_id: &str) {
     let (workspace, vcx, commands) = setup(cx);
     // Deliberately use a bare panel, not new_gmail/new_todoist. This exercises

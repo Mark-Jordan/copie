@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           rev=$(grep -m1 -o 'rev = "[0-9a-f]*"' jcode-desktop/Cargo.toml | cut -d'"' -f2)
-          git clone --quiet https://github.com/1jehuang/gpui gpui
+          git clone --quiet https://github.com/Mark-Jordan/gpui gpui
           git -C gpui checkout --quiet "$rev"
           cd gpui
           cargo test -p gpui --lib --features test-support -- file_drop
