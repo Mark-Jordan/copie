@@ -2,7 +2,9 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     io::{Read, Write},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use jcode_desktop_api::{
@@ -27,6 +29,63 @@ struct TerminalResource {
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     output: Arc<Mutex<Output>>,
     attachments: usize,
+    process_id: Option<u32>,
+    reported_cwd: Option<PathBuf>,
+    last_cwd_check: Option<Instant>,
+}
+
+impl TerminalResource {
+    /// Track the shell's real working directory without changing the host ABI.
+    /// The host appends a private OSC 7 sequence to the output stream when it
+    /// changes. Older UIs drain and ignore OSC; new UIs use it for the path
+    /// header, git detection and completion.
+    fn poll_working_directory(&mut self) {
+        let Some(pid) = self.process_id else {
+            return;
+        };
+        let now = Instant::now();
+        if self
+            .last_cwd_check
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_millis(180))
+        {
+            return;
+        }
+        self.last_cwd_check = Some(now);
+        let Some(directory) = jcode_desktop_sys::process_working_directory(pid) else {
+            return;
+        };
+        if self.reported_cwd.as_deref() == Some(directory.as_path()) {
+            return;
+        }
+        self.reported_cwd = Some(directory.clone());
+        let mut output = self.output.lock().expect("terminal output poisoned");
+        if output.closed {
+            return;
+        }
+        output.bytes.extend_from_slice(b"\x1b]7;");
+        output
+            .bytes
+            .extend_from_slice(encode_osc_path(&directory).as_bytes());
+        output.bytes.push(0x07);
+        if output.bytes.len() > MAX_REPLAY_BYTES {
+            let remove = output.bytes.len() - MAX_REPLAY_BYTES;
+            output.bytes.drain(..remove);
+            output.available_from += remove as u64;
+        }
+    }
+}
+
+fn encode_osc_path(directory: &Path) -> String {
+    let mut encoded = String::new();
+    for &byte in directory.to_string_lossy().as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'\\' | b':' | b'.' | b'-' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 #[derive(Default)]
@@ -135,9 +194,16 @@ unsafe extern "C-unwind" fn terminal_create(
 fn spawn_terminal(working_dir: Option<&str>) -> anyhow::Result<TerminalResource> {
     let shell = default_shell();
     let is_fish = shell.ends_with("/fish") || shell == "fish";
+    let is_powershell = {
+        let lower = shell.to_ascii_lowercase();
+        lower.ends_with("pwsh.exe") || lower.ends_with("powershell.exe")
+    };
     let mut command = CommandBuilder::new(shell);
     if is_fish {
         command.arg("--interactive");
+    }
+    if is_powershell {
+        command.arg("-NoLogo");
     }
     command.env("TERM", "xterm-256color");
     command.env("TERM_PROGRAM", "jcode-desktop");
@@ -146,10 +212,18 @@ fn spawn_terminal(working_dir: Option<&str>) -> anyhow::Result<TerminalResource>
         command.cwd(dir);
     }
 
-    spawn_terminal_command(command)
+    spawn_terminal_command(
+        command,
+        working_dir
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok()),
+    )
 }
 
-fn spawn_terminal_command(command: CommandBuilder) -> anyhow::Result<TerminalResource> {
+fn spawn_terminal_command(
+    command: CommandBuilder,
+    initial_cwd: Option<PathBuf>,
+) -> anyhow::Result<TerminalResource> {
     let pair = native_pty_system().openpty(PtySize {
         rows: ROWS,
         cols: COLS,
@@ -157,6 +231,7 @@ fn spawn_terminal_command(command: CommandBuilder) -> anyhow::Result<TerminalRes
         pixel_height: 0,
     })?;
     let mut child = pair.slave.spawn_command(command)?;
+    let process_id = child.process_id();
     let killer = child.clone_killer();
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader()?;
@@ -204,6 +279,9 @@ fn spawn_terminal_command(command: CommandBuilder) -> anyhow::Result<TerminalRes
         killer,
         output,
         attachments: 1,
+        process_id,
+        reported_cwd: initial_cwd,
+        last_cwd_check: None,
     })
 }
 
@@ -289,13 +367,14 @@ unsafe extern "C-unwind" fn terminal_read(
             ..Default::default()
         };
     }
-    let terminals = state.terminals.lock().expect("terminal lock poisoned");
-    let Some(resource) = terminals.resources.get(&id) else {
+    let mut terminals = state.terminals.lock().expect("terminal lock poisoned");
+    let Some(resource) = terminals.resources.get_mut(&id) else {
         return TerminalRead {
             closed: 1,
             ..Default::default()
         };
     };
+    resource.poll_working_directory();
     let output = resource.output.lock().expect("terminal output poisoned");
     let cursor = cursor.max(output.available_from);
     let relative = usize::try_from(cursor - output.available_from)
@@ -334,6 +413,7 @@ unsafe extern "C-unwind" fn terminal_release(context: *mut c_void, id: u64) {
     }
 }
 
+#[cfg(unix)]
 fn default_shell() -> String {
     for candidate in ["/usr/bin/fish", "/bin/fish", "/bin/bash", "/bin/sh"] {
         if std::path::Path::new(candidate).exists() {
@@ -341,6 +421,30 @@ fn default_shell() -> String {
         }
     }
     std::env::var("SHELL").unwrap_or_else(|_| "sh".into())
+}
+
+#[cfg(windows)]
+fn default_shell() -> String {
+    if let Some(shell) = std::env::var_os("JCODE_DESKTOP_SHELL")
+        .or_else(|| std::env::var_os("PI_GUI_SHELL"))
+        .filter(|value| !value.is_empty())
+    {
+        return shell.to_string_lossy().into_owned();
+    }
+    for candidate in ["pwsh.exe", "powershell.exe"] {
+        if let Some(path) = executable_in_path(candidate) {
+            return path.to_string_lossy().into_owned();
+        }
+    }
+    std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into())
+}
+
+#[cfg(windows)]
+fn executable_in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 #[cfg(test)]
@@ -368,7 +472,9 @@ mod tests {
         let mut command = CommandBuilder::new("/bin/sh");
         command.arg("-c");
         command.arg(script);
-        let resource = spawn_terminal_command(command).expect("spawn scripted PTY");
+        let resource =
+            spawn_terminal_command(command, Some(std::env::current_dir().unwrap()))
+                .expect("spawn scripted PTY");
         let mut terminals = state.terminals.lock().unwrap();
         terminals.next_id += 1;
         let id = terminals.next_id;
@@ -483,7 +589,7 @@ mod tests {
         let same = host.terminal_create(Some(id), None).expect("reattach PTY");
         assert_eq!(same, id);
         host.terminal_release(id);
-        assert!(host.terminal_write(same, b"printf '%s%s\\n' jcode-pty- preserved\r"));
+        assert!(host.terminal_write(same, preserved_command()));
 
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut cursor = 0;
@@ -506,6 +612,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn terminal_resizes_and_reports_shell_exit() {
         let state = HostState::default();
         let api = state.api();
@@ -513,20 +620,23 @@ mod tests {
         let host = unsafe { HostHandle::new(&api) }.unwrap();
         let id = host.terminal_create(None, None).expect("create PTY");
 
-        assert!(host.terminal_resize(id, 24, 80));
-        state
-            .terminals
-            .lock()
-            .unwrap()
-            .resources
-            .get_mut(&id)
-            .unwrap()
-            .killer
-            .kill()
-            .unwrap();
-
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let startup_deadline = Instant::now() + Duration::from_secs(2);
         let mut cursor = 0;
+        let mut parser = handterm_common::terminal::Terminal::new(COLS, ROWS);
+        while Instant::now() < startup_deadline {
+            let mut buffer = [0; 4096];
+            let read = host.terminal_read(id, cursor, &mut buffer);
+            cursor = read.next_cursor;
+            parser.process(&buffer[..read.copied]);
+            if !parser.grid.get_all_text().trim().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert!(host.terminal_resize(id, 24, 80));
+        assert!(host.terminal_write(id, b"exit\r"));
+        let deadline = Instant::now() + Duration::from_secs(3);
         let closed = loop {
             let mut buffer = [0; 4096];
             let read = host.terminal_read(id, cursor, &mut buffer);
@@ -587,10 +697,7 @@ mod tests {
             !contents.to_ascii_lowercase().contains("error"),
             "shell startup rendered an error: {contents}"
         );
-        assert!(host.terminal_write(
-            id,
-            b"printf '%s%s %s|%s\\n' jcode-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r",
-        ));
+        assert!(host.terminal_write(id, identity_command()));
         let command_deadline = Instant::now() + Duration::from_secs(2);
         let mut command_ran = false;
         while Instant::now() < command_deadline {
@@ -617,5 +724,21 @@ mod tests {
             parser.grid.get_all_text(),
         );
         host.terminal_release(id);
+    }
+
+    fn preserved_command() -> &'static [u8] {
+        if cfg!(windows) {
+            b"Write-Output 'jcode-pty-preserved'\r"
+        } else {
+            b"printf '%s%s\\n' jcode-pty- preserved\r"
+        }
+    }
+
+    fn identity_command() -> &'static [u8] {
+        if cfg!(windows) {
+            b"Write-Output ('jcode-terminal-ready ' + $env:TERM_PROGRAM + '|' + $env:COLORTERM)\r"
+        } else {
+            b"printf '%s%s %s|%s\\n' jcode-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"
+        }
     }
 }

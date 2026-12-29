@@ -62,3 +62,61 @@ fn hovered_inactive_tab_close_targets_that_tab_only(cx: &mut gpui::TestAppContex
         assert!(w.rename_editor.is_none());
     });
 }
+
+#[gpui::test]
+fn terminal_tab_close_button_dismisses_the_terminal(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx) = cx.add_window_view(|_, cx| {
+        let mut w = Workspace::for_test(learning::Coach::new(), cx);
+        w.layout_mode = crate::config::LayoutMode::FolderTabs;
+        w
+    });
+    vcx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.new_terminal(&NewTerminal, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    workspace.read_with(vcx, |w, cx| {
+        assert_eq!(w.slots.len(), 1);
+        assert_eq!(w.slots[0].panel.read(cx).session_id, "terminal");
+    });
+    workspace.update(vcx, |w, cx| {
+        w.live_tabs.settle();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let tab = vcx.debug_bounds("live-session-tab-0").unwrap();
+    vcx.update(|window, cx| window.simulate_mouse_move(tab.center(), cx));
+    vcx.run_until_parked();
+    workspace.update(vcx, |w, cx| {
+        w.live_tabs.settle();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let close = vcx
+        .debug_bounds("close-session-button-0")
+        .expect("hovered terminal tab shows its close pill");
+    vcx.update(|window, cx| window.simulate_mouse_move(close.center(), cx));
+    vcx.run_until_parked();
+    vcx.simulate_click(close.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    workspace.read_with(vcx, |w, _| {
+        assert!(
+            w.slots[0].closing,
+            "the close pill handler must mark the terminal closing"
+        );
+    });
+    workspace.update_in(vcx, |w, window, cx| {
+        w.remove_finished_closing_panels(
+            std::time::Instant::now() + std::time::Duration::from_secs(1),
+            window,
+            cx,
+        );
+    });
+    workspace.read_with(vcx, |w, _| {
+        assert!(
+            w.slots.is_empty(),
+            "the terminal tab's close pill must dismiss the panel"
+        );
+    });
+}

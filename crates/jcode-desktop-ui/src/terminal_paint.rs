@@ -115,7 +115,16 @@ impl TerminalPanel {
     ) -> Scene {
         let theme = Theme::global();
         let mut style = window.text_style();
-        style.font_family = theme.FONT_MONO.into();
+        let font_family: SharedString = if crate::config::get().appearance.mono_font.is_some() {
+            theme.FONT_MONO.into()
+        } else if let Some(font) = &self.terminal_font {
+            font.clone()
+        } else {
+            let chosen = pick_terminal_font(window, theme);
+            self.terminal_font = Some(chosen.clone());
+            chosen
+        };
+        style.font_family = font_family.into();
         style.font_size = px(FONT_SIZE).into();
         let cell_width = window
             .text_system()
@@ -135,8 +144,8 @@ impl TerminalPanel {
         let background = theme.panel_background(self.surface_focused);
         let base_bg = packed(background);
         let cursor = grid.cursor_pos();
-        let show_cursor = self.terminal.cursor_visible && grid.scroll_offset == 0 && !self.exited;
         let focused = self.focus.is_focused(window);
+        let show_cursor = self.terminal.cursor_visible && grid.scroll_offset == 0 && !self.exited;
         for row in 0..grid.rows {
             let mut col = 0;
             while col < grid.cols {
@@ -147,11 +156,7 @@ impl TerminalPanel {
                 }
                 let start_col = col;
                 let selected = is_in_selection(grid.selection, row, col);
-                let block_cursor = show_cursor
-                    && focused
-                    && cursor == (col, row)
-                    && self.terminal.cursor_style == CursorStyle::Block;
-                let colors = resolve_cell_colors(cell, base_fg, base_bg, block_cursor, selected);
+                let colors = resolve_cell_colors(cell, base_fg, base_bg, false, selected);
                 let mut text = grid
                     .cell_grapheme_at_scroll(row, col)
                     .map(str::to_owned)
@@ -173,7 +178,6 @@ impl TerminalPanel {
                             || next.ch > 127
                             || grid.cell_grapheme_at_scroll(row, col).is_some()
                             || is_in_selection(grid.selection, row, col) != selected
-                            || block_cursor
                             || (show_cursor && cursor == (col, row))
                         {
                             break;
@@ -269,12 +273,8 @@ impl TerminalPanel {
                 ] {
                     scene.decorations.push(fill(rect, cursor_color));
                 }
-            } else {
+            } else if self.cursor_blink_visible {
                 match self.terminal.cursor_style {
-                    CursorStyle::Bar => scene.decorations.push(fill(
-                        Bounds::new(origin, size(px(2.), px(LINE_HEIGHT))),
-                        cursor_color,
-                    )),
                     CursorStyle::Underline => scene.decorations.push(fill(
                         Bounds::new(
                             origin + point(px(0.), px(LINE_HEIGHT - 2.)),
@@ -282,7 +282,20 @@ impl TerminalPanel {
                         ),
                         cursor_color,
                     )),
-                    CursorStyle::Block => {}
+                    CursorStyle::Bar | CursorStyle::Block => {
+                        // A slim rounded bar reads lighter than the legacy
+                        // full-cell block while keeping the exact column.
+                        scene.decorations.push(
+                            fill(
+                                Bounds::new(
+                                    origin + point(px(0.5), px(1.5)),
+                                    size(px(1.8), px(LINE_HEIGHT - 3.0)),
+                                ),
+                                cursor_color,
+                            )
+                            .corner_radii(px(1.0)),
+                        );
+                    }
                 }
             }
         }
@@ -307,7 +320,7 @@ impl TerminalPanel {
             };
             scene.backgrounds.push(fill(
                 Bounds::new(origin, size(bounds.size.width, px(LINE_HEIGHT))),
-                background,
+                chrome::glass_colors(theme, self.surface_focused).base,
             ));
             scene.lines.push((origin, shaped));
         }

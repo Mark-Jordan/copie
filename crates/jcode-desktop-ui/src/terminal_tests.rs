@@ -481,3 +481,124 @@ fn trackpad_pinch_reports_ctrl_wheel_and_suppresses_pinch_pan(cx: &mut gpui::Tes
         assert_eq!(panel.terminal.grid.scroll_offset, 3)
     });
 }
+
+#[gpui::test]
+fn header_tracks_osc7_directory_and_git_branch(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let nested = repo.join("src");
+    std::fs::create_dir_all(repo.join(".git/refs/heads")).unwrap();
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/feature/gui\n").unwrap();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        TerminalPanel::new(
+            Some(temp.path().to_string_lossy().into_owned()),
+            None,
+            None,
+            HostHandle::inert(),
+            cx,
+        )
+    });
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| {
+        assert!(panel.git.is_none(), "temp root is not a repository");
+    });
+    assert!(vcx.debug_bounds("terminal-cwd").is_some());
+    assert!(vcx.debug_bounds("terminal-git-branch").is_none());
+
+    let osc = format!("\x1b]7;{}\x07", nested.to_string_lossy());
+    panel.update(vcx, |panel, cx| {
+        panel.process_output(osc.as_bytes(), false);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| {
+        assert_eq!(panel.cwd.as_deref(), Some(nested.as_path()));
+        assert_eq!(panel.git.as_ref().unwrap().branch, "feature/gui");
+    });
+    assert!(vcx.debug_bounds("terminal-git-branch").is_some());
+
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    panel.update(vcx, |panel, cx| {
+        panel.refresh_git();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| {
+        assert_eq!(panel.git.as_ref().unwrap().branch, "main");
+    });
+
+    let outside = format!("\x1b]7;{}\x07", temp.path().to_string_lossy());
+    panel.update(vcx, |panel, cx| {
+        panel.process_output(outside.as_bytes(), false);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| assert!(panel.git.is_none()));
+    assert!(vcx.debug_bounds("terminal-git-branch").is_none());
+}
+
+#[gpui::test]
+fn tab_completion_cycles_paths_and_escape_dismisses(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("alpha.txt"), "").unwrap();
+    std::fs::write(temp.path().join("alpine.txt"), "").unwrap();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        TerminalPanel::new(
+            Some(temp.path().to_string_lossy().into_owned()),
+            None,
+            None,
+            HostHandle::inert(),
+            cx,
+        )
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.status.clear();
+            panel.focus(window, cx);
+            panel.line_input = "ls al".into();
+        });
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| {
+        assert!(panel.completion.is_some());
+        assert_eq!(panel.line_input, "ls alpha.txt ");
+    });
+    assert!(vcx.debug_bounds("terminal-completion").is_some());
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| {
+        assert_eq!(panel.line_input, "ls alpine.txt ");
+    });
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, _| assert!(panel.completion.is_none()));
+    assert!(vcx.debug_bounds("terminal-completion").is_none());
+}
+
+#[gpui::test]
+fn cd_command_updates_the_header_directory_without_waiting_for_osc(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        TerminalPanel::new(
+            Some(temp.path().to_string_lossy().into_owned()),
+            None,
+            None,
+            HostHandle::inert(),
+            cx,
+        )
+    });
+    panel.update(vcx, |panel, _| {
+        panel.line_input = "cd project".into();
+        panel.apply_cd_command("cd project");
+        assert_eq!(panel.cwd.as_deref(), Some(project.as_path()));
+    });
+}

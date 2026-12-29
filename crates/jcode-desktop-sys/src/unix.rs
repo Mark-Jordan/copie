@@ -3,7 +3,7 @@
 use std::ffi::CString;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn c_path(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
@@ -16,6 +16,19 @@ fn check(rc: libc::c_int) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// Working directory of another process when the kernel exposes it.
+#[cfg(target_os = "linux")]
+pub fn process_working_directory(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// Other Unix systems do not expose another process's cwd without extra
+/// privileges or platform-specific tracing tools.
+#[cfg(not(target_os = "linux"))]
+pub fn process_working_directory(_pid: u32) -> Option<PathBuf> {
+    None
 }
 
 /// Effective group id of this process.

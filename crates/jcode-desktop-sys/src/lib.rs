@@ -17,6 +17,10 @@ pub use unix::*;
 mod windows_drives;
 #[cfg(windows)]
 pub use windows_drives::*;
+#[cfg(windows)]
+mod windows_process;
+#[cfg(windows)]
+pub use windows_process::*;
 
 /// A filesystem root the user can browse, such as a Windows drive or a Unix
 /// mount root.
