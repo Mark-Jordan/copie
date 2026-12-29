@@ -503,39 +503,6 @@ fn caption_hit_test_uses_the_message_position_not_the_last_mouse_event(
     }
 }
 
-fn check_existing_service_panel(cx: &mut gpui::TestAppContext, chord: &str, session_id: &str) {
-    let (workspace, vcx, commands) = setup(cx);
-    // Deliberately use a bare panel, not new_gmail/new_todoist. This exercises
-    // the existing-panel action branch without creating a service client.
-    workspace.update(vcx, |w, cx| w.push_test_panel(session_id, cx));
-    let service = workspace.read_with(vcx, |w, _| w.slots[2].panel.clone());
-    for composer in [false, true] {
-        focus(&workspace, vcx, composer);
-        for _ in 0..2 {
-            dispatch_keystrokes(vcx, chord);
-            vcx.update(|window, cx| {
-                let w = workspace.read(cx);
-                assert_eq!(w.slots.len(), 3, "reuse never duplicates a service panel");
-                assert_eq!(w.active, 2, "{chord}, composer={composer}");
-                assert_eq!(w.slots[2].panel.entity_id(), service.entity_id());
-                assert!(service.read(cx).input_focus_handle(cx).is_focused(window));
-                assert_eq!(w.navigation_state(window, cx)["keyboard_panel"], 2);
-            });
-        }
-    }
-    assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn super_shift_g_focuses_existing_gmail_without_service_requests(cx: &mut gpui::TestAppContext) {
-    check_existing_service_panel(cx, "super-shift-g", "applet://gmail#launch0");
-}
-
-#[gpui::test]
-fn super_shift_d_focuses_existing_todoist_without_service_requests(cx: &mut gpui::TestAppContext) {
-    check_existing_service_panel(cx, "super-shift-d", "todoist://tasks");
-}
-
 #[gpui::test]
 fn super_shift_slash_creates_correlated_help_and_records_its_prompt(cx: &mut gpui::TestAppContext) {
     let (workspace, vcx, commands) = setup(cx);

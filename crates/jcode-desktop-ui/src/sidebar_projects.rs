@@ -142,7 +142,9 @@ impl State {
             .root(directory)
             .unwrap_or_else(|| PathBuf::from(directory));
         let root_text = root.to_string_lossy().into_owned();
-        let subdirectory = match Path::new(directory).strip_prefix(&root) {
+        // The project key is the plain spelling of the root, so the directory
+        // is spelled the same way before the two are compared.
+        let subdirectory = match plain_path(PathBuf::from(directory)).strip_prefix(&root) {
             Ok(relative) if relative.as_os_str().is_empty() => None,
             Ok(relative) => Some(relative.to_string_lossy().into_owned()),
             // A linked worktree lives outside the main checkout.
@@ -187,16 +189,43 @@ fn path_label(path: &str) -> String {
         .unwrap_or(compact)
 }
 
+/// `canonicalize` prefixes Windows paths with `\\?\`, while session working
+/// directories never carry it. Both spellings name the same directory, so
+/// project keys and checkout paths are compared in the plain form: otherwise a
+/// linked worktree looks like a project of its own.
+#[cfg(not(windows))]
+pub(super) fn plain_path(path: PathBuf) -> PathBuf {
+    path
+}
+
+#[cfg(windows)]
+pub(super) fn plain_path(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    // Verbatim UNC paths are spelled `\\?\UNC\server\share`.
+    match rest.strip_prefix("UNC\\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")),
+        None => PathBuf::from(rest),
+    }
+}
+
 /// Nearest enclosing repository. Linked worktrees resolve to the main
 /// checkout so every branch of one repository shares a project.
 pub(super) fn git_root(directory: &Path) -> Option<PathBuf> {
     for ancestor in directory.ancestors() {
         let marker = ancestor.join(".git");
         if marker.is_dir() {
-            return Some(ancestor.to_path_buf());
+            return Some(plain_path(ancestor.to_path_buf()));
         }
         if marker.is_file() {
-            return Some(linked_worktree_main(ancestor, &marker).unwrap_or(ancestor.to_path_buf()));
+            return Some(
+                linked_worktree_main(ancestor, &marker)
+                    .unwrap_or_else(|| plain_path(ancestor.to_path_buf())),
+            );
         }
     }
     None
@@ -234,7 +263,9 @@ pub(super) fn probe_checkout(directory: &Path) -> Option<Checkout> {
             ),
         };
         return Some(Checkout {
-            path: ancestor.to_string_lossy().into_owned(),
+            path: plain_path(ancestor.to_path_buf())
+                .to_string_lossy()
+                .into_owned(),
             branch,
             linked,
         });
@@ -248,7 +279,10 @@ fn linked_worktree_main(worktree: &Path, marker: &Path) -> Option<PathBuf> {
     let gitdir = worktree.join(gitdir);
     // Submodules have no commondir and remain their own project.
     let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
-    let common = std::fs::canonicalize(gitdir.join(common.trim())).ok()?;
+    // `commondir` is relative to the worktree's gitdir, so the `..` segments
+    // must be resolved before the main checkout can be compared with a session
+    // directory. Canonicalizing also yields the plain Windows spelling.
+    let common = plain_path(std::fs::canonicalize(gitdir.join(common.trim())).ok()?);
     (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
 }
 
@@ -577,7 +611,8 @@ mod tests {
     #[test]
     fn repositories_group_subdirectories_and_linked_worktrees() {
         let temp = tempfile::tempdir().unwrap();
-        let repo = std::fs::canonicalize(temp.path()).unwrap().join("repo");
+        // Sessions report plain paths, so the fixture spells them the same way.
+        let repo = plain_path(std::fs::canonicalize(temp.path()).unwrap()).join("repo");
         std::fs::create_dir_all(repo.join(".git/worktrees/feature")).unwrap();
         std::fs::create_dir_all(repo.join("crates/ui")).unwrap();
         let feature = repo.parent().unwrap().join("feature");
@@ -611,7 +646,12 @@ mod tests {
         assert_eq!(root.label, "repo");
         assert_eq!(none, None);
         assert_eq!(nested.key, root.key);
-        assert_eq!(sub.as_deref(), Some("crates/ui"));
+        let expected_sub = Path::new("crates").join("ui");
+        assert_eq!(
+            sub.as_deref().map(Path::new),
+            Some(expected_sub.as_path()),
+            "the directory is reported relative to the project root"
+        );
         assert_eq!(linked.key, root.key);
         assert_eq!(notes.label, "notes");
         assert_ne!(notes.key, root.key);

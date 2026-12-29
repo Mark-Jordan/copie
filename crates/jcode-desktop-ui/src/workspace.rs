@@ -9877,10 +9877,19 @@ mod default_working_dir_tests {
 
     #[test]
     fn existing_absolute_override_takes_precedence() {
+        // Windows only treats a drive-qualified path as absolute.
+        let root = if cfg!(windows) {
+            "C:\\workspace"
+        } else {
+            "/workspace"
+        };
         for home in [Some("/home/user".to_owned()), None] {
             assert_eq!(
-                default_working_dir_from(Some("/workspace".to_owned()), home, |_| true),
-                Some("/workspace".to_owned())
+                default_working_dir_from(Some(root.to_owned()), home, |path| {
+                    assert!(path.is_absolute(), "{root} must be absolute here");
+                    true
+                }),
+                Some(root.to_owned())
             );
         }
     }
@@ -12344,14 +12353,28 @@ mod tests {
                     cx.notify();
                 });
                 vcx.run_until_parked();
-                let directory = vcx.debug_bounds("default-directory-button").unwrap();
-                let machines = vcx.debug_bounds("machine-destination-switcher").unwrap();
                 let gutter = vcx.debug_bounds("sidebar-scroll-gutter").unwrap();
                 let body = vcx.debug_bounds("sidebar-tab-body").unwrap();
-                assert!(gutter.top() >= directory.bottom());
-                assert!(gutter.top() >= machines.bottom());
+                // FolderTabs' roller header is the destination row. Normal's
+                // sidebar header is only the navigation tab row, so the gutter
+                // starts directly under the tabs there.
+                let (mut directory, mut machines, mut tabs) = (None, None, None);
+                if mode == crate::config::LayoutMode::FolderTabs {
+                    let button = vcx.debug_bounds("default-directory-button").unwrap();
+                    let switcher = vcx.debug_bounds("machine-destination-switcher").unwrap();
+                    assert!(gutter.top() >= button.bottom());
+                    assert!(gutter.top() >= switcher.bottom());
+                    assert_eq!(gutter.top(), switcher.bottom());
+                    directory = Some(button);
+                    machines = Some(switcher);
+                } else {
+                    assert!(vcx.debug_bounds("default-directory-button").is_none());
+                    assert!(vcx.debug_bounds("machine-destination-switcher").is_none());
+                    let navigation = vcx.debug_bounds("sidebar-navigation-tabs").unwrap();
+                    assert!(gutter.top() >= navigation.bottom());
+                    tabs = Some(navigation);
+                }
                 assert!(vcx.debug_bounds("sidebar-workflow-switch").is_none());
-                assert_eq!(gutter.top(), machines.bottom());
                 assert_eq!(gutter.top(), body.top());
                 assert_eq!(gutter.bottom(), body.bottom());
                 let outset = if mode == crate::config::LayoutMode::FolderTabs {
@@ -12412,14 +12435,24 @@ mod tests {
                         }
                     });
                 }
-                assert_eq!(
-                    vcx.debug_bounds("default-directory-button").unwrap(),
-                    directory
-                );
-                assert_eq!(
-                    vcx.debug_bounds("machine-destination-switcher").unwrap(),
-                    machines
-                );
+                if let Some(directory) = directory {
+                    assert_eq!(
+                        vcx.debug_bounds("default-directory-button").unwrap(),
+                        directory
+                    );
+                }
+                if let Some(machines) = machines {
+                    assert_eq!(
+                        vcx.debug_bounds("machine-destination-switcher").unwrap(),
+                        machines
+                    );
+                }
+                if let Some(tabs) = tabs {
+                    assert_eq!(
+                        vcx.debug_bounds("sidebar-navigation-tabs").unwrap(),
+                        tabs
+                    );
+                }
             }
         }
     }
@@ -12746,12 +12779,11 @@ mod tests {
         );
         workspace.read_with(vcx, |workspace, cx| {
             assert_eq!(workspace.slots.len(), 2);
-            assert!(
-                workspace.slots[1]
-                    .panel
-                    .read(cx)
-                    .session_id
-                    .ends_with("/main.rs")
+            let session_id = workspace.slots[1].panel.read(cx).session_id.clone();
+            assert_eq!(
+                Path::new(&session_id).file_name(),
+                Some(std::ffi::OsStr::new("main.rs")),
+                "{session_id}"
             );
         });
         std::fs::remove_dir_all(project).unwrap();
@@ -16362,9 +16394,16 @@ mod tests {
         let canvas = cx
             .debug_bounds("workspace-canvas")
             .expect("workspace canvas");
+        // On Windows the map clears the native caption buttons (HEIGHT + 6px);
+        // elsewhere it sits a few pixels below the canvas top edge.
+        let top_limit = if crate::window_caption::enabled() {
+            crate::window_caption::HEIGHT + 8.0
+        } else {
+            40.0
+        };
         assert!(
-            map.top() >= canvas.top() && map.top() - canvas.top() < px(40.0),
-            "the minimap should hug the canvas top edge, below onboarding"
+            map.top() >= canvas.top() && map.top() - canvas.top() < px(top_limit),
+            "the minimap should hug the canvas top edge, below the caption buttons"
         );
         let initial_pin = cx
             .debug_bounds("minimap-you-pin")

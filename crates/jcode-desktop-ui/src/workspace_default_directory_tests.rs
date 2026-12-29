@@ -224,7 +224,8 @@ fn destination_pill_opens_picker_with_focused_change_directory_action(
 ) {
     let prior = tempfile::tempdir().unwrap();
     let (workspace, vcx, commands) = setup(cx, prior.path());
-    // The control must remain usable in both supported workspace layouts.
+    // The destination control lives in the FolderTabs roller header. Normal
+    // layout's sidebar header is the navigation tab row and carries none.
     for layout in [
         crate::config::LayoutMode::FolderTabs,
         crate::config::LayoutMode::Normal,
@@ -234,6 +235,11 @@ fn destination_pill_opens_picker_with_focused_change_directory_action(
             cx.notify();
         });
         vcx.run_until_parked();
+        if layout == crate::config::LayoutMode::Normal {
+            assert!(vcx.debug_bounds("default-directory-button").is_none());
+            assert!(vcx.debug_bounds("machines-picker-button").is_none());
+            continue;
+        }
         let header = vcx.debug_bounds("default-directory-button").unwrap();
         let destination = vcx.debug_bounds("machines-picker-button").unwrap();
         assert!(header.left() >= destination.left());

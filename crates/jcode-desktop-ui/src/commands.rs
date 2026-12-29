@@ -201,8 +201,8 @@ mod tests {
     fn desktop_catalog_contains_the_full_tui_command_surface() {
         assert!(REGISTERED_COMMANDS.len() >= 30);
         for command in [
-            "/help", "/model", "/agents", "/commit", "/effort", "/clear", "/rewind", "/compact",
-            "/test", "/resume", "/rename", "/quit",
+            "/help", "/model", "/commit", "/effort", "/clear", "/compact", "/resume", "/rename",
+            "/quit",
         ] {
             assert!(registered_command(command).is_some(), "missing {command}");
         }

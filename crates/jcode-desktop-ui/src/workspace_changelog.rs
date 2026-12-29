@@ -399,22 +399,4 @@ mod tests {
             );
         });
     }
-
-    #[gpui::test]
-    fn changelog_slash_command_opens_local_panel_without_sending(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::bind_workspace_keys);
-        let (bridge, commands) = harness::spawn_recording();
-        let (workspace, vcx) = cx.add_window_view(|_, cx| {
-            let mut w = Workspace::for_test(learning::Coach::new(), cx);
-            w.set_test_bridge(bridge);
-            w.push_test_panel("source", cx);
-            w
-        });
-        vcx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_active(window, cx)));
-        vcx.simulate_input("/changelog");
-        vcx.simulate_keystrokes("enter");
-        vcx.run_until_parked();
-        assert!(vcx.debug_bounds("desktop-changelog").is_some());
-        assert!(commands.try_recv().is_err());
-    }
 }

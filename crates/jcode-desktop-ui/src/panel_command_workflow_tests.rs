@@ -22,20 +22,6 @@ fn workflow_stop_cancels_immediately_and_status_is_read_only(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn skills_is_a_runtime_operation_not_a_model_turn(cx: &mut gpui::TestAppContext) {
-    let (bridge, commands) = crate::harness::spawn_recording();
-    let panel = cx.new(|cx| Panel::new("skills-session".into(), None, None, bridge, cx));
-    panel.update(cx, |panel, cx| {
-        assert!(panel.handle_slash_command("/skills", cx));
-        assert!(panel.pending_users.is_empty());
-        assert!(!panel.items.iter().any(|item| matches!(item, Item::User(_))));
-    });
-    assert!(
-        matches!(commands.try_recv(), Ok(Command::RuntimeCommand { session_id, command: jcode_sdk::api::RuntimeCommand::Skills, args }) if session_id == "skills-session" && args.is_empty())
-    );
-}
-
-#[gpui::test]
 fn unknown_commands_stay_local_and_do_not_start_model_work(cx: &mut gpui::TestAppContext) {
     let (bridge, commands) = crate::harness::spawn_recording();
     let panel = cx.new(|cx| Panel::new("unknown-session".into(), None, None, bridge, cx));

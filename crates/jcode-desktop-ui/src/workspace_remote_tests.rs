@@ -417,12 +417,16 @@ fn explicit_folder_and_help_stay_local_with_a_remote_default(cx: &mut gpui::Test
         w.push_test_panel("existing", cx);
         w
     });
+    // validate_folder_path only accepts an existing directory, so the picker
+    // needs a real folder instead of a POSIX-only literal.
+    let folder = tempfile::tempdir().unwrap();
+    let expected = folder.path().to_string_lossy().into_owned();
     workspace.update(vcx, |w, cx| {
-        w.folder_picker_dir = Some(PathBuf::from("/local/project"));
+        w.folder_picker_dir = Some(folder.path().to_path_buf());
         w.choose_browsed_folder(cx);
     });
     assert!(
-        matches!(commands.try_recv(), Ok(Command::CreateSession { working_dir: Some(dir), .. }) if dir == "/local/project")
+        matches!(commands.try_recv(), Ok(Command::CreateSession { working_dir: Some(dir), .. }) if dir == expected)
     );
     vcx.update(|window, cx| {
         workspace.update(cx, |w, cx| w.new_help_session(&NewHelpSession, window, cx));

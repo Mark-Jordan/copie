@@ -10,7 +10,9 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let temp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(temp.path()).unwrap();
+    // Session directories are plain paths, so the fixture spells them the same
+    // way `canonicalize` output is reported on every platform.
+    let root = sidebar_projects::plain_path(std::fs::canonicalize(temp.path()).unwrap());
     let main = root.join("project");
     let gitdir = main.join(".git/worktrees/search");
     std::fs::create_dir_all(&gitdir).unwrap();
@@ -281,20 +283,30 @@ fn swarm_agents_nest_in_their_checkout_and_worktree_agents_get_their_branch(
     let mut isolated = session("isolated", &f.search);
     isolated.parent_session_id = Some("lead".into());
     let (workspace, vcx, _) = setup(cx, vec![lead, helper, isolated]);
-    let ids = workspace.read_with(vcx, |w, _| {
+    // Subagents render as nested child rows under their coordinator (depth 1)
+    // while an agent working in another worktree surfaces under its own branch.
+    let rows = workspace.read_with(vcx, |w, _| {
         w.sidebar_session_layout
             .iter()
-            .map(|row| row.session_id.clone())
+            .map(|row| (row.session_id.clone(), row.depth))
             .collect::<Vec<_>>()
     });
-    assert_eq!(ids, vec!["lead".to_string(), "isolated".to_string()]);
+    assert_eq!(
+        rows,
+        vec![
+            ("lead".to_string(), 0),
+            ("helper".to_string(), 1),
+            ("isolated".to_string(), 0),
+        ]
+    );
     assert!(
         text(vcx, "sidebar-agents-0"),
         "the coordinator counts its same-checkout agent"
     );
     assert!(!text(vcx, "sidebar-agents-1"));
+    // Checkout headers are keyed by row index; isolated is row 2 after lead and helper.
     assert!(
-        text(vcx, "sidebar-checkout-1"),
+        text(vcx, "sidebar-checkout-2"),
         "the worktree agent sits under its own branch"
     );
 }

@@ -549,7 +549,8 @@ impl Runtime {
             .ok_or_else(|| {
                 crate::i18n::tr_fmt("applet {} has an empty command", &[&applet.id])
             })?;
-        let mut child = crate::platform::no_console_window(&mut Command::new(program))
+        let program = resolve_program(program);
+        let mut child = crate::platform::no_console_window(&mut Command::new(&program))
             .args(args)
             .current_dir(&applet.dir)
             .envs(&applet.env)
@@ -583,6 +584,76 @@ impl Runtime {
             .borrow_mut()
             .insert(applet.id.clone(), Process { child, stdin });
         Ok(())
+    }
+}
+
+/// `applet.json` names its interpreter directly, and the bundled applets ask
+/// for `python3`. Windows has no usable `python3`: the name belongs to a Store
+/// alias that spawns and exits without running anything, so resolve it to a
+/// working interpreter once per process. Other platforms keep the declared
+/// command untouched.
+fn resolve_program(program: &str) -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        if is_python_program(program) {
+            if let Some(python) = probe_python() {
+                return python.into_os_string();
+            }
+        }
+    }
+    program.into()
+}
+
+#[cfg(windows)]
+fn is_python_program(program: &str) -> bool {
+    let stem = Path::new(program)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(program);
+    matches!(stem.to_ascii_lowercase().as_str(), "python" | "python3")
+}
+
+/// Cached because the probe spawns a process, and applets autostart together.
+#[cfg(windows)]
+fn probe_python() -> Option<PathBuf> {
+    use std::sync::OnceLock;
+    static PYTHON: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PYTHON
+        .get_or_init(|| {
+            // `python` first: a real `python3.exe` beside the Store alias is rare,
+            // while conda and python.org both install `python`.
+            ["python", "python3"]
+                .into_iter()
+                .map(PathBuf::from)
+                .find(|candidate| runs_interpreter(candidate))
+        })
+        .clone()
+}
+
+#[cfg(windows)]
+fn runs_interpreter(candidate: &Path) -> bool {
+    let Ok(mut child) = crate::platform::no_console_window(&mut Command::new(candidate))
+        .args(["-c", "pass"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
     }
 }
 

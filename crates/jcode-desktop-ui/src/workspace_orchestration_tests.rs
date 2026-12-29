@@ -49,11 +49,10 @@ fn orchestration(workspace: &Entity<Workspace>, cx: &mut gpui::VisualTestContext
 }
 
 #[gpui::test]
-fn shortcut_opens_one_orchestration_panel_and_reuses_it(cx: &mut gpui::TestAppContext) {
+fn sidebar_entry_opens_one_orchestration_panel_and_reuses_it(cx: &mut gpui::TestAppContext) {
     let (workspace, vcx) = open(cx);
     for _ in 0..2 {
-        vcx.simulate_keystrokes("super-shift-a");
-        vcx.run_until_parked();
+        click_sidebar_navigation(&workspace, vcx, "sidebar-orchestration");
     }
     workspace.read_with(vcx, |w, cx| {
         assert_eq!(w.slots.len(), 2, "reuse never duplicates the panel");
@@ -97,8 +96,7 @@ fn sidebar_navigation_opens_orchestration(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn clicking_a_live_session_focuses_its_chat(cx: &mut gpui::TestAppContext) {
     let (workspace, vcx) = open(cx);
-    vcx.simulate_keystrokes("super-shift-a");
-    vcx.run_until_parked();
+    click_sidebar_navigation(&workspace, vcx, "sidebar-orchestration");
     let panel = orchestration(&workspace, vcx);
     panel.update(vcx, |panel, cx| {
         panel.set_live_sessions(vec![live("current-chat", true, &[("Work", "pending")])], cx)

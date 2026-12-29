@@ -1,4 +1,5 @@
-//! Exercise the real composer dispatcher, not the panel-local login helper.
+//! Accounts panel entry points that still exist in pi-gui: the sidebar, utility
+//! menu and panel-window `OpenAccounts` action, never a composer slash command.
 use super::*;
 
 fn setup<'a>(
@@ -31,169 +32,6 @@ fn click(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
     let bounds = vcx.debug_bounds(selector).expect(selector);
     vcx.simulate_click(bounds.center(), gpui::Modifiers::default());
     vcx.run_until_parked();
-}
-
-fn submit(vcx: &mut gpui::VisualTestContext, command: &str) {
-    vcx.simulate_input(command);
-    vcx.simulate_keystrokes("enter");
-    vcx.run_until_parked();
-}
-
-#[gpui::test]
-fn login_composer_opens_adjacent_panel_with_working_provider_back_and_close(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (workspace, vcx, commands) = setup(cx, "login-source");
-    let source = workspace.read_with(vcx, |w, _| w.slots[0].panel.clone());
-    submit(vcx, "/login");
-    workspace.read_with(vcx, |w, cx| {
-        assert_eq!(w.slots.len(), 2);
-        assert_eq!(w.active, 1);
-        assert_eq!(w.slots[0].panel, source);
-        assert!(w.slots[1].panel.read(cx).is_accounts_panel());
-        assert!(source.read(cx).input.read(cx).content.is_empty());
-        assert!(source.read(cx).items.is_empty());
-    });
-    assert!(vcx.debug_bounds("accounts-panel").is_some());
-    // The real provider catalog overflows a half-width panel. Click only
-    // after scrolling the choice into its clipped viewport.
-    for _ in 0..20 {
-        let dialog = vcx.debug_bounds("login-dialog").unwrap();
-        let provider = vcx.debug_bounds("login-provider-openai-api").unwrap();
-        if provider.bottom() < dialog.bottom() - px(20.) {
-            break;
-        }
-        vcx.simulate_event(gpui::ScrollWheelEvent {
-            position: dialog.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
-            modifiers: gpui::Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-        });
-        vcx.run_until_parked();
-    }
-    click(vcx, "login-provider-openai-api");
-    assert!(vcx.debug_bounds("login-submit").is_some());
-    click(vcx, "login-submit"); // Empty keys fail locally, never authenticate.
-    assert!(vcx.debug_bounds("login-error").is_some());
-    click(vcx, "login-back");
-    assert!(vcx.debug_bounds("login-provider-openai-api").is_some());
-    click(vcx, "login-close");
-    workspace.read_with(vcx, |w, _| {
-        assert_eq!(w.slots[w.active].panel, source);
-        assert_eq!(w.slots.iter().filter(|slot| !slot.closing).count(), 1);
-    });
-    vcx.update(|window, cx| assert!(source.read(cx).input_focus_handle(cx).is_focused(window)));
-    assert!(
-        matches!(commands.try_recv(), Ok(Command::RefreshRuntime { session_id }) if session_id == "login-source")
-    );
-    assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn login_composer_provider_argument_reuses_accounts_and_escape_returns(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (workspace, vcx, commands) = setup(cx, "login-source");
-    submit(vcx, "/login");
-    let accounts = workspace.read_with(vcx, |w, _| w.slots[w.active].panel.clone());
-    workspace.update_in(vcx, |w, window, cx| {
-        w.set_active(0, cx);
-        w.focus_active(window, cx);
-    });
-    submit(vcx, "/login openai-api");
-    workspace.read_with(vcx, |w, _| {
-        assert_eq!(w.slots.len(), 2);
-        assert_eq!(w.slots[w.active].panel, accounts);
-    });
-    assert!(vcx.debug_bounds("login-paste").is_some());
-    assert!(vcx.debug_bounds("login-submit").is_some());
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    workspace.read_with(vcx, |w, _| assert_eq!(w.active, 0));
-    assert!(
-        matches!(commands.try_recv(), Ok(Command::RefreshRuntime { session_id }) if session_id == "login-source")
-    );
-    assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn login_composer_remote_provider_keeps_native_recovery(cx: &mut gpui::TestAppContext) {
-    let (workspace, vcx, commands) = setup(cx, "ssh://test-host/session");
-    submit(vcx, "/login openai-api");
-    assert!(vcx.debug_bounds("accounts-panel").is_some());
-    assert!(vcx.debug_bounds("login-error").is_some());
-    assert!(vcx.debug_bounds("login-submit").is_none());
-    assert!(vcx.debug_bounds("login-provider-openai").is_none());
-    assert!(commands.try_recv().is_err());
-    workspace.read_with(vcx, |w, cx| {
-        assert!(w.slots[0].panel.read(cx).items.is_empty())
-    });
-}
-
-#[gpui::test]
-fn accounts_composer_aliases_open_and_reuse_native_picker(cx: &mut gpui::TestAppContext) {
-    let (workspace, vcx, commands) = setup(cx, "accounts-command-source");
-    let source = workspace.read_with(vcx, |w, _| w.slots[0].panel.clone());
-    submit(vcx, "/account");
-    let accounts = workspace.read_with(vcx, |w, cx| {
-        assert_eq!(w.slots.len(), 2);
-        assert!(w.slots[w.active].panel.read(cx).is_accounts_panel());
-        assert!(source.read(cx).items.is_empty());
-        assert!(source.read(cx).input.read(cx).content.is_empty());
-        w.slots[w.active].panel.clone()
-    });
-    assert!(vcx.debug_bounds("accounts-panel").is_some());
-    workspace.update_in(vcx, |w, window, cx| {
-        w.set_active(0, cx);
-        w.focus_active(window, cx);
-    });
-    submit(vcx, "/accounts");
-    workspace.read_with(vcx, |w, _| {
-        assert_eq!(w.slots.len(), 2);
-        assert_eq!(w.slots[w.active].panel, accounts);
-    });
-    vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    workspace.read_with(vcx, |w, _| assert_eq!(w.slots[w.active].panel, source));
-    assert!(
-        matches!(commands.try_recv(), Ok(Command::RefreshRuntime { session_id }) if session_id == "accounts-command-source")
-    );
-    assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn accounts_composer_works_before_connection_in_single_panel(cx: &mut gpui::TestAppContext) {
-    let (workspace, vcx, commands) = setup(cx, "startup://draft/accounts-command");
-    workspace.update(vcx, |w, cx| {
-        w.single_panel = true;
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    submit(vcx, "/accounts");
-    workspace.read_with(vcx, |w, cx| {
-        assert_eq!(w.slots.len(), 1);
-        let panel = w.slots[0].panel.read(cx);
-        assert!(panel.is_pending_session());
-        assert!(panel.items.is_empty());
-        assert!(panel.input.read(cx).content.is_empty());
-    });
-    let child = accounts_child(vcx);
-    let mut child_cx = gpui::VisualTestContext::from_window(child, vcx);
-    child_cx.run_until_parked();
-    assert!(child_cx.debug_bounds("accounts-panel").is_some());
-    child_cx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    vcx.update(|_, cx| assert_eq!(cx.windows().len(), 1));
-    assert!(commands.try_recv().is_err());
-}
-
-fn accounts_child(vcx: &mut gpui::VisualTestContext) -> gpui::AnyWindowHandle {
-    vcx.update(|_, cx| {
-        cx.windows()
-            .into_iter()
-            .find(|handle| handle.downcast::<panel_window::PanelWindow>().is_some())
-            .expect("Accounts opens a separate native window")
-    })
 }
 
 #[gpui::test]
@@ -259,40 +97,13 @@ fn single_panel_footer_accounts_preserves_draft_conversation_and_bounds(
     assert!(commands.try_recv().is_err());
 }
 
-#[gpui::test]
-fn single_panel_login_provider_uses_child_and_escape_restores_composer(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (workspace, vcx, commands) = setup(cx, "single-login-provider");
-    workspace.update(vcx, |w, cx| {
-        w.single_panel = true;
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    submit(vcx, "/login openai-api");
-    let source = workspace.read_with(vcx, |w, cx| {
-        assert_eq!(w.slots.len(), 1);
-        assert_eq!(w.active, 0);
-        let source = w.slots[0].panel.clone();
-        assert!(source.read(cx).items.is_empty());
-        assert!(source.read(cx).input.read(cx).content.is_empty());
-        source
-    });
-    let child = accounts_child(vcx);
-    let mut child_cx = gpui::VisualTestContext::from_window(child, vcx);
-    child_cx.run_until_parked();
-    assert!(child_cx.debug_bounds("login-submit").is_some());
-    assert!(child_cx.debug_bounds("login-paste").is_some());
-    child_cx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    vcx.update(|window, cx| {
-        assert_eq!(cx.windows().len(), 1);
-        assert!(source.read(cx).input_focus_handle(cx).is_focused(window));
-    });
-    assert!(
-        matches!(commands.try_recv(), Ok(Command::RefreshRuntime { session_id }) if session_id == "single-login-provider")
-    );
-    assert!(commands.try_recv().is_err());
+fn accounts_child(vcx: &mut gpui::VisualTestContext) -> gpui::AnyWindowHandle {
+    vcx.update(|_, cx| {
+        cx.windows()
+            .into_iter()
+            .find(|handle| handle.downcast::<panel_window::PanelWindow>().is_some())
+            .expect("Accounts opens a separate native window")
+    })
 }
 
 #[gpui::test]
@@ -398,39 +209,4 @@ fn footer_and_account_model_actions_share_slash_menu_without_new_windows(
         });
     }
     assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn reset_composer_command_opens_read_only_claude_review(cx: &mut gpui::TestAppContext) {
-    let (workspace, vcx, commands) = setup(cx, "reset-command-source");
-    let source = workspace.read_with(vcx, |w, _| w.slots[0].panel.clone());
-    submit(vcx, "/reset usage limits claude");
-    assert!(vcx.debug_bounds("usage-reset-dialog").is_some());
-    workspace.read_with(vcx, |w, cx| {
-        let dialog = w.usage_reset.as_ref().expect("reset dialog");
-        assert_eq!(dialog.provider, crate::accounts::ResetProvider::Claude);
-        // Tests never reach the network, so the dialog stays in its read-only check.
-        assert!(matches!(dialog.stage, usage_reset::Stage::Checking));
-        // The command is local: it is neither sent as a prompt nor kept as a draft.
-        assert!(source.read(cx).items.is_empty());
-        assert!(source.read(cx).input.read(cx).content.is_empty());
-    });
-    assert!(vcx.debug_bounds("usage-reset-confirm").is_none());
-    click(vcx, "usage-reset-cancel");
-    workspace.read_with(vcx, |w, _| assert!(w.usage_reset.is_none()));
-
-    submit(vcx, "/reset openai");
-    workspace.read_with(vcx, |w, _| {
-        assert_eq!(
-            w.usage_reset.as_ref().map(|dialog| dialog.provider),
-            Some(crate::accounts::ResetProvider::OpenAi)
-        );
-    });
-    // Nothing besides the initial runtime refresh reached the daemon.
-    while let Ok(command) = commands.try_recv() {
-        assert!(
-            matches!(command, Command::RefreshRuntime { .. }),
-            "/reset must stay local"
-        );
-    }
 }

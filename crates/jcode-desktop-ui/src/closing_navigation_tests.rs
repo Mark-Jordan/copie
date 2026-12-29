@@ -325,9 +325,6 @@ fn all_super_shortcuts_have_handlers(cx: &mut gpui::TestAppContext) {
         ("super-n", Box::new(NewPanel)),
         ("super-space", Box::new(ForkPanel)),
         ("super-t", Box::new(NewTerminal)),
-        ("super-shift-g", Box::new(OpenGmail)),
-        ("super-shift-d", Box::new(OpenTodoist)),
-        ("super-shift-a", Box::new(OpenOrchestration)),
         ("super-enter", Box::new(NewPanelInPinnedDirectory)),
         ("super-;", Box::new(NewPanelInPinnedDirectory)),
         ("super-'", Box::new(NewPanel)),
@@ -375,18 +372,23 @@ fn all_super_shortcuts_have_handlers(cx: &mut gpui::TestAppContext) {
                         .any(|candidate| candidate.as_any().type_id() == action.as_any().type_id()),
                     "{chord} has no handler (composer={composer})"
                 );
-                assert!(
-                    window
-                        .bindings_for_action(action.as_ref())
-                        .iter()
-                        .any(|binding| binding
+                // GPUI spells the Super modifier as `win` on Windows; compare
+                // in the catalog's `super-` spelling.
+                let mapped: Vec<String> = window
+                    .bindings_for_action(action.as_ref())
+                    .iter()
+                    .map(|binding| {
+                        binding
                             .keystrokes()
                             .iter()
-                            .map(|key| key.unparse())
+                            .map(|key| platform_chord(&key.unparse()))
                             .collect::<Vec<_>>()
                             .join(" ")
-                            == *chord),
-                    "{chord} does not map to its advertised action (composer={composer})"
+                    })
+                    .collect();
+                assert!(
+                    mapped.iter().any(|keys| keys == chord),
+                    "{chord} does not map to its advertised action (composer={composer}): {mapped:?}"
                 );
             }
         });

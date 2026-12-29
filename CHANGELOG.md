@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- On Windows, sessions in a linked Git worktree now group under their repository's project in the sidebar instead of appearing as a separate project, and creating a new worktree from the sidebar works instead of failing with "not present in Git's worktree list".
+- Bundled applets now find a working Python interpreter on Windows, where `python3` is only an unusable Store alias, so their local providers start again.
 - Terminal opens PowerShell by default on Windows and now shows its working directory and Git branch above a frosted glass surface with a thin blinking caret, a refined monospace font, and Tab completion for commands and paths. Its tab close pill now reliably dismisses the panel.
 - Provider errors that pi retries automatically no longer leave a red error box in the conversation, and error cards no longer tell you to log in or switch models or open the Jcode login dialog. They show a plain summary with Copy and, when retrying makes sense, Resume.
 - Hovering an overlapping session tab now keeps it on top as the pointer reaches its right edge, so its rename and close buttons stay visible and clickable instead of the neighbouring tab taking over.

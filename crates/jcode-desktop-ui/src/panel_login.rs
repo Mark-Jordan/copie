@@ -1333,7 +1333,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn login_slash_command_opens_ui_and_remote_login_never_touches_local_credentials(
+    fn login_command_opens_ui_and_remote_login_never_touches_local_credentials(
         cx: &mut gpui::TestAppContext,
     ) {
         let (panel, vcx) = cx.add_window_view(|_, cx| {
@@ -1346,7 +1346,7 @@ mod tests {
             )
         });
         panel.update(vcx, |panel, cx| {
-            assert!(panel.handle_slash_command("/login openai", cx));
+            assert!(panel.login_command("/login openai", cx));
             let state = panel.login.as_ref().unwrap();
             assert!(state.error.as_ref().unwrap().contains("another machine"));
             assert!(state.provider.is_none());
@@ -1370,9 +1370,9 @@ mod tests {
             )
         });
         panel.update(vcx, |panel, cx| {
-            assert!(panel.handle_slash_command("/login does-not-exist", cx));
+            assert!(panel.login_command("/login does-not-exist", cx));
             assert!(panel.login.as_ref().unwrap().error.is_some());
-            assert!(panel.handle_slash_command("/login openai-api", cx));
+            assert!(panel.login_command("/login openai-api", cx));
             panel.submit_login(cx);
             assert_eq!(
                 panel.login.as_ref().unwrap().error.as_deref(),
