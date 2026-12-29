@@ -30,8 +30,8 @@ undocumented_unsafe_blocks = "deny"
 # upstream GPUI. Its `fast/` modules also carry what Desktop needs: the element
 # arena shared with the hot-reloaded UI library, list height hints kept on resize,
 # and native pinch pan. Runtime crates stay on this one revision.
-gpui = { git = "https://github.com/Mark-Jordan/gpui", rev = "d52b556003c566968c3f66411e9c13f946b5dc65", features = ["profiler", "test-api"] }
-gpui_platform = { git = "https://github.com/Mark-Jordan/gpui", rev = "d52b556003c566968c3f66411e9c13f946b5dc65" }
+gpui = { git = "https://github.com/Mark-Jordan/gpui", rev = "0851ec8cc2fcc494f20382cba54543d01d6fa6de", features = ["profiler", "test-api"] }
+gpui_platform = { git = "https://github.com/Mark-Jordan/gpui", rev = "0851ec8cc2fcc494f20382cba54543d01d6fa6de" }
 jcode-desktop-accounts-ui = { path = "crates/jcode-desktop-accounts-ui" }
 jcode-desktop-api = { path = "crates/jcode-desktop-api" }
 jcode-desktop-harness = { path = "crates/jcode-desktop-harness" }
@@ -45,7 +45,7 @@ jcode-desktop-voice = { path = "crates/jcode-desktop-voice" }
 
 [patch.crates-io]
 # Keep shared components and thinking orbs on the host and UI's GPUI instance.
-gpui = { git = "https://github.com/Mark-Jordan/gpui", rev = "d52b556003c566968c3f66411e9c13f946b5dc65" }
+gpui = { git = "https://github.com/Mark-Jordan/gpui", rev = "0851ec8cc2fcc494f20382cba54543d01d6fa6de" }
 
 [package]
 name = "pi-gui"
