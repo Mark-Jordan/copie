@@ -1,23 +1,27 @@
-# Jcode app icon
+# pi-gui app icon
 
-The canonical desktop logo is `../icons/jcode.svg`: the website's 76-cell
-halftone donut, with 3,344 circle elements. The old traced-path SVG and
-50-cell app image have been replaced, not retained as alternate logos.
+The application icon is rendered from the user-supplied pi artwork (the 720x720
+square crop of it, robot + "Pi" mark on the dark navy background). It is
+artwork, not vector, so the committed PNG set is the source of truth.
 
-`icon-1024.png` is a raster fallback of that same mark. Keep it for the Linux,
-FreeBSD, Windows, and macOS packaging scripts, which require PNG input.
-Provider logos and unrelated UI icons in `../icons/` are not Jcode variants.
+| File | Purpose |
+| --- | --- |
+| `pi-gui-16.png` … `pi-gui-1024.png` | Square PNG set: 16, 32, 48, 64, 128, 256, 512, 1024 |
+| `pi-gui.ico` | Windows resource, frames 16/32/48/64/128/256, embedded by `packaging/windows/pi-gui.rc` |
+| `icon-1024.png` | Byte copy of `pi-gui-1024.png`, the single raster the packaging scripts install |
 
-To sync after regenerating the website's brand assets, from the desktop root:
+`../icons/jcode.svg` is unrelated to this file set: it is the Jcode *provider*
+logo drawn inside the UI, and its geometry is guarded separately by
+`tests/test_brand_assets.py`.
 
-```sh
-cp ../jcode-website/public/brand/jcode-mark.svg assets/icons/jcode.svg
-cp ../jcode-website/public/brand/jcode-mark-1024.png assets/app-icon/icon-1024.png
-python3 -m unittest discover -s tests -p test_brand_assets.py
-```
-
-To regenerate the packaging PNG directly from the desktop SVG:
+To regenerate the whole set after the artwork changes (requires Pillow):
 
 ```sh
-rsvg-convert -w 1024 -h 1024 -b none assets/icons/jcode.svg -o assets/app-icon/icon-1024.png
+python scripts/make-app-icon.py --source <path/to/pi_robot.png>
+python -m unittest discover -s tests -p test_brand_assets.py
 ```
+
+Windows takes its Explorer, taskbar, alt-tab, and titlebar icon from the icon
+resource compiled by `build.rs`; GPUI's Windows backend loads resource id 1,
+which is what `packaging/windows/pi-gui.rc` declares. Linux, FreeBSD, and macOS
+packaging copy `icon-1024.png` (`jcode.png` / `Jcode.png` / `icon.iconset`).
