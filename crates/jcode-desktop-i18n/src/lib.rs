@@ -776,10 +776,10 @@ zh_hans_table! {
     "Signing out…" => "正在退出登录…",
     "Confirm sign out" => "确认退出登录",
     "Sign out" => "退出登录",
-    "Thread" => "会话",
+    "Terminal" => "终端",
     "Project" => "项目",
     "Open a project folder" => "打开项目文件夹",
-    "New thread in the default directory" => "在默认目录中新建会话",
+    "New terminal in the focused project directory" => "在当前聚焦的项目目录中新建终端",
     "Hide sidebar (Ctrl+B)" => "隐藏侧边栏 (Ctrl+B)",
     "New branch name, e.g. feature/search" => "新分支名称，例如 feature/search",
     "Enter a new branch name." => "请输入新的分支名称。",
@@ -1965,6 +1965,7 @@ mod tests {
     fn chinese_translates_known_keys_and_keeps_unknown_ones() {
         set_language(Language::ZhHans);
         assert_eq!(tr("Settings"), "设置");
+        assert_eq!(tr("Terminal"), "终端");
         assert_eq!(tr("On"), "开");
         assert_eq!(tr("this string has no translation"), "this string has no translation");
         set_language(Language::En);

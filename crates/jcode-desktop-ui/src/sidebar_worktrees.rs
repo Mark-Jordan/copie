@@ -6,6 +6,7 @@ use super::*;
 
 pub(super) const BRANCH_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="black" stroke-width="1.6"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 7.5c0 6-12 2-12 8"/></g></svg>"#;
 pub(super) const FOLDER_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Zm0 3h18" fill="none" stroke="black" stroke-width="1.6" stroke-linejoin="round"/></svg>"#;
+pub(super) const TERMINAL_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9.5 2.5 2.5L7 14.5M12.5 14.5h4.5"/></g></svg>"#;
 pub(super) const HIDE_SIDEBAR_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="black" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M16 9.5 13.5 12l2.5 2.5"/></g></svg>"#;
 pub(super) const TRASH_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="black" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></g></svg>"#;
 
@@ -273,9 +274,10 @@ impl Workspace {
     /// Always-visible entry points at the top of the thread list.
     pub(super) fn render_sidebar_quick_actions(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let pill = |id: &'static str, label: &'static str, glyph: gpui::AnyElement| {
-            let tip = match id {
-                "sidebar-open-project" => crate::i18n::tr("Open a project folder"),
-                _ => crate::i18n::tr("New thread in the default directory"),
+            let tip = if id == "sidebar-open-project" {
+                crate::i18n::tr("Open a project folder")
+            } else {
+                crate::i18n::tr("New terminal in the focused project directory")
             };
             div()
                 .id(id)
@@ -313,17 +315,16 @@ impl Workspace {
             .gap_2()
             .child(
                 pill(
-                    "sidebar-new-thread",
-                    crate::i18n::tr("Thread"),
-                    div().child("+").into_any_element(),
+                    "sidebar-new-terminal",
+                    crate::i18n::tr("Terminal"),
+                    icon(TERMINAL_ICON, 12.0),
                 )
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
-                        this.missed("new_panel", cx);
-                        this.open_new_session(cx);
+                        this.new_terminal(&NewTerminal, window, cx);
                     }),
                 ),
             )

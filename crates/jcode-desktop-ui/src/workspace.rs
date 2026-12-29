@@ -3534,9 +3534,10 @@ impl Workspace {
 
     fn new_terminal(&mut self, _: &NewTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let width_fraction = spawned_panel_width(self.slots.len());
+        let working_dir = self.terminal_working_dir(cx);
         let panel = cx.new(|cx| {
             Panel::new_terminal(
-                self.default_working_dir(),
+                working_dir,
                 self.bridge.clone(),
                 self.host,
                 None,
@@ -3583,6 +3584,29 @@ impl Workspace {
         self.retarget_camera();
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// New terminals start in the focused local panel's project directory.
+    /// Remote panels keep their paths on the remote host, so they fall back to
+    /// the launch directory rather than opening a local path that only happens
+    /// to match.
+    fn terminal_working_dir(&self, cx: &App) -> Option<String> {
+        self.slots
+            .get(self.active)
+            .filter(|slot| !slot.closing)
+            .and_then(|slot| {
+                let panel = slot.panel.read(cx);
+                if harness::remote_host(&panel.session_id).is_some() {
+                    return None;
+                }
+                panel.working_dir.clone()
+            })
+            .map(|dir| dir.trim().to_owned())
+            .filter(|dir| {
+                let path = Path::new(dir);
+                !dir.is_empty() && path.is_absolute() && path.is_dir()
+            })
+            .or_else(|| self.default_working_dir())
     }
 
     fn close_accounts(

@@ -195,7 +195,9 @@ fn project_and_branch_plus_open_local_threads_in_that_checkout(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn quick_actions_open_a_thread_and_the_project_picker(cx: &mut gpui::TestAppContext) {
+fn quick_actions_open_a_terminal_in_the_focused_project_and_the_project_picker(
+    cx: &mut gpui::TestAppContext,
+) {
     let (workspace, vcx, commands) = setup(cx, Vec::new());
     click(vcx, "sidebar-open-project");
     workspace.read_with(vcx, |w, _| assert!(w.folder_search.is_some()));
@@ -204,11 +206,67 @@ fn quick_actions_open_a_thread_and_the_project_picker(cx: &mut gpui::TestAppCont
         "choosing a folder comes before any session"
     );
     workspace.update(vcx, |w, cx| w.close_folder_picker(cx));
-    click(vcx, "sidebar-new-thread");
-    assert!(matches!(
-        commands.try_recv(),
-        Ok(Command::CreateSession { .. })
-    ));
+    vcx.run_until_parked();
+
+    let project = tempfile::tempdir().unwrap();
+    let directory = std::fs::canonicalize(project.path())
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    workspace.update(vcx, |w, cx| {
+        w.push_test_panel("focused-chat", cx);
+        w.slots[0]
+            .panel
+            .update(cx, |panel, _| panel.working_dir = Some(directory.clone()));
+        w.set_active(0, cx);
+    });
+    vcx.run_until_parked();
+
+    click(vcx, "sidebar-new-terminal");
+    assert!(
+        commands.try_recv().is_err(),
+        "the terminal entry point no longer asks the harness for a new chat"
+    );
+    workspace.read_with(vcx, |w, cx| {
+        assert_eq!(w.slots.len(), 2);
+        assert_eq!(w.active, 1, "the terminal opens beside the focused panel");
+        let terminal = w.slots[1].panel.read(cx);
+        assert_eq!(terminal.session_id, "terminal");
+        assert_eq!(terminal.working_dir.as_deref(), Some(directory.as_str()));
+        assert!(terminal.test_terminal_contents(cx).is_some());
+        assert_eq!(
+            w.terminal_working_dir(cx).as_deref(),
+            Some(directory.as_str()),
+            "a focused terminal passes its project directory to the next one"
+        );
+    });
+}
+
+#[gpui::test]
+fn terminal_working_dir_skips_remote_paths_and_falls_back_to_the_default(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (workspace, vcx, _) = setup(cx, Vec::new());
+    let project = tempfile::tempdir().unwrap();
+    let directory = std::fs::canonicalize(project.path())
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    workspace.update(vcx, |w, cx| {
+        w.push_test_panel("ssh://server/focused-project", cx);
+        w.slots[0]
+            .panel
+            .update(cx, |panel, _| panel.working_dir = Some(directory.clone()));
+        w.set_active(0, cx);
+    });
+    workspace.read_with(vcx, |w, cx| {
+        assert_ne!(
+            w.terminal_working_dir(cx),
+            Some(directory),
+            "a remote path is not reused as a local terminal directory"
+        );
+        assert_eq!(w.terminal_working_dir(cx), w.default_working_dir());
+    });
 }
 
 #[gpui::test]
