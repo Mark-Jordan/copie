@@ -137,24 +137,9 @@ fn meta_cache() -> &'static MetaCache {
 pub fn list_sessions() -> Vec<SessionInfo> {
     let mut sessions: Vec<SessionMeta> = Vec::new();
     let root = sessions_dir();
-    let Ok(dirs) = std::fs::read_dir(&root) else {
-        return Vec::new();
-    };
-    for dir in dirs.flatten() {
-        if !dir.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
-            continue;
-        }
-        let Ok(files) = std::fs::read_dir(dir.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
-                continue;
-            }
-            if let Some(meta) = session_meta(&path) {
-                sessions.push(meta);
-            }
+    for path in session_files(&root) {
+        if let Some(meta) = session_meta(&path) {
+            sessions.push(meta);
         }
     }
     sessions.sort_by(|a, b| {
@@ -168,31 +153,45 @@ pub fn list_sessions() -> Vec<SessionInfo> {
 /// Find one session's metadata by pi session id.
 pub fn find_session(session_id: &str) -> Option<SessionMeta> {
     let root = sessions_dir();
-    let dirs = std::fs::read_dir(&root).ok()?;
-    for dir in dirs.flatten() {
-        if !dir.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+    for path in session_files(&root) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.contains(session_id) {
             continue;
         }
-        let files = match std::fs::read_dir(dir.path()) {
-            Ok(files) => files,
-            Err(_) => continue,
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if !name.ends_with(".jsonl") || !name.contains(session_id) {
-                continue;
-            }
-            if let Some(meta) = session_meta(&path)
-                && meta.id == session_id
-            {
-                return Some(meta);
-            }
+        if let Some(meta) = session_meta(&path)
+            && meta.id == session_id
+        {
+            return Some(meta);
         }
     }
     None
+}
+
+/// Collect session files from pi's default per-cwd subdirectories and from a
+/// flat directory, which pi uses when `PI_CODING_AGENT_SESSION_DIR` is set.
+fn session_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            if let Ok(children) = std::fs::read_dir(&path) {
+                for child in children.flatten() {
+                    let path = child.path();
+                    if path.extension().and_then(|value| value.to_str()) == Some("jsonl") {
+                        files.push(path);
+                    }
+                }
+            }
+        } else if path.extension().and_then(|value| value.to_str()) == Some("jsonl") {
+            files.push(path);
+        }
+    }
+    files
 }
 
 fn session_meta(path: &Path) -> Option<SessionMeta> {
@@ -605,6 +604,22 @@ mod tests {
     fn encodes_windows_and_unix_usage() {
         let usage = json!({"input": 10, "output": 3, "cacheRead": 4, "cacheWrite": 2});
         assert_eq!(usage_counters(&usage), (10, 3, 4, 2));
+    }
+
+    #[test]
+    fn collects_flat_and_nested_session_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("--cwd--")).unwrap();
+        std::fs::write(root.join("flat.jsonl"), "").unwrap();
+        std::fs::write(root.join("--cwd--").join("nested.jsonl"), "").unwrap();
+        std::fs::write(root.join("notes.txt"), "").unwrap();
+        let mut names: Vec<String> = session_files(root)
+            .into_iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["flat.jsonl", "nested.jsonl"]);
     }
 
     #[test]

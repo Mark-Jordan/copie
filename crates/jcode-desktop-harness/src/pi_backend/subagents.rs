@@ -402,7 +402,13 @@ impl SubagentStore {
             .get(session_id)
             .cloned()
             .or_else(|| read_meta_from(&self.directory, session_id))?;
-        record.status = status.to_string();
+        // A blocked worker is still inside the same turn; a late agent_start
+        // event from that turn must not clear the blocked state.
+        record.status = if status == "running" && record.status == "blocked" {
+            "blocked".to_string()
+        } else {
+            status.to_string()
+        };
         if let Some(output) = last_output {
             record.last_output = truncate_output(&output);
         }
@@ -419,12 +425,13 @@ impl SubagentStore {
         last_output: Option<String>,
     ) -> Option<SubagentRecord> {
         let record = self.update_status(session_id, status, last_output)?;
+        let record_status = record.status.clone();
         if let (Some(swarm_id), Some(task_id)) =
             (record.swarm_id.as_deref(), record.task_id.as_deref())
         {
             self.update_swarm(swarm_id, |swarm| {
                 if let Some(task) = swarm.tasks.iter_mut().find(|task| task.id == task_id) {
-                    task.status = status.to_string();
+                    task.status = record_status;
                     if task.owner.is_none() {
                         task.owner = Some(session_id.to_string());
                     }
@@ -1542,7 +1549,14 @@ fn abort_child_with_timeout(
                 .map(|record| record.status)
                 .unwrap_or_default();
             if status != "running" {
-                return Ok(json!({"session_id": child_id, "status": "aborted"}));
+                release_child_worker(ctx, child_id);
+                ctx.subagents.refresh_sessions(ctx.updates.clone());
+                let status = if status.is_empty() {
+                    "aborted".to_string()
+                } else {
+                    status
+                };
+                return Ok(json!({"session_id": child_id, "status": status}));
             }
             if Instant::now() >= deadline {
                 break;
@@ -1565,14 +1579,11 @@ fn terminate_child(
         .subagents
         .get(child_id)
         .ok_or_else(|| format!("unknown subagent session {child_id}"))?;
-    if let Some(worker) = lock_workers(&ctx.workers).remove(child_id) {
-        let _ = worker.send(PiSessionCommand::Stop);
-    }
+    release_child_worker(ctx, child_id);
     let updated = ctx
         .subagents
         .update_child_status(child_id, "stopped", Some(reason.to_string()))
         .unwrap_or_else(|| record.clone());
-    ctx.control.revoke_session(child_id);
     ctx.subagents.refresh_sessions(ctx.updates.clone());
     deliver_to_parent(
         &ctx.workers,
@@ -1584,6 +1595,15 @@ fn terminate_child(
         ),
     );
     Ok(updated)
+}
+
+/// Detach a child's worker so the loop shuts down and terminates its pi
+/// process, and revoke its control token.
+fn release_child_worker(ctx: &BridgeContext, child_id: &str) {
+    if let Some(worker) = lock_workers(&ctx.workers).remove(child_id) {
+        let _ = worker.send(PiSessionCommand::Stop);
+    }
+    ctx.control.revoke_session(child_id);
 }
 
 fn report_to_parent(
@@ -1967,6 +1987,24 @@ mod tests {
     }
 
     #[test]
+    fn blocked_status_is_not_cleared_by_stale_running_event() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        store.put(record("child", "parent-a", "running"));
+        store
+            .update_child_status("child", "blocked", Some("need input".into()))
+            .unwrap();
+        let updated = store.update_child_status("child", "running", None).unwrap();
+        assert_eq!(updated.status, "blocked");
+        assert_eq!(store.get("child").unwrap().status, "blocked");
+        assert_eq!(updated.last_output, "need input");
+        let done = store
+            .update_child_status("child", "done", Some("finished".into()))
+            .unwrap();
+        assert_eq!(done.status, "done");
+    }
+
+    #[test]
     fn labels_are_compact_and_bounded() {
         assert_eq!(default_label("  fix\n the   tests  "), "fix the tests");
         assert_eq!(truncate_label(&"a".repeat(100)).chars().count(), MAX_LABEL_CHARS);
@@ -2160,7 +2198,7 @@ mod tests {
     }
 
     #[test]
-    fn abort_converges_without_terminating() {
+    fn abort_converges_and_terminates_worker() {
         let directory = tempfile::tempdir().unwrap();
         let ctx = test_context(directory.path());
         let record = record("child", "parent-a", "running");
@@ -2173,12 +2211,18 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
                 store.update_child_status("child", "aborted", None);
             }
+            let stopped = matches!(
+                rx.recv_timeout(Duration::from_millis(500)),
+                Ok(PiSessionCommand::Stop)
+            );
+            (stopped, rx)
         });
         let result = abort_child_with_timeout(&ctx, &record, Duration::from_millis(500)).unwrap();
-        worker.join().unwrap();
+        let (stopped, _rx) = worker.join().unwrap();
         assert_eq!(result["status"], "aborted");
         assert_eq!(ctx.subagents.get("child").unwrap().status, "aborted");
-        assert!(lock_workers(&ctx.workers).contains_key("child"));
+        assert!(!lock_workers(&ctx.workers).contains_key("child"));
+        assert!(stopped, "aborted child worker was not told to stop");
     }
 
     #[test]

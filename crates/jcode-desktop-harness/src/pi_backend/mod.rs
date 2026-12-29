@@ -9,6 +9,8 @@ mod launch;
 mod rpc;
 mod sessions;
 mod subagents;
+#[cfg(test)]
+mod e2e_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -254,6 +256,26 @@ fn route(workers: &SharedWorkers, session_id: &str, command: PiSessionCommand) -
         map.remove(session_id);
         false
     }
+}
+
+/// Send a prompt, retrying with an explicit streaming behavior when pi reports
+/// that an agent turn is already in progress. The local streaming flag can lag
+/// behind pi's real state when a report arrives right after a turn starts.
+fn request_prompt(rpc: &PiRpc, mut prompt: Value, behavior: &str) -> Result<Value, String> {
+    match rpc.request_default(prompt.clone()) {
+        Ok(value) => Ok(value),
+        Err(reason)
+            if prompt.get("streamingBehavior").is_none() && is_processing_conflict(&reason) =>
+        {
+            prompt["streamingBehavior"] = json!(behavior);
+            rpc.request_default(prompt)
+        }
+        Err(reason) => Err(reason),
+    }
+}
+
+fn is_processing_conflict(reason: &str) -> bool {
+    reason.contains("already processing") || reason.contains("streamingBehavior")
 }
 
 /// Detach the UI view without stopping the worker. Subagents and resumed
@@ -575,7 +597,7 @@ impl WorkerState {
                 if self.streaming {
                     prompt["streamingBehavior"] = json!("steer");
                 }
-                match rpc.request_default(prompt) {
+                match request_prompt(rpc, prompt, "steer") {
                     Ok(_) => {
                         self.run_trigger = RunTrigger::Resume;
                         self.emit(ApiEvent::MessageAccepted {
@@ -600,14 +622,14 @@ impl WorkerState {
                 trigger,
             } => {
                 let mut prompt = json!({"type": "prompt", "message": content});
+                let behavior = match mode {
+                    InjectMode::FollowUp => "followUp",
+                    InjectMode::Steer | InjectMode::Auto => "steer",
+                };
                 if self.streaming {
-                    let behavior = match mode {
-                        InjectMode::FollowUp => "followUp",
-                        InjectMode::Steer | InjectMode::Auto => "steer",
-                    };
                     prompt["streamingBehavior"] = json!(behavior);
                 }
-                match rpc.request_default(prompt) {
+                match request_prompt(rpc, prompt, behavior) {
                     Ok(_) => {
                         self.run_trigger = trigger;
                         if display {
@@ -1193,16 +1215,40 @@ fn tool_result_text(value: &Value) -> String {
 const WORKER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const WORKER_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+fn worker_timing() -> (Duration, Duration) {
+    let Ok(value) = std::env::var("PI_GUI_WORKER_INACTIVITY_MS") else {
+        return (WORKER_HEARTBEAT_INTERVAL, WORKER_INACTIVITY_TIMEOUT);
+    };
+    let Ok(milliseconds) = value.trim().parse::<u64>() else {
+        return (WORKER_HEARTBEAT_INTERVAL, WORKER_INACTIVITY_TIMEOUT);
+    };
+    let inactivity = Duration::from_millis(milliseconds.max(100));
+    let heartbeat = (inactivity / 2).clamp(Duration::from_millis(50), WORKER_HEARTBEAT_INTERVAL);
+    (heartbeat, inactivity)
+}
+
 struct WorkerActivity {
     last_event: Instant,
     next_check: Instant,
+    heartbeat: Duration,
+    inactivity: Duration,
 }
 
 impl WorkerActivity {
     fn new(now: Instant) -> Self {
+        Self::with_timing(
+            now,
+            WORKER_HEARTBEAT_INTERVAL,
+            WORKER_INACTIVITY_TIMEOUT,
+        )
+    }
+
+    fn with_timing(now: Instant, heartbeat: Duration, inactivity: Duration) -> Self {
         Self {
             last_event: now,
-            next_check: now + WORKER_HEARTBEAT_INTERVAL,
+            next_check: now + heartbeat,
+            heartbeat,
+            inactivity,
         }
     }
 
@@ -1214,9 +1260,9 @@ impl WorkerActivity {
         if now < self.next_check {
             return false;
         }
-        self.next_check = now + WORKER_HEARTBEAT_INTERVAL;
+        self.next_check = now + self.heartbeat;
         now.checked_duration_since(self.last_event)
-            .is_some_and(|elapsed| elapsed >= WORKER_INACTIVITY_TIMEOUT)
+            .is_some_and(|elapsed| elapsed >= self.inactivity)
     }
 }
 
@@ -1292,7 +1338,8 @@ fn session_worker(
     }
 
     let mut detached = false;
-    let mut activity = WorkerActivity::new(Instant::now());
+    let (heartbeat, inactivity) = worker_timing();
+    let mut activity = WorkerActivity::with_timing(Instant::now(), heartbeat, inactivity);
     loop {
         let mut stop = false;
         while let Ok(command) = commands.try_recv() {
@@ -1314,10 +1361,17 @@ fn session_worker(
             state.handle_event(record);
         }
         if activity.timed_out(Instant::now()) {
-            let reason = "terminated after 30 minutes without activity";
+            let reason = format!(
+                "terminated after {} without activity",
+                if inactivity == WORKER_INACTIVITY_TIMEOUT {
+                    "30 minutes".to_string()
+                } else {
+                    format!("{}ms", inactivity.as_millis())
+                }
+            );
             if let Some(binding) = state.subagent.clone() {
                 binding.set_status("stopped", Some(reason.to_string()));
-                binding.deliver_report("stopped", reason);
+                binding.deliver_report("stopped", &reason);
             }
             lock_workers(&context.workers).remove(session_id);
             detached = true;
@@ -1344,6 +1398,17 @@ fn session_worker(
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn processing_conflict_detection_matches_pi_message() {
+        assert!(is_processing_conflict(
+            "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+        ));
+        assert!(is_processing_conflict(
+            "streamingBehavior is required while processing"
+        ));
+        assert!(!is_processing_conflict("connection error"));
+    }
 
     fn subagent_test_context(directory: &std::path::Path) -> BridgeContext {
         let updates = crate::harness::test_update_sender();
