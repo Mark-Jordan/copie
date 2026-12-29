@@ -848,6 +848,10 @@ pub struct Workspace {
     settings_open: bool,
     settings_section: SettingsSection,
     settings_return_view: Option<SidebarView>,
+    /// Track bounds for the settings background-opacity slider, filled by its
+    /// canvas so pointer events map to the current slider width.
+    background_opacity_slider_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     worktrees: sidebar_worktrees::State,
     tutorial_page: usize,
     onboarding_launch: onboarding_simulator::LaunchState,
@@ -1207,6 +1211,7 @@ impl Workspace {
             settings_open: false,
             settings_section: SettingsSection::default(),
             settings_return_view: None,
+            background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
             onboarding_launch: onboarding_simulator::LaunchState::default(),
@@ -1634,6 +1639,7 @@ impl Workspace {
             settings_open: false,
             settings_section: SettingsSection::default(),
             settings_return_view: None,
+            background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
             onboarding_launch: onboarding_simulator::LaunchState::default(),
@@ -8929,7 +8935,7 @@ impl Workspace {
                                         .cursor_pointer()
                                         .hover(|el| {
                                             el.bg(Theme::global().ACCENT)
-                                                .text_color(Theme::global().BG)
+                                                .text_color(Theme::global().canvas_ink())
                                         })
                                         .on_click(cx.listener(move |this, _event, _window, cx| {
                                             cx.stop_propagation();
@@ -9153,7 +9159,7 @@ impl Workspace {
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(Theme::global().ACCENT)
-                                .text_color(Theme::global().BG)
+                                .text_color(Theme::global().canvas_ink())
                                 // Keep the modal mounted until release. Opening on
                                 // mouse-down lets the rest of the click hit the
                                 // newly repositioned strip and steal draft focus.

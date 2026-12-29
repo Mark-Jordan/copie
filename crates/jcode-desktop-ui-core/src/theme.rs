@@ -5,7 +5,7 @@ mod palettes;
 use gpui::{Hsla, Rgba, rgb, rgba};
 use std::sync::{
     Mutex, OnceLock,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering},
 };
 
 #[derive(Clone)]
@@ -175,6 +175,49 @@ impl Theme {
         self.BG.a < 1.0
     }
 
+    /// Restore a palette color to full alpha for ink drawn on top of it.
+    pub fn opaque(color: Rgba) -> Rgba {
+        let mut color = color;
+        color.a = 1.0;
+        color
+    }
+
+    /// Canvas ink that stays opaque while the window background turns
+    /// translucent.
+    pub fn canvas_ink(&self) -> Rgba {
+        Self::opaque(self.BG)
+    }
+
+    /// Panel ink for labels drawn on accent fills.
+    pub fn panel_ink(&self) -> Rgba {
+        Self::opaque(self.PANEL_BG)
+    }
+
+    /// Live whole-app background opacity.
+    pub fn background_opacity() -> f32 {
+        let _ = themes();
+        f32::from_bits(BACKGROUND_OPACITY.load(Ordering::Acquire))
+    }
+
+    /// Change the whole-app background opacity, rebuilding every palette so
+    /// existing windows and windows opened later share the same surfaces.
+    pub fn set_background_opacity(opacity: f32) {
+        let opacity = crate::config::normalize_background_opacity(opacity);
+        let _ = themes();
+        let previous = f32::from_bits(BACKGROUND_OPACITY.load(Ordering::Acquire));
+        if (previous - opacity).abs() < 0.001 {
+            return;
+        }
+        BACKGROUND_OPACITY.store(opacity.to_bits(), Ordering::Release);
+        let table = theme_table(opacity);
+        let pointer: *mut [Theme; ThemePreset::ALL.len()] = table as *const _ as *mut _;
+        THEMES_PTR.store(pointer, Ordering::Release);
+        THEME_GENERATION.fetch_add(1, Ordering::AcqRel);
+        *transition_state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     /// Window background the settled palette needs.
     pub fn window_background() -> gpui::WindowBackgroundAppearance {
         if Self::selected().is_translucent() {
@@ -202,7 +245,7 @@ impl Theme {
         ACTIVE_THEME.load(Ordering::Acquire) & TRANSITIONING != 0
     }
 
-    fn configured(mut theme: Self) -> Self {
+    fn configured(mut theme: Self, background_opacity: f32) -> Self {
         let config = crate::config::get();
         theme.apply_fonts(&config.appearance);
         for (role, value) in &config.appearance.colors {
@@ -211,7 +254,29 @@ impl Theme {
                 None => eprintln!("ignoring invalid desktop color {role}={value:?}"),
             }
         }
+        theme.apply_background_opacity(background_opacity);
         theme
+    }
+
+    /// Scale every background surface by the whole-app opacity. Text, borders,
+    /// accent fills, prompt cards and popovers keep their palette alpha so
+    /// content stays legible over the desktop.
+    fn apply_background_opacity(&mut self, opacity: f32) {
+        let opacity = crate::config::normalize_background_opacity(opacity);
+        if opacity >= 1.0 {
+            return;
+        }
+        for color in [
+            &mut self.BG,
+            &mut self.PANEL_BG,
+            &mut self.HEADER_BG,
+            &mut self.TOOL_BG,
+            &mut self.INPUT_BG,
+            &mut self.CODE_BG,
+            &mut self.CODE_HEADER_BG,
+        ] {
+            color.a *= opacity;
+        }
     }
 
     fn apply_fonts(&mut self, appearance: &crate::config::AppearanceConfig) {
@@ -490,6 +555,15 @@ impl ThemePreset {
 // observe a new target before its fade is installed. No extra cache is needed.
 const TRANSITIONING: usize = 1 << (usize::BITS - 1);
 static ACTIVE_THEME: AtomicUsize = AtomicUsize::new(ThemePreset::NeutralDark.index());
+/// Current configured palette table. Replaced atomically when the whole-app
+/// background opacity changes; old tables stay leaked so concurrent readers
+/// never observe freed themes.
+static THEMES_PTR: AtomicPtr<[Theme; ThemePreset::ALL.len()]> =
+    AtomicPtr::new(std::ptr::null_mut());
+static BACKGROUND_OPACITY: AtomicU32 = AtomicU32::new(f32::to_bits(1.0));
+/// Bumped on every opacity rebuild so interpolated transition frames never
+/// mix surfaces from two different opacities.
+static THEME_GENERATION: AtomicUsize = AtomicUsize::new(0);
 
 fn select_theme(target: usize, animate: bool) {
     let _ = themes();
@@ -519,14 +593,24 @@ fn transition_state() -> &'static Mutex<Option<(usize, std::time::Instant)>> {
 /// A session visits only a few of the 18 x 18 preset pairs, so building all
 /// 5,508 palettes on the first switch was wasted work.
 fn transition_frames(from: usize, to: usize) -> &'static [Theme] {
-    const N: usize = ThemePreset::ALL.len();
-    static FRAMES: OnceLock<Vec<OnceLock<Box<[Theme]>>>> = OnceLock::new();
-    let pairs = FRAMES.get_or_init(|| (0..N * N).map(|_| OnceLock::new()).collect());
-    pairs[from * N + to].get_or_init(|| {
+    type Frames = std::collections::HashMap<(usize, usize, usize), &'static [Theme]>;
+    static FRAMES: OnceLock<Mutex<Frames>> = OnceLock::new();
+    let generation = THEME_GENERATION.load(Ordering::Acquire);
+    let frames = FRAMES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut frames = frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(&built) = frames.get(&(generation, from, to)) {
+        return built;
+    }
+    let palettes = themes();
+    let built: &'static [Theme] = Box::leak(
         (0..=16)
-            .map(|step| interpolate(&themes()[from], &themes()[to], step as f32 / 16.0))
-            .collect()
-    })
+            .map(|step| interpolate(&palettes[from], &palettes[to], step as f32 / 16.0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
+    frames.retain(|(frame_generation, _, _), _| *frame_generation == generation);
+    frames.insert((generation, from, to), built);
+    built
 }
 
 fn interpolate(from: &Theme, to: &Theme, amount: f32) -> Theme {
@@ -708,16 +792,51 @@ fn raw_themes() -> [Theme; ThemePreset::ALL.len()] {
     })
 }
 
+fn build_themes(background_opacity: f32) -> [Theme; ThemePreset::ALL.len()] {
+    raw_themes().map(|theme| Theme::configured(theme, background_opacity))
+}
+
+/// One table per opacity step. Dragging the slider revisits the same handful
+/// of steps, so cache the built palettes instead of leaking a fresh table for
+/// every move.
+fn theme_table(background_opacity: f32) -> &'static [Theme; ThemePreset::ALL.len()] {
+    type Tables = std::collections::HashMap<u32, &'static [Theme; ThemePreset::ALL.len()]>;
+    static TABLES: OnceLock<Mutex<Tables>> = OnceLock::new();
+    let key = background_opacity.to_bits();
+    let tables = TABLES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut tables = tables.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(&table) = tables.get(&key) {
+        return table;
+    }
+    let table: &'static [Theme; ThemePreset::ALL.len()] =
+        Box::leak(Box::new(build_themes(background_opacity)));
+    tables.insert(key, table);
+    table
+}
+
+#[allow(unsafe_code)]
 fn themes() -> &'static [Theme; ThemePreset::ALL.len()] {
-    static THEMES: OnceLock<[Theme; ThemePreset::ALL.len()]> = OnceLock::new();
-    THEMES.get_or_init(|| {
-        let result = raw_themes().map(Theme::configured);
-        ACTIVE_THEME.store(
-            ThemePreset::from_id(&crate::config::get().appearance.theme).index(),
-            Ordering::Relaxed,
-        );
-        result
-    })
+    let pointer = THEMES_PTR.load(Ordering::Acquire);
+    if !pointer.is_null() {
+        return unsafe { &*pointer };
+    }
+    static INIT: Mutex<()> = Mutex::new(());
+    let _guard = INIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let pointer = THEMES_PTR.load(Ordering::Acquire);
+    if !pointer.is_null() {
+        return unsafe { &*pointer };
+    }
+    let config = crate::config::get();
+    let opacity = crate::config::normalize_background_opacity(config.appearance.background_opacity);
+    BACKGROUND_OPACITY.store(opacity.to_bits(), Ordering::Release);
+    let table = theme_table(opacity);
+    let pointer: *mut [Theme; ThemePreset::ALL.len()] = table as *const _ as *mut _;
+    THEMES_PTR.store(pointer, Ordering::Release);
+    ACTIVE_THEME.store(
+        ThemePreset::from_id(&config.appearance.theme).index(),
+        Ordering::Relaxed,
+    );
+    unsafe { &*pointer }
 }
 
 #[cfg(target_os = "macos")]
@@ -1222,6 +1341,47 @@ mod tests {
         assert!(contrast(theme.LINK, theme.PANEL_BG) >= 4.5);
         assert!(contrast(theme.TEXT_DIM, theme.HEADER_BG) >= 4.5);
         assert!(contrast(theme.HEADING, theme.USER_BG) >= 7.0);
+    }
+
+    #[test]
+    fn background_opacity_scales_surfaces_and_keeps_ink_opaque() {
+        let raw = raw_themes();
+        let neutral = &raw[ThemePreset::NeutralDark.index()];
+        let opaque = Theme::configured(neutral.clone(), 1.0);
+        let translucent = Theme::configured(neutral.clone(), 0.5);
+        assert!(!opaque.is_translucent());
+        assert!(translucent.is_translucent());
+        for (before, after) in [
+            (opaque.BG, translucent.BG),
+            (opaque.PANEL_BG, translucent.PANEL_BG),
+            (opaque.HEADER_BG, translucent.HEADER_BG),
+            (opaque.TOOL_BG, translucent.TOOL_BG),
+            (opaque.INPUT_BG, translucent.INPUT_BG),
+            (opaque.CODE_BG, translucent.CODE_BG),
+            (opaque.CODE_HEADER_BG, translucent.CODE_HEADER_BG),
+        ] {
+            assert!(
+                (after.a - before.a * 0.5).abs() < 0.001,
+                "{before:?} -> {after:?}"
+            );
+        }
+        assert_eq!(translucent.TEXT.a, opaque.TEXT.a);
+        assert_eq!(translucent.TEXT_DIM.a, opaque.TEXT_DIM.a);
+        assert_eq!(translucent.ACCENT.a, opaque.ACCENT.a);
+        assert_eq!(translucent.CODE_TEXT.a, opaque.CODE_TEXT.a);
+        assert_eq!(translucent.canvas_ink().a, 1.0);
+        assert_eq!(translucent.panel_ink().a, 1.0);
+        assert_eq!(translucent.popover_background().a, 1.0);
+        assert_eq!(translucent.prompt_background(0).a, 1.0);
+
+        // A palette that already ships translucent paper stays translucent at
+        // full opacity and still dims from there.
+        let glass = &raw[ThemePreset::Glass.index()];
+        let glass_opaque = Theme::configured(glass.clone(), 1.0);
+        assert!(glass_opaque.is_translucent());
+        assert_eq!(glass_opaque.BG.a, glass.BG.a);
+        let glass_dimmed = Theme::configured(glass.clone(), 0.5);
+        assert!((glass_dimmed.BG.a - glass.BG.a * 0.5).abs() < 0.001);
     }
 
     #[test]

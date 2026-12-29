@@ -24,6 +24,29 @@ pub fn format_transcript_font_size(size: f32) -> String {
     format!("{:.1}", normalize_transcript_font_size(size))
 }
 
+/// Whole-app background opacity. 1.0 keeps the palette opaque; lower values
+/// let the desktop show through every window's theme surfaces.
+pub const BACKGROUND_OPACITY_DEFAULT: f32 = 1.0;
+pub const BACKGROUND_OPACITY_MIN: f32 = 0.2;
+pub const BACKGROUND_OPACITY_MAX: f32 = 1.0;
+
+/// Clamp and snap a background opacity to the supported five-percent steps.
+pub fn normalize_background_opacity(opacity: f32) -> f32 {
+    if !opacity.is_finite() {
+        return BACKGROUND_OPACITY_DEFAULT;
+    }
+    let clamped = opacity.clamp(BACKGROUND_OPACITY_MIN, BACKGROUND_OPACITY_MAX);
+    // Snap through whole percentages so the stored value, the label, and the
+    // live palette agree without float noise like 0.65000004.
+    let percent = (clamped * 20.0).round() * 5.0;
+    (percent / 100.0).clamp(BACKGROUND_OPACITY_MIN, BACKGROUND_OPACITY_MAX)
+}
+
+/// Stable percentage shown beside the opacity slider.
+pub fn format_background_opacity(opacity: f32) -> String {
+    format!("{:.0}%", normalize_background_opacity(opacity) * 100.0)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct DesktopConfig {
@@ -100,6 +123,8 @@ pub struct AppearanceConfig {
     pub language: crate::i18n::Language,
     /// Disable non-essential workspace motion.
     pub reduce_motion: bool,
+    /// Whole-app background opacity, 0.2..=1.0 in five-percent steps.
+    pub background_opacity: f32,
     /// Semantic color overrides. Keys are documented in README.md.
     pub colors: BTreeMap<String, String>,
 }
@@ -179,6 +204,7 @@ impl Default for AppearanceConfig {
             text_scale: 1.0,
             language: crate::i18n::Language::default(),
             reduce_motion: false,
+            background_opacity: BACKGROUND_OPACITY_DEFAULT,
             colors: BTreeMap::new(),
         }
     }
@@ -222,6 +248,8 @@ impl DesktopConfig {
         {
             self.appearance.text_scale = 1.0;
         }
+        self.appearance.background_opacity =
+            normalize_background_opacity(self.appearance.background_opacity);
         self.workspace.session_refresh_seconds =
             self.workspace.session_refresh_seconds.clamp(5, 300);
         self.workspace.default_remote_host = self
@@ -545,6 +573,24 @@ pub fn set_transcript_font_size(size: f32) -> Result<f32, String> {
     Ok(size)
 }
 
+/// Live whole-app background opacity, including changes made by other windows.
+pub fn background_opacity() -> f32 {
+    crate::theme::Theme::background_opacity()
+}
+
+/// Persist the whole-app background opacity and apply it to every window.
+pub fn set_background_opacity(opacity: f32) -> Result<f32, String> {
+    let opacity = normalize_background_opacity(opacity);
+    persist_background_opacity(opacity).map_err(|error| {
+        crate::i18n::tr_fmt(
+            "Could not save background opacity: {}",
+            &[&error.to_string()],
+        )
+    })?;
+    crate::theme::Theme::set_background_opacity(opacity);
+    Ok(opacity)
+}
+
 fn session_transcript_font_sizes() -> &'static std::sync::RwLock<BTreeMap<String, f32>> {
     SESSION_TRANSCRIPT_FONT_SIZES
         .get_or_init(|| std::sync::RwLock::new(get().workspace.transcript_font_sizes.clone()))
@@ -678,6 +724,26 @@ fn persist_layout_mode_at(
         .expect("layout mode serializes")
         .to_string();
     persist_appearance_value_at(path, standalone, "layout_mode", &value)
+}
+
+/// Persist the whole-app background opacity without touching other settings.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn persist_background_opacity(opacity: f32) -> std::io::Result<()> {
+    persist_background_opacity_at(&path(), true, opacity)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn persist_background_opacity(_opacity: f32) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn persist_background_opacity_at(
+    path: &std::path::Path,
+    standalone: bool,
+    opacity: f32,
+) -> std::io::Result<()> {
+    let value = format!("{:.2}", normalize_background_opacity(opacity));
+    persist_appearance_value_at(path, standalone, "background_opacity", &value)
 }
 
 fn persist_appearance_value_at(
@@ -1091,6 +1157,74 @@ fn parse(text: &str, standalone: bool) -> Result<DesktopConfig, toml::de::Error>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_opacity_defaults_opaque_and_snaps_to_five_percent_steps() {
+        assert_eq!(
+            super::DesktopConfig::default().appearance.background_opacity,
+            super::BACKGROUND_OPACITY_DEFAULT
+        );
+        assert_eq!(super::normalize_background_opacity(f32::NAN), 1.0);
+        assert_eq!(
+            super::normalize_background_opacity(0.0),
+            super::BACKGROUND_OPACITY_MIN
+        );
+        assert_eq!(super::normalize_background_opacity(2.0), 1.0);
+        assert_eq!(super::normalize_background_opacity(0.62), 0.6);
+        assert_eq!(super::normalize_background_opacity(0.63), 0.65);
+        assert_eq!(super::format_background_opacity(0.6), "60%");
+        for (standalone, section) in [(true, "appearance"), (false, "desktop.appearance")] {
+            let parse = |value: &str| {
+                super::parse(&format!("[{section}]\nbackground_opacity = {value}\n"), standalone)
+                    .unwrap()
+                    .normalize()
+                    .appearance
+                    .background_opacity
+            };
+            assert!((parse("0.65") - 0.65).abs() < 0.001);
+            assert_eq!(parse("9.0"), 1.0);
+            assert_eq!(parse("-1.0"), super::BACKGROUND_OPACITY_MIN);
+        }
+    }
+
+    #[test]
+    fn background_opacity_persists_in_appearance_without_touching_neighbors() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "# keep me\n[appearance]\ntheme = \"pure_black\"\n",
+        )
+        .unwrap();
+        super::persist_background_opacity_at(&path, true, 0.6).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"));
+        assert!(text.contains("theme = \"pure_black\""));
+        assert_eq!(text.matches("background_opacity").count(), 1);
+        assert!(
+            (super::parse(&text, true)
+                .unwrap()
+                .normalize()
+                .appearance
+                .background_opacity
+                - 0.6)
+                .abs()
+                < 0.001
+        );
+        super::persist_background_opacity_at(&path, true, 0.75).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("background_opacity").count(), 1);
+        assert!(
+            (super::parse(&text, true)
+                .unwrap()
+                .normalize()
+                .appearance
+                .background_opacity
+                - 0.75)
+                .abs()
+                < 0.001
+        );
+    }
+
     #[test]
     fn agents_default_off_and_persist_as_standalone_section() {
         let defaults = super::DesktopConfig::default();

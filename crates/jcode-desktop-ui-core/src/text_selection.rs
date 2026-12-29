@@ -789,7 +789,7 @@ fn copied_pill(selected: Bounds<Pixels>) -> gpui::AnyElement {
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_size(px(12.))
         .line_height(px(16.))
-        .text_color(theme.BG)
+        .text_color(theme.canvas_ink())
         .whitespace_nowrap()
         .child(format!("\u{2713} {}", crate::i18n::tr("Copied")))
         .with_animation(

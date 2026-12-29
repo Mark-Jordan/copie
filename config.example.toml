@@ -13,6 +13,8 @@ layout_mode = "folder_tabs"
 theme = "Pure Black"
 text_scale = 1.0
 reduce_motion = false
+# Whole-app background opacity, 0.2..=1.0. Lower values let the desktop show through.
+background_opacity = 1.0
 # Interface language: "en" (default) or "zh_hans". Settings has the same switch.
 language = "en"
 

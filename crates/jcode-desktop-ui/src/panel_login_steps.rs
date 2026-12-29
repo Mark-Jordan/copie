@@ -199,7 +199,7 @@ impl Panel {
                     StepStatus::Done => el.bg(theme.ACCENT_DIM).text_color(theme.OK).child("✓"),
                     StepStatus::Active => el
                         .bg(theme.ACCENT)
-                        .text_color(theme.PANEL_BG)
+                        .text_color(theme.panel_ink())
                         .child(number.to_string()),
                     StepStatus::Failed => el
                         .bg(theme.ERROR_BG)

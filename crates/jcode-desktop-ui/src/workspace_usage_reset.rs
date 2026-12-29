@@ -402,7 +402,7 @@ impl Workspace {
                     } else {
                         theme.ACCENT.opacity(0.4)
                     })
-                    .text_color(theme.BG)
+                    .text_color(theme.canvas_ink())
                     .when(enabled, |el| {
                         el.cursor_pointer()
                             .hover(|el| el.opacity(0.9))

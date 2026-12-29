@@ -173,7 +173,9 @@ impl Workspace {
                 .rounded_full()
                 .cursor_pointer()
                 .text_size(px(12.0))
-                .when(primary, |el| el.bg(theme.ACCENT).text_color(theme.BG))
+                .when(primary, |el| {
+                    el.bg(theme.ACCENT).text_color(theme.canvas_ink())
+                })
                 .when(!primary, |el| {
                     el.bg(theme.TOOL_BG)
                         .text_color(theme.TEXT_DIM)

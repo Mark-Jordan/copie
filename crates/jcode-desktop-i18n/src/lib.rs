@@ -232,6 +232,8 @@ zh_hans_table! {
     "Restore default" => "恢复默认",
     "Font size {}" => "字号 {}",
     "Expected a font size between 9 and 24." => "字号应为 9 到 24 之间的数值。",
+    "Background opacity" => "背景透明度",
+    "Could not save background opacity: {}" => "无法保存背景透明度：{}",
     "Machines and default new-panel location →" => "机器与默认新面板位置 →",
     "Color palettes are in the Theme tab." => "配色方案在“主题”标签页。",
     "Interface language" => "界面语言",

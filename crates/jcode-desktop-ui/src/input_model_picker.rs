@@ -71,7 +71,7 @@ impl PromptInput {
         let is_toggle = suggestion.toggle.is_some();
         let selected = index == self.command_selection;
         let ink = if selected {
-            Theme::global().BG
+            Theme::global().canvas_ink()
         } else {
             Theme::global().TEXT_DIM
         };

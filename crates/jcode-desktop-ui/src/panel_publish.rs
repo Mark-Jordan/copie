@@ -88,7 +88,11 @@ impl Panel {
                 "Commit, push, release, and publish Jcode Desktop, tracked in a new panel",
             )
         };
-        let icon_color = if armed { theme.BG } else { theme.TEXT_DIM };
+        let icon_color = if armed {
+            theme.canvas_ink()
+        } else {
+            theme.TEXT_DIM
+        };
         Some(
             div()
                 .id("publish-desktop")
@@ -106,7 +110,7 @@ impl Panel {
                 .cursor_pointer()
                 .map(|el| {
                     if armed {
-                        el.bg(theme.ACCENT).text_color(theme.BG)
+                        el.bg(theme.ACCENT).text_color(theme.canvas_ink())
                     } else {
                         el.bg(theme.prompt_background(usize::MAX))
                             .text_color(theme.TEXT_DIM)

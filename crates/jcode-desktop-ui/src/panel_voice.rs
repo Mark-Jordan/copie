@@ -1036,10 +1036,14 @@ impl Panel {
             Phase::Transcribing | Phase::Routing => crate::i18n::tr("Cancel voice request"),
         };
         let tooltip_status = voice_tooltip(label, &self.status_line());
-        let icon_color = if active { theme.BG } else { theme.TEXT_DIM };
+        let icon_color = if active {
+            theme.canvas_ink()
+        } else {
+            theme.TEXT_DIM
+        };
         let size = VOICE_BUTTON_SIZE;
         let keycap_color = if active {
-            theme.BG.opacity(0.8)
+            theme.canvas_ink().opacity(0.8)
         } else {
             theme.TEXT_FAINT
         };

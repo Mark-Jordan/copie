@@ -791,7 +791,7 @@ impl Workspace {
                             theme.INLINE_CODE_BG
                         })
                         .text_color(if selected {
-                            theme.BG
+                            theme.canvas_ink()
                         } else if confirming || pending {
                             theme.TEXT
                         } else {
@@ -859,7 +859,11 @@ impl Workspace {
                         } else {
                             theme.INLINE_CODE_BG
                         })
-                        .text_color(if selected { theme.BG } else { theme.TEXT_DIM })
+                        .text_color(if selected {
+                            theme.canvas_ink()
+                        } else {
+                            theme.TEXT_DIM
+                        })
                         .when(!selected, |el| {
                             el.hover(|el| el.bg(theme.HEADER_BG).text_color(theme.TEXT))
                         })

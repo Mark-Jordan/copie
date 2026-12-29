@@ -2,6 +2,10 @@
 //! section on the right. Every existing preference stays reachable here.
 use super::*;
 
+const BACKGROUND_OPACITY_SLIDER_WIDTH: f32 = 160.0;
+const BACKGROUND_OPACITY_SLIDER_HEIGHT: f32 = 18.0;
+const BACKGROUND_OPACITY_SLIDER_THUMB: f32 = 12.0;
+
 impl Workspace {
     /// Sections shown in the settings window for this kind of window.
     pub(super) fn available_settings_sections(&self) -> Vec<SettingsSection> {
@@ -461,6 +465,7 @@ impl Workspace {
                     .text_color(theme.TEXT_DIM)
                     .child(crate::i18n::tr("Current window")),
             )
+            .child(self.render_background_opacity_setting(cx))
             .child(
                 div()
                     .id("settings-minimap")
@@ -544,6 +549,144 @@ impl Workspace {
                 ),
         );
         section.into_any_element()
+    }
+
+    fn set_background_opacity_from_pointer(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.background_opacity_slider_bounds.get() else {
+            return;
+        };
+        let travel = (f32::from(bounds.size.width) - BACKGROUND_OPACITY_SLIDER_THUMB).max(1.0);
+        let fraction = ((f32::from(position.x - bounds.left())
+            - BACKGROUND_OPACITY_SLIDER_THUMB / 2.0)
+            / travel)
+            .clamp(0.0, 1.0);
+        let opacity = crate::config::BACKGROUND_OPACITY_MIN
+            + fraction
+                * (crate::config::BACKGROUND_OPACITY_MAX - crate::config::BACKGROUND_OPACITY_MIN);
+        let opacity = crate::config::normalize_background_opacity(opacity);
+        if (opacity - crate::config::background_opacity()).abs() < 0.0001 {
+            return;
+        }
+        match crate::config::set_background_opacity(opacity) {
+            Ok(_) => {
+                cx.refresh_windows();
+                cx.notify();
+            }
+            Err(error) => eprintln!("failed to persist background opacity: {error}"),
+        }
+    }
+
+    fn render_background_opacity_setting(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = Theme::global();
+        let opacity = crate::config::background_opacity();
+        let fraction = ((opacity - crate::config::BACKGROUND_OPACITY_MIN)
+            / (crate::config::BACKGROUND_OPACITY_MAX - crate::config::BACKGROUND_OPACITY_MIN))
+            .clamp(0.0, 1.0);
+        let value = crate::config::format_background_opacity(opacity);
+        let bounds_slot = self.background_opacity_slider_bounds.clone();
+        let track = div()
+            .id("settings-background-opacity-track")
+            .debug_selector(|| "settings-background-opacity-track".into())
+            .relative()
+            .flex_none()
+            .w(px(BACKGROUND_OPACITY_SLIDER_WIDTH))
+            .h(px(BACKGROUND_OPACITY_SLIDER_HEIGHT))
+            .cursor_pointer()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.set_background_opacity_from_pointer(event.position, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if event.dragging() {
+                    cx.stop_propagation();
+                    this.set_background_opacity_from_pointer(event.position, cx);
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px((BACKGROUND_OPACITY_SLIDER_HEIGHT - 4.0) / 2.0))
+                    .w_full()
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(theme.PANEL_BORDER),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px((BACKGROUND_OPACITY_SLIDER_HEIGHT - 4.0) / 2.0))
+                    .w(px(BACKGROUND_OPACITY_SLIDER_WIDTH * fraction))
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(theme.ACCENT),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px((BACKGROUND_OPACITY_SLIDER_WIDTH - BACKGROUND_OPACITY_SLIDER_THUMB)
+                        * fraction))
+                    .top(px((BACKGROUND_OPACITY_SLIDER_HEIGHT - BACKGROUND_OPACITY_SLIDER_THUMB)
+                        / 2.0))
+                    .size(px(BACKGROUND_OPACITY_SLIDER_THUMB))
+                    .rounded_full()
+                    .bg(theme.TEXT)
+                    .border_1()
+                    .border_color(theme.PANEL_BG),
+            )
+            .child(
+                gpui::canvas(|_, _, _| (), move |rect, _, _, _| bounds_slot.set(Some(rect)))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            );
+        div()
+            .id("settings-background-opacity")
+            .debug_selector(|| "settings-background-opacity".into())
+            .flex_none()
+            .px_3()
+            .py_2()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(theme.TOOL_BG)
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(theme.TEXT)
+                    .child(crate::i18n::tr("Background opacity")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(track)
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-background-opacity-value".into())
+                            .min_w(px(34.0))
+                            .text_right()
+                            .text_color(theme.ACCENT)
+                            .child(value),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_shortcuts_settings_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -801,5 +944,121 @@ mod tests {
             default
         );
         let _ = crate::config::clear_session_transcript_font_size(session_id);
+    }
+
+    #[gpui::test]
+    fn background_opacity_slider_changes_the_whole_app_theme(cx: &mut gpui::TestAppContext) {
+        let _theme = crate::theme::test_theme_lock();
+        let original_preset = Theme::active_preset();
+        Theme::select(ThemePreset::NeutralDark);
+        let original = crate::config::background_opacity();
+        struct RestoreOpacity(f32);
+        impl Drop for RestoreOpacity {
+            fn drop(&mut self) {
+                let _ = crate::config::set_background_opacity(self.0);
+            }
+        }
+        let _restore = RestoreOpacity(original);
+        crate::config::set_background_opacity(1.0).unwrap();
+        assert!(!Theme::global().is_translucent());
+
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.push_test_panel("settings-opacity-test", cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        crate::workspace::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
+        vcx.run_until_parked();
+
+        let row = vcx
+            .debug_bounds("settings-background-opacity")
+            .expect("background opacity setting paints");
+        assert!(row.size.width > px(0.0));
+        assert!(vcx.debug_bounds("settings-background-opacity-value").is_some());
+        let track = vcx
+            .debug_bounds("settings-background-opacity-track")
+            .expect("background opacity slider track paints");
+
+        // The left end reaches the minimum and turns every window translucent.
+        vcx.simulate_click(
+            gpui::point(track.left() + px(1.0), track.center().y),
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(
+            crate::config::background_opacity(),
+            crate::config::BACKGROUND_OPACITY_MIN
+        );
+        assert_eq!(
+            crate::config::format_background_opacity(crate::config::background_opacity()),
+            "20%"
+        );
+        assert!(Theme::global().is_translucent());
+        assert_eq!(
+            Theme::window_background(),
+            gpui::WindowBackgroundAppearance::Blurred
+        );
+        assert!(
+            vcx.debug_bounds("settings-background-opacity")
+                .is_some(),
+            "the settings dialog stays open while dragging"
+        );
+
+        // The right end returns to a fully opaque window.
+        let track = vcx
+            .debug_bounds("settings-background-opacity-track")
+            .expect("background opacity slider track paints");
+        vcx.simulate_click(
+            gpui::point(track.right() - px(1.0), track.center().y),
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(
+            crate::config::background_opacity(),
+            crate::config::BACKGROUND_OPACITY_MAX
+        );
+        assert!(!Theme::global().is_translucent());
+        assert_eq!(
+            Theme::window_background(),
+            gpui::WindowBackgroundAppearance::Opaque
+        );
+
+        // Pressing and dragging keeps updating the shared opacity.
+        let track = vcx
+            .debug_bounds("settings-background-opacity-track")
+            .expect("background opacity slider track paints");
+        vcx.simulate_mouse_down(
+            track.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        let middle = crate::config::background_opacity();
+        assert!(
+            middle > crate::config::BACKGROUND_OPACITY_MIN
+                && middle < crate::config::BACKGROUND_OPACITY_MAX
+        );
+        vcx.simulate_mouse_move(
+            gpui::point(track.left() + px(2.0), track.center().y),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(
+            crate::config::background_opacity(),
+            crate::config::BACKGROUND_OPACITY_MIN
+        );
+        vcx.simulate_mouse_up(
+            gpui::point(track.left() + px(2.0), track.center().y),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(
+            crate::config::background_opacity(),
+            crate::config::BACKGROUND_OPACITY_MIN
+        );
+        Theme::select(original_preset);
     }
 }

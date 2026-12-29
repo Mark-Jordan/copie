@@ -50,7 +50,11 @@ impl Workspace {
                                     } else {
                                         theme.TEXT.opacity(0.06)
                                     })
-                                    .text_color(if selected { theme.BG } else { theme.TEXT })
+                                    .text_color(if selected {
+                                        theme.canvas_ink()
+                                    } else {
+                                        theme.TEXT
+                                    })
                                     .hover(move |el| {
                                         if selected {
                                             el.opacity(0.9)

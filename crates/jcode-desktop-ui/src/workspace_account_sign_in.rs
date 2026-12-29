@@ -1422,13 +1422,13 @@ impl Workspace {
                             .rounded_full()
                             .text_size(px(12.0))
                             .when(picked && sending, |el| {
-                                el.bg(theme.ACCENT).text_color(theme.BG)
+                                el.bg(theme.ACCENT).text_color(theme.canvas_ink())
                             })
                             .when(!(picked && sending), |el| {
                                 el.bg(theme.TEXT.opacity(0.08))
                                     .text_color(theme.TEXT)
                                     .group_hover("account-email", |el| {
-                                        el.bg(theme.ACCENT).text_color(theme.BG)
+                                        el.bg(theme.ACCENT).text_color(theme.canvas_ink())
                                     })
                             })
                             .child(action),
@@ -1516,7 +1516,7 @@ impl Workspace {
                         gpui::svg()
                             .data(include_bytes!("../../../assets/icons/arrow-right.svg"))
                             .size(px(15.0))
-                            .text_color(theme.BG),
+                            .text_color(theme.canvas_ink()),
                     )
                     .on_click(
                         cx.listener(|this, _, window, cx| this.account_sign_in_primary(window, cx)),
@@ -1760,7 +1760,11 @@ fn import_slider(importing: bool, focused: bool) -> gpui::Div {
             .items_center()
             .justify_center()
             .text_size(px(12.0))
-            .text_color(if active { theme.BG } else { theme.TEXT_DIM })
+            .text_color(if active {
+                theme.canvas_ink()
+            } else {
+                theme.TEXT_DIM
+            })
             .child(crate::i18n::tr(text))
     };
     let (width, knob) = (px(116.0), px(58.0));
@@ -1935,7 +1939,11 @@ fn account_button(
             theme.TEXT.opacity(0.06)
         })
         .text_size(px(14.0))
-        .text_color(if primary { theme.BG } else { theme.TEXT })
+        .text_color(if primary {
+            theme.canvas_ink()
+        } else {
+            theme.TEXT
+        })
         .text_center()
         .cursor_pointer()
         .hover(move |el| {
