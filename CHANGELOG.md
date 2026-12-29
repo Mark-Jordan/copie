@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Saving a provider API key in Settings → Providers now writes Pi's `auth.json` format (a flat map keyed by provider id). Previously the key was nested under a `providers` object that Pi ignores, so a key saved in the desktop never reached Pi and the provider stayed unusable. Keys already saved in the old layout are read and migrated automatically, and keys written by Pi now show as configured in the settings page.
 - On Windows, sessions in a linked Git worktree now group under their repository's project in the sidebar instead of appearing as a separate project, and creating a new worktree from the sidebar works instead of failing with "not present in Git's worktree list".
 - Bundled applets now find a working Python interpreter on Windows, where `python3` is only an unusable Store alias, so their local providers start again.
 - Terminal opens PowerShell by default on Windows and now shows its working directory and Git branch above a frosted glass surface with a thin blinking caret, a refined monospace font, and Tab completion for commands and paths. Its tab close pill now reliably dismisses the panel.

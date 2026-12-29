@@ -357,11 +357,7 @@ pub fn load_at(dir: &Path) -> ProviderSettings {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let auth_entries = auth
-        .get("providers")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let auth_entries = auth_entries_map(&auth);
 
     let mut providers = Vec::new();
     let mut known = HashSet::new();
@@ -1177,6 +1173,7 @@ pub fn save_provider_at(dir: &Path, id: &str, update: ProviderUpdate) -> Result<
         write_json_object(&models_path_at(dir), &models)?;
     }
     if auth_changed {
+        migrate_auth_root(&mut auth);
         prune_auth_root(&mut auth);
         write_json_object(&auth_path_at(dir), &auth)?;
     }
@@ -1283,6 +1280,7 @@ pub fn add_custom_provider_at(dir: &Path, input: NewProvider) -> Result<String, 
         .filter(|key| !key.is_empty())
     {
         let mut auth = read_json_object(&auth_path_at(dir))?;
+        migrate_auth_root(&mut auth);
         set_auth_api_key(&mut auth, &id, key);
         write_json_object(&auth_path_at(dir), &auth)?;
     }
@@ -1313,6 +1311,7 @@ pub fn delete_custom_provider_at(dir: &Path, id: &str) -> Result<(), String> {
     if !removed {
         return Err(tr("Custom provider not found.").to_owned());
     }
+    migrate_auth_root(&mut auth);
     prune_auth_root(&mut auth);
     write_json_object(&models_path_at(dir), &models)?;
     write_json_object(&auth_path_at(dir), &auth)?;
@@ -1536,10 +1535,8 @@ pub fn fetch_models_at(
 fn resolve_provider_key_at(dir: &Path, view: &ProviderView) -> Result<String, String> {
     let auth = read_json_object(&auth_path_at(dir))?;
     let models = read_json_object(&models_path_at(dir))?;
-    if let Some(raw) = auth
-        .get("providers")
-        .and_then(Value::as_object)
-        .and_then(|providers| providers.get(&view.id))
+    if let Some(raw) = auth_entries_map(&auth)
+        .get(&view.id)
         .and_then(auth_api_key)
     {
         return resolve_raw_key(raw);
@@ -1853,19 +1850,64 @@ fn prune_provider_entry(root: &mut Map<String, Value>, id: &str) {
     }
 }
 
+/// Pi stores credentials in `auth.json` as a flat object keyed by provider id:
+/// `{"openai": {"type": "api_key", "key": "..."}}`. Earlier builds of this
+/// settings page nested the same entries under `"providers"`, which Pi ignores
+/// (so a key saved here never reached Pi). Reads accept both spellings and the
+/// next write migrates the legacy container away.
+fn auth_is_credential(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|entry| entry.get("type").and_then(Value::as_str).is_some())
+}
+
+fn auth_entries_map(root: &Map<String, Value>) -> Map<String, Value> {
+    let mut entries = Map::new();
+    if let Some(legacy) = root.get("providers").and_then(Value::as_object) {
+        for (id, credential) in legacy {
+            if auth_is_credential(credential) {
+                entries.insert(id.clone(), credential.clone());
+            }
+        }
+    }
+    for (id, credential) in root {
+        if auth_is_credential(credential) {
+            entries.insert(id.clone(), credential.clone());
+        }
+    }
+    entries
+}
+
+fn migrate_auth_root(root: &mut Map<String, Value>) {
+    let Some(legacy) = root.remove("providers") else {
+        return;
+    };
+    let Some(legacy) = legacy.as_object() else {
+        return;
+    };
+    for (id, credential) in legacy {
+        if auth_is_credential(credential) && !root.contains_key(id) {
+            root.insert(id.clone(), credential.clone());
+        }
+    }
+}
+
 fn set_auth_api_key(root: &mut Map<String, Value>, id: &str, key: &str) {
-    let providers = ensure_object_field(root, "providers");
     let mut entry = Map::new();
     entry.insert("type".into(), Value::String("api_key".into()));
     entry.insert("key".into(), Value::String(key.to_owned()));
-    providers.insert(id.to_owned(), Value::Object(entry));
+    root.insert(id.to_owned(), Value::Object(entry));
 }
 
 fn remove_auth_entry(root: &mut Map<String, Value>, id: &str) -> bool {
-    let Some(providers) = root.get_mut("providers").and_then(Value::as_object_mut) else {
-        return false;
-    };
-    providers.remove(id).is_some()
+    let mut removed = auth_is_credential(root.get(id).unwrap_or(&Value::Null));
+    if removed {
+        root.remove(id);
+    }
+    if let Some(providers) = root.get_mut("providers").and_then(Value::as_object_mut) {
+        removed |= providers.remove(id).is_some();
+    }
+    removed
 }
 
 fn prune_auth_root(root: &mut Map<String, Value>) {
@@ -2041,7 +2083,7 @@ mod tests {
         .unwrap();
         fs::write(
             auth_path_at(dir.path()),
-            r#"{"providers":{"magpie":{"type":"api_key","key":"super-secret"}}}"#,
+            r#"{"magpie":{"type":"api_key","key":"super-secret"}}"#,
         )
         .unwrap();
         let settings = load_at(dir.path());
@@ -2076,9 +2118,12 @@ mod tests {
         .unwrap();
         let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
         assert_eq!(
-            auth["providers"]["deepseek"]["key"].as_str(),
-            Some("secret")
+            auth["deepseek"]["type"].as_str(),
+            Some("api_key"),
+            "Pi reads auth.json as a flat provider-id map"
         );
+        assert_eq!(auth["deepseek"]["key"].as_str(), Some("secret"));
+        assert!(auth.get("providers").is_none());
         let settings = load_at(dir.path());
         let deepseek = settings
             .providers
@@ -2099,6 +2144,39 @@ mod tests {
         .unwrap();
         let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
         assert!(auth.get("providers").is_none());
+        assert!(auth.get("deepseek").is_none());
+    }
+
+    #[test]
+    fn legacy_nested_auth_entries_stay_readable_and_migrate_on_save() {
+        let dir = temp_dir();
+        fs::write(
+            auth_path_at(dir.path()),
+            r#"{"providers":{"deepseek":{"type":"api_key","key":"legacy-key"}}}"#,
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let deepseek = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert!(deepseek.configured);
+        assert_eq!(deepseek.key_source, KeySource::Stored);
+
+        save_provider_at(
+            dir.path(),
+            "openai",
+            ProviderUpdate {
+                api_key: ApiKeyChange::Set("new-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
+        assert!(auth.get("providers").is_none(), "legacy container is removed");
+        assert_eq!(auth["deepseek"]["key"].as_str(), Some("legacy-key"));
+        assert_eq!(auth["openai"]["key"].as_str(), Some("new-key"));
     }
 
     #[test]
@@ -2162,6 +2240,7 @@ mod tests {
         assert!(!settings.providers.iter().any(|provider| provider.id == id));
         let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
         assert!(auth.get("providers").is_none());
+        assert!(auth.get(&id).is_none());
     }
 
     #[test]
