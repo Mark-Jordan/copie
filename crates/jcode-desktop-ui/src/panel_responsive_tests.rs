@@ -56,7 +56,7 @@ fn footer_model_click_preserves_draft_and_selects_without_sending(cx: &mut gpui:
     let model = vcx.debug_bounds("panel-model").unwrap();
     vcx.simulate_click(model.center(), gpui::Modifiers::default());
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("recovery-connect-account").is_some());
+    assert!(vcx.debug_bounds("recovery-connect-account").is_none());
     assert!(vcx.debug_bounds("recovery-refresh-models").is_some());
 }
 

@@ -52,9 +52,7 @@ impl Panel {
                     }
                 }
                 if accounts.iter().all(|account| account.status != "available") {
-                    text.push_str(crate::i18n::tr(
-                        "No connected provider usage is available yet. Open `/accounts` to sign in or inspect account status.\n",
-                    ));
+                    text.push_str(crate::i18n::tr("No connected provider usage is available yet.\n"));
                 }
                 self.items.push(Item::Assistant(text));
             }

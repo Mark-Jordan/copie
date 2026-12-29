@@ -489,6 +489,17 @@ pub(crate) fn test_update_sender() -> UpdateSender {
     sender
 }
 
+#[cfg(test)]
+impl UpdateSender {
+    /// Drain queued updates so a worker test can assert on what was emitted.
+    pub(crate) fn take_pending_for_test(&self) -> Vec<Update> {
+        let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
+        let pending = std::mem::take(&mut queue.pending);
+        queue.runtime.clear();
+        pending.into_values().collect()
+    }
+}
+
 impl UpdateSender {
     pub(crate) fn send(&self, update: Update) -> Result<(), async_channel::SendError<Update>> {
         let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());

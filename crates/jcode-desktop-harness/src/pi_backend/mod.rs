@@ -424,6 +424,9 @@ struct WorkerState {
     subagent: Option<SubagentBinding>,
     last_assistant: String,
     last_error: Option<String>,
+    /// An assistant error message that pi reported before deciding whether to
+    /// auto-retry. It is emitted to the UI only when the run really settles.
+    pending_error: Option<String>,
     streaming: bool,
     started_tools: HashSet<String>,
     tool_input: HashMap<String, String>,
@@ -448,6 +451,7 @@ impl WorkerState {
             subagent,
             last_assistant: String::new(),
             last_error: None,
+            pending_error: None,
             streaming: false,
             started_tools: HashSet::new(),
             tool_input: HashMap::new(),
@@ -827,6 +831,7 @@ impl WorkerState {
                 self.streaming = true;
                 self.last_assistant.clear();
                 self.last_error = None;
+                self.pending_error = None;
                 if let Some(binding) = self.subagent.clone() {
                     binding.set_status("running", None);
                 }
@@ -923,9 +928,17 @@ impl WorkerState {
             }
             "agent_end" => {
                 if record.get("willRetry").and_then(Value::as_bool) == Some(true) {
+                    // pi reported a retryable error, but it owns the retry. Do
+                    // not leave an error card in the transcript for it.
+                    self.pending_error = None;
                     self.emit(ApiEvent::ConnectionPhase {
                         session_id: self.session_id.clone(),
                         phase: "retrying".into(),
+                    });
+                } else if let Some(error) = self.pending_error.take() {
+                    self.emit(ApiEvent::Error {
+                        code: ErrorCode::Internal,
+                        message: error,
                     });
                 }
             }
@@ -1158,10 +1171,9 @@ impl WorkerState {
                     .and_then(Value::as_str)
                     .unwrap_or(tr("provider request failed"));
                 self.last_error = Some(error.to_string());
-                self.emit(ApiEvent::Error {
-                    code: ErrorCode::Internal,
-                    message: error.to_string(),
-                });
+                // pi emits the failing message before it decides to auto-retry.
+                // Hold it until agent_end reports whether a retry will follow.
+                self.pending_error = Some(error.to_string());
             }
             "aborted" => {}
             _ => {}
@@ -1863,5 +1875,89 @@ mod tests {
         unsafe {
             std::env::remove_var("PI_GUI_CONFIG");
         }
+    }
+
+    fn worker_for_test() -> (WorkerState, UpdateSender) {
+        let updates = crate::harness::test_update_sender();
+        (WorkerState::new("retry-test".into(), updates.clone(), None), updates)
+    }
+
+    fn assistant_error(message: &str) -> Value {
+        json!({
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "content": [],
+                "usage": {},
+                "stopReason": "error",
+                "errorMessage": message,
+            }
+        })
+    }
+
+    fn emitted_errors(updates: &[Update]) -> Vec<String> {
+        updates
+            .iter()
+            .filter_map(|update| match update {
+                Update::Event {
+                    event: ApiEvent::Error { message, .. },
+                    ..
+                } => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn retryable_provider_error_is_not_shown_before_pi_retries() {
+        let (mut state, updates) = worker_for_test();
+        state.handle_event(assistant_error("429 rate limit exceeded"));
+        assert!(
+            emitted_errors(&updates.take_pending_for_test()).is_empty(),
+            "an error that pi may retry must not paint an error card yet"
+        );
+        state.handle_event(json!({"type": "agent_end", "willRetry": true}));
+        let events = updates.take_pending_for_test();
+        assert!(
+            emitted_errors(&events).is_empty(),
+            "pi owns the retry, so the UI must not receive the intermediate error"
+        );
+        assert!(events.iter().any(|update| matches!(
+            update,
+            Update::Event {
+                event: ApiEvent::ConnectionPhase { phase, .. },
+                ..
+            } if phase == "retrying"
+        )));
+
+        // A successful retried attempt clears any stale error state too.
+        state.handle_event(json!({"type": "agent_start"}));
+        state.handle_event(json!({
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": {},
+                "stopReason": "stop",
+            }
+        }));
+        state.handle_event(json!({"type": "agent_end", "willRetry": false}));
+        assert!(emitted_errors(&updates.take_pending_for_test()).is_empty());
+        assert!(state.last_error.is_none());
+    }
+
+    #[test]
+    fn final_provider_error_is_shown_once_when_no_retry_follows() {
+        let (mut state, updates) = worker_for_test();
+        state.handle_event(assistant_error("401 Unauthorized: invalid API key"));
+        assert!(emitted_errors(&updates.take_pending_for_test()).is_empty());
+        state.handle_event(json!({"type": "agent_end", "willRetry": false}));
+        assert_eq!(
+            emitted_errors(&updates.take_pending_for_test()),
+            vec!["401 Unauthorized: invalid API key".to_string()]
+        );
+        // A later settle or unrelated event cannot replay the same error.
+        state.handle_event(json!({"type": "agent_settled", "aborted": false}));
+        assert!(emitted_errors(&updates.take_pending_for_test()).is_empty());
     }
 }

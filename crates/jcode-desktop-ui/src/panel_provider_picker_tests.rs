@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn method_pill_selects_existing_provider_inline(cx: &mut gpui::TestAppContext) {
+fn provider_pill_opens_shared_model_picker_without_login(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| crate::input::bind_keys(cx));
     let (bridge, commands) = crate::harness::spawn_recording();
     let (workspace, vcx) = cx.add_window_view(|_, cx| {
@@ -41,26 +41,18 @@ fn method_pill_selects_existing_provider_inline(cx: &mut gpui::TestAppContext) {
     let pill = vcx.debug_bounds("panel-login").unwrap();
     vcx.simulate_click(pill.center(), gpui::Modifiers::default());
     vcx.run_until_parked();
-    let picker = vcx
-        .debug_bounds("composer-provider-picker")
-        .expect("inline picker");
-    let input = vcx.debug_bounds("prompt-input").unwrap();
-    assert!(picker.bottom() <= input.top());
+    assert!(vcx.debug_bounds("composer-provider-picker").is_none());
+    assert!(vcx.debug_bounds("login-dialog").is_none());
     assert!(vcx.debug_bounds("accounts-panel").is_none());
-    assert!(
-        vcx.debug_bounds("login-close").is_none(),
-        "no Accounts sign-in UI"
-    );
+    assert!(vcx.debug_bounds("slash-command-overlay").is_some());
     let row = vcx
-        .debug_bounds("login-provider-claude")
-        .expect("connected provider row is shown");
+        .debug_bounds("slash-command-row-0")
+        .expect("current model route is shown");
     vcx.simulate_click(row.center(), gpui::Modifiers::default());
     vcx.run_until_parked();
     assert!(matches!(
         commands.recv_timeout(std::time::Duration::from_millis(100)),
-        Ok(Command::SetModel { session_id, model })
-            if session_id == "session-a" && model == "claude-oauth:claude-fable-5"
+        Ok(Command::SetModel { session_id, .. }) if session_id == "session-a"
     ));
-    assert!(vcx.debug_bounds("composer-provider-picker").is_none());
-    assert!(vcx.debug_bounds("login-busy").is_none());
+    assert!(vcx.debug_bounds("slash-command-overlay").is_none());
 }

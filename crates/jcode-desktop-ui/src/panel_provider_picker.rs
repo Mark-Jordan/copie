@@ -4,24 +4,10 @@ use std::rc::Rc;
 
 impl Panel {
     pub(crate) fn toggle_provider_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .login
-            .as_ref()
-            .is_some_and(|state| state.selection_only)
-        {
-            self.close_login_picker(cx);
-            self.focus_input(window, cx);
-            return;
-        }
-        self.close_model_picker(cx);
-        self.input
-            .update(cx, |input, cx| input.close_effort_menu(cx));
-        self.open_login_picker(cx);
-        if let Some(state) = self.login.as_mut() {
-            state.selection_only = true;
-            state.focus_pending = true;
-        }
-        cx.notify();
+        // pi-gui has no desktop account sign-in. The provider pill opens the
+        // shared model picker, whose routes already cover every configured
+        // provider without borrowing the dormant Jcode login dialog.
+        self.toggle_model_picker(window, cx);
     }
 
     pub(super) fn select_existing_provider(

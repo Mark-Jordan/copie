@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Provider errors that pi retries automatically no longer leave a red error box in the conversation, and error cards no longer tell you to log in or switch models or open the Jcode login dialog. They show a plain summary with Copy and, when retrying makes sense, Resume.
 - Hovering an overlapping session tab now keeps it on top as the pointer reaches its right edge, so its rename and close buttons stay visible and clickable instead of the neighbouring tab taking over.
 - In chat mode the sidebar's top Thread pill is now Terminal (终端). It opens a new terminal tab to the right in the focused local project's directory, and keeps the launch directory as a fallback when the focused panel is remote or has no project.
 - Settings → Appearance now sets the shared transcript font size from 9 to 24, and Ctrl+wheel over a chat resizes just that session with a brief size badge. Chats without an override keep following the shared default.

@@ -326,8 +326,9 @@ fn single_panel_accounts_choose_model_closes_accounts_and_opens_shared_picker(
         assert!(!cx.windows().contains(&child));
         assert_eq!(cx.windows().len(), 1);
     });
-    // No routes yet: the shared entry point offers account setup in place.
-    assert!(vcx.debug_bounds("recovery-connect-account").is_some());
+    // No routes yet: the shared entry point offers a runtime refresh in place.
+    assert!(vcx.debug_bounds("recovery-connect-account").is_none());
+    assert!(vcx.debug_bounds("recovery-refresh-models").is_some());
     workspace.read_with(vcx, |w, _| {
         assert_eq!(w.slots.len(), 1);
         assert_eq!(w.slots[w.active].panel, source);
