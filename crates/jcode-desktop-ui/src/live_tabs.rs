@@ -829,15 +829,24 @@ impl Workspace {
                 .blend(accent.opacity(if focused { 0.16 } else { 0.05 }));
             let current = geometry[position];
             let (exposed_left, visible) = visible_slots[position];
-            // The pointer target is the tab's resting slot, never its popped
-            // or animating body. A popped tab is a preview only: it must not
-            // swallow the hover and clicks meant for the neighbours it covers,
-            // and a slot that never moves under the pointer cannot flicker.
-            let (slot_left, slot_width) = resting_slots[position];
+            // At rest, each tab is reached through its exposed slot so every
+            // overlapped neighbour stays addressable. Once hovered, the tab
+            // pops over its neighbours and its pointer target expands to the
+            // popped body (the same target the tween aims at, so the pointer
+            // stays inside while it animates). Otherwise a neighbour slot
+            // painted beneath the overlap would steal hover and push the tab
+            // under the pointer back down, hiding its right-edge actions.
+            let (rest_left, rest_width) = resting_slots[position];
             if let Some(index) = index {
-                let x = slot_left + slot_width / 2.0;
+                let x = rest_left + rest_width / 2.0;
                 self.live_tabs.hit_targets.push((index, x));
             }
+            let (slot_left, slot_width) = if popped {
+                let target = targets[position].1;
+                (target.left, target.width)
+            } else {
+                (rest_left, rest_width)
+            };
             let padding = (visible / 12.0).min(6.0);
             let (title, emoji, ring, outline) = match index {
                 Some(index) => {
@@ -1839,10 +1848,12 @@ mod tests {
         }
     }
 
-    /// A popped tab is only a preview. The pointer always addresses the tab
-    /// whose resting slot it is over, even where a popped neighbour covers it.
+    /// A popped tab keeps hover and clicks across its whole body, including
+    /// the area it covers over a neighbouring resting slot.
     #[gpui::test]
-    fn hover_and_click_follow_resting_slots_under_a_popped_tab(cx: &mut gpui::TestAppContext) {
+    fn hover_and_click_stay_with_the_popped_tab_over_covered_neighbours(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(crate::bind_workspace_keys);
         let (workspace, vcx) = cx.add_window_view(|_, cx| {
             let mut w = Workspace::for_test(learning::Coach::new(), cx);
@@ -1865,12 +1876,13 @@ mod tests {
         let slot = |vcx: &mut gpui::VisualTestContext, i: usize| {
             vcx.debug_bounds(format!("live-session-tab-{i}-slot").leak())
                 .unwrap()
-                .center()
         };
-        // Sweep both ways without leaving the row, so each move starts under
-        // the previous tab's popped body.
+        let leave = gpui::point(px(5.0), px(600.0));
+        // Clear hover between tabs so each one starts from the resting stack.
         for i in [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0] {
-            let point = slot(vcx, i);
+            vcx.simulate_mouse_move(leave, None, gpui::Modifiers::default());
+            vcx.run_until_parked();
+            let point = slot(vcx, i).center();
             vcx.simulate_mouse_move(point, None, gpui::Modifiers::default());
             vcx.run_until_parked();
             workspace.update(vcx, |w, cx| {
@@ -1883,19 +1895,117 @@ mod tests {
                 assert_eq!(w.live_tabs.hovered, Some(key), "pointer over slot {i}");
                 assert_eq!(w.active, 3, "hover never changes focus");
             });
-            assert_eq!(
-                slot(vcx, i),
-                point,
-                "slot {i} must not move under the pointer"
-            );
+            let bounds = slot(vcx, i);
+            assert!(point.x >= bounds.left() && point.x <= bounds.right());
+            assert!(point.y >= bounds.top() && point.y <= bounds.bottom());
         }
-        // Tab 1 is popped over tab 2's slot. Clicking there selects tab 2.
-        let (over, under) = (slot(vcx, 1), slot(vcx, 2));
+        // Tab 1 is popped over tab 2's slot. Moving onto that covered point
+        // keeps tab 1 hovered, and clicking it selects tab 1.
+        vcx.simulate_mouse_move(leave, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let (over, under) = (slot(vcx, 1).center(), slot(vcx, 2).center());
         vcx.simulate_mouse_move(over, None, gpui::Modifiers::default());
         vcx.run_until_parked();
+        vcx.simulate_mouse_move(under, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.update(vcx, |w, cx| {
+            w.live_tabs.settle();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| {
+            let key = w.slots[1].panel.entity_id().as_u64();
+            assert_eq!(w.live_tabs.hovered, Some(key), "hover stays on tab 1");
+        });
         vcx.simulate_click(under, gpui::Modifiers::default());
         vcx.run_until_parked();
-        workspace.read_with(vcx, |w, _| assert_eq!(w.active, 2));
+        workspace.read_with(vcx, |w, _| assert_eq!(w.active, 1));
+    }
+
+    #[gpui::test]
+    fn hovered_tab_keeps_its_actions_over_the_right_neighbour_slot(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            w.show_sidebar = false;
+            for i in 0..8 {
+                w.push_test_panel(&format!("hover-actions-{i}"), cx);
+            }
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(700.0), px(700.0)));
+        workspace.update(vcx, |w, cx| {
+            w.set_active(3, cx);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let leave = gpui::point(px(5.0), px(600.0));
+        vcx.simulate_mouse_move(leave, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let slot = vcx
+            .debug_bounds("live-session-tab-4-slot")
+            .unwrap()
+            .center();
+        vcx.simulate_mouse_move(slot, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.update(vcx, |w, cx| {
+            w.live_tabs.settle();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let key = workspace.read_with(vcx, |w, _| w.slots[4].panel.entity_id().as_u64());
+        workspace.read_with(vcx, |w, _| assert_eq!(w.live_tabs.hovered, Some(key)));
+
+        let popped = vcx.debug_bounds("live-session-tab-4").unwrap();
+        let neighbour_slot = vcx.debug_bounds("live-session-tab-5-slot").unwrap();
+        assert!(
+            popped.right() > neighbour_slot.left(),
+            "popped tab must cover part of the right neighbour slot"
+        );
+        let overlap_left = if popped.left() > neighbour_slot.left() {
+            popped.left()
+        } else {
+            neighbour_slot.left()
+        };
+        let overlap_right = if popped.right() < neighbour_slot.right() {
+            popped.right()
+        } else {
+            neighbour_slot.right()
+        };
+        let overlap = gpui::point((overlap_left + overlap_right) / 2.0, popped.center().y);
+        vcx.simulate_mouse_move(overlap, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.update(vcx, |w, cx| {
+            w.live_tabs.settle();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| {
+            assert_eq!(
+                w.live_tabs.hovered,
+                Some(key),
+                "right-side overlap must not hand hover to the neighbour"
+            );
+        });
+
+        let close = vcx.debug_bounds("close-session-button-4").unwrap();
+        vcx.simulate_mouse_move(close.center(), None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| {
+            assert_eq!(
+                w.live_tabs.hovered,
+                Some(key),
+                "reaching the close button must keep the tab hovered"
+            );
+        });
+        vcx.simulate_click(close.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| {
+            assert!(w.slots[4].closing, "close button must close the hovered tab");
+            assert!(!w.slots[5].closing, "the right neighbour must stay open");
+        });
     }
 
     #[gpui::test]
@@ -2609,8 +2719,8 @@ mod tests {
         assert!(close.bottom() <= tab.bottom());
         assert!((tab.right() - close.right()).abs() <= px(10.0));
 
-        // Hovering pops the tab out wider than its resting slot; the close button
-        // must move with the popped tab's right edge rather than staying on the slot.
+        // Hovering pops the tab out wider than its resting slot; its interaction
+        // slot expands with it, and the close button stays attached to its edge.
         let key = workspace.read_with(vcx, |w, _| w.slots[2].panel.entity_id().as_u64());
         workspace.update(vcx, |w, cx| {
             w.live_tabs.hovered = Some(key);
@@ -2627,7 +2737,8 @@ mod tests {
         let popped_tab = vcx.debug_bounds("live-session-tab-2").unwrap();
         let slot = vcx.debug_bounds("live-session-tab-2-slot").unwrap();
         let popped_close = vcx.debug_bounds("close-session-button-2").unwrap();
-        assert!(popped_tab.right() > slot.right());
+        assert!((popped_tab.left() - slot.left()).abs() <= px(0.01));
+        assert!((popped_tab.right() - slot.right()).abs() <= px(0.01));
         assert!((popped_tab.right() - popped_close.right()).abs() <= px(10.0));
         assert!(popped_close.top() >= popped_tab.top());
         assert!(popped_close.bottom() <= popped_tab.bottom());
