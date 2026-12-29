@@ -136,8 +136,8 @@ impl Theme {
                 return &transition_frames(from, target)[step];
             }
             *transition = None;
-            ACTIVE_THEME.store(target, Ordering::Release);
         }
+        ACTIVE_THEME.store(target, Ordering::Release);
         &palettes[target]
     }
 
@@ -213,9 +213,7 @@ impl Theme {
         let pointer: *mut [Theme; ThemePreset::ALL.len()] = table as *const _ as *mut _;
         THEMES_PTR.store(pointer, Ordering::Release);
         THEME_GENERATION.fetch_add(1, Ordering::AcqRel);
-        *transition_state()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        settle_theme_transition();
     }
 
     /// Window background the settled palette needs.
@@ -574,6 +572,17 @@ fn select_theme(target: usize, animate: bool) {
         target | if animate { TRANSITIONING } else { 0 },
         Ordering::Release,
     );
+}
+
+/// Drop any in-flight fade and settle on the target palette, so a palette
+/// rebuild never leaves the transition flag set without a fade to finish.
+fn settle_theme_transition() {
+    let mut transition = transition_state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let active = ACTIVE_THEME.load(Ordering::Acquire);
+    ACTIVE_THEME.store(active & !TRANSITIONING, Ordering::Release);
+    *transition = None;
 }
 
 /// The active theme is process-global. Every unit test that selects a theme
@@ -974,6 +983,21 @@ mod tests {
             ));
             assert!(!Theme::is_transitioning());
         }
+        Theme::select(original);
+    }
+
+    #[test]
+    fn clearing_a_fade_leaves_the_target_palette_settled() {
+        let _guard = test_theme_lock();
+        let original = Theme::active_preset();
+        select_theme(0, false);
+        select_theme(1, true);
+        assert!(Theme::is_transitioning());
+        settle_theme_transition();
+        assert!(!Theme::is_transitioning());
+        assert!(std::ptr::eq(Theme::global(), &themes()[1]));
+        assert!(std::ptr::eq(Theme::selected(), &themes()[1]));
+        assert!(transition_state().lock().unwrap().is_none());
         Theme::select(original);
     }
 
