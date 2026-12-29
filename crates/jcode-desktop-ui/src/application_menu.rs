@@ -61,7 +61,7 @@ pub fn init(cx: &mut App) {
         let already_registered = cx.try_global::<MenuCallbacks>().is_some();
         cx.set_global(MenuCallbacks {
             check_for_updates: |cx| {
-                workspace::Workspace::check_and_apply_update();
+                workspace::Workspace::check_for_updates();
                 cx.refresh_windows();
             },
             about: show_about,

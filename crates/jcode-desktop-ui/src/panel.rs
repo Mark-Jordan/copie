@@ -85,6 +85,8 @@ mod tail_glide;
 use scroll_motion::WheelGlide;
 #[path = "panel_cache_miss.rs"]
 mod cache_miss;
+#[path = "panel_extension_dialog.rs"]
+mod extension_dialog;
 #[path = "panel_composer.rs"]
 mod composer;
 #[path = "panel_diff.rs"]
@@ -295,6 +297,8 @@ pub enum Item {
     Stopped(stop_reason::StopNotice),
     /// Daemon-reported KV (prompt) cache miss for a provider request.
     CacheMiss(cache_miss::CacheMissNotice),
+    /// pi asked for a dialog the desktop cannot display, so it was refused.
+    ExtensionDialog(extension_dialog::ExtensionDialogNotice),
     /// An applet instance placed in this transcript that is not anchored to
     /// a tool call. Only ever a derived render row, never stored in `items`.
     #[serde(skip)]
@@ -2246,56 +2250,37 @@ impl Panel {
                 }
                 "/model" | "/models" => self.open_model_picker(cx),
                 "/update" => {
-                    let request = crate::updates::request_now();
-                    let message = match request {
-                        crate::updates::UpdateRequest::Checking => {
-                            crate::i18n::tr("Checking for pi-gui updates…")
-                        }
-                        crate::updates::UpdateRequest::AlreadyChecking => {
-                            crate::i18n::tr("pi-gui is already checking for updates.")
-                        }
-                        crate::updates::UpdateRequest::Downloading => {
-                            crate::i18n::tr("A pi-gui update is downloading in the background.")
-                        }
-                        crate::updates::UpdateRequest::Restarting => {
-                            crate::i18n::tr("Installing the update and restarting pi-gui…")
-                        }
-                        crate::updates::UpdateRequest::Unavailable => crate::i18n::tr(
-                            "Automatic updates are unavailable in this build of pi-gui.",
-                        ),
-                    };
-                    self.items.push(Item::Assistant(message.into()));
-                    #[cfg(not(target_os = "macos"))]
-                    if request == crate::updates::UpdateRequest::Checking {
-                        cx.spawn(async move |this, cx| {
-                            loop {
-                                // The worker owns IO, never the UI thread. Surface
-                                // its terminal result even if the user is idle.
-                                let result = match crate::updates::current() {
-                                    crate::updates::UpdateState::Finished { message } => Some(Ok(message)),
-                                    crate::updates::UpdateState::Failed { message } => Some(Err(message)),
-                                    crate::updates::UpdateState::ReadyToRestart { version } => Some(Ok(crate::i18n::tr_fmt(
-                                        "pi-gui {} is installed. Run `/update` again or click the update chip to restart into it now, or it starts the next time you open pi-gui.",
-                                        &[&version],
-                                    ))),
-                                    crate::updates::UpdateState::Idle => break,
-                                    _ => None,
-                                };
-                                if let Some(result) = result {
-                                    let _ = this.update(cx, |panel, cx| {
-                                        panel.items.push(match result {
-                                            Ok(message) => Item::Assistant(message),
-                                            Err(message) => Item::Error(message),
-                                        });
-                                        cx.notify();
+                    // The same read-only check the version pill runs. The
+                    // worker owns the network; this reports its outcome.
+                    crate::updates::note_user_check();
+                    crate::updates::check_release_now();
+                    self.items.push(Item::Assistant(
+                        crate::i18n::tr("Checking for pi-gui updates…").into(),
+                    ));
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            let status = crate::updates::release_status();
+                            if let Some(message) = crate::updates::release_outcome_message(&status) {
+                                let failed = matches!(status, crate::updates::ReleaseStatus::Error { .. });
+                                let _ = this.update(cx, |panel, cx| {
+                                    panel.items.push(if failed {
+                                        Item::Error(message)
+                                    } else {
+                                        Item::Assistant(message)
                                     });
-                                    break;
-                                }
-                                if this.upgrade().is_none() { break; }
-                                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                                    cx.notify();
+                                });
+                                break;
                             }
-                        }).detach();
-                    }
+                            if this.upgrade().is_none() {
+                                break;
+                            }
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(200))
+                                .await;
+                        }
+                    })
+                    .detach();
                 }
                 "/effort" => {
                     let ladder = self.effort_ladder();
@@ -3900,6 +3885,7 @@ impl Panel {
         let notice_title = match item {
             Item::Stopped(notice) => Some(notice.title()),
             Item::CacheMiss(_) => Some(crate::i18n::tr("Cache miss")),
+            Item::ExtensionDialog(_) => Some(crate::i18n::tr("Extension dialog cancelled")),
             _ => None,
         };
         if display.screenshot_mode
@@ -3921,6 +3907,9 @@ impl Panel {
             }
             Item::Stopped(notice) => self.render_stop_notice(index, notice, window, cx),
             Item::CacheMiss(notice) => self.render_cache_miss_notice(index, notice, window, cx),
+            Item::ExtensionDialog(notice) => {
+                self.render_extension_dialog_notice(index, notice, window, cx)
+            }
             Item::ResponseStats(stats) => stats.render(index).into_any_element(),
             Item::User(text) if jcode_sdk::todo::is_auto_poke_message(text) => {
                 self.render_auto_poke_notice(index, text, window, cx)
@@ -5283,7 +5272,12 @@ impl Render for Panel {
                                     });
                                 let display = crate::config::display();
                                 let top_padding = if display.compact_notifications
-                                    && matches!(item, Item::Stopped(_) | Item::CacheMiss(_))
+                                    && matches!(
+                                        item,
+                                        Item::Stopped(_)
+                                            | Item::CacheMiss(_)
+                                            | Item::ExtensionDialog(_)
+                                    )
                                 {
                                     2.0
                                 } else if matches!(item, Item::ResponseStats(_)) {
@@ -5870,6 +5864,7 @@ fn role_of(item: &Item) -> Option<&'static str> {
         | Item::Todos(_)
         | Item::Stopped(_)
         | Item::CacheMiss(_)
+        | Item::ExtensionDialog(_)
         | Item::Applet(_)
         | Item::Error(_) => None,
     }
@@ -9580,12 +9575,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn update_command_submits_through_the_prompt_and_reports_platform_availability(
+    fn update_command_checks_the_public_release_and_reports_every_outcome(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(|cx| crate::input::bind_keys(cx));
         let _update_guard = crate::updates::test_lock();
         crate::updates::set(crate::updates::UpdateState::Idle);
+        crate::updates::set_release_status(crate::updates::ReleaseStatus::Source);
         let (bridge, commands) = crate::harness::spawn_recording();
         let (workspace, vcx) = cx.add_window_view(|_, cx| {
             let mut workspace =
@@ -9611,7 +9607,7 @@ mod tests {
             assert!(matches!(
                 panel.items.last(),
                 Some(Item::Assistant(message))
-                    if message == "Automatic updates are unavailable in this build of pi-gui."
+                    if message == "Checking for pi-gui updates…"
             ));
         });
         let bounds = vcx
@@ -9619,44 +9615,68 @@ mod tests {
             .expect("the update result should paint in the transcript");
         assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
 
-        #[cfg(target_os = "linux")]
-        {
-            // Exercise the production slash-command and asynchronous completion
-            // path, with a deterministic platform callback rather than network IO.
-            extern "C" fn current() {
-                crate::updates::set(crate::updates::UpdateState::Finished {
-                    message: "Jcode Desktop is already current.".into(),
-                });
-            }
-            extern "C" fn failed() {
-                crate::updates::set(crate::updates::UpdateState::Failed {
-                    message: "Update failed: checksum mismatch.".into(),
-                });
-            }
-            // SAFETY: the arguments are valid extern "C" callbacks or a NUL-terminated string (or null) that outlive the call, as the export requires.
-            unsafe { crate::updates::jcode_update_register_actions(current, current) };
-            vcx.simulate_input("/update");
-            vcx.simulate_keystrokes("enter");
+        // The worker owns the network, so the test injects the release state
+        // instead of touching GitHub.
+        let settle = |vcx: &mut gpui::VisualTestContext| {
+            vcx.executor().advance_clock(std::time::Duration::from_millis(250));
             vcx.run_until_parked();
-            panel.read_with(vcx, |panel, _| {
-                assert!(matches!(panel.items.last(), Some(Item::Assistant(message))
-                    if message == "Jcode Desktop is already current."));
-            });
-            // SAFETY: the arguments are valid extern "C" callbacks or a NUL-terminated string (or null) that outlive the call, as the export requires.
-            unsafe { crate::updates::jcode_update_register_actions(failed, failed) };
-            vcx.simulate_input("/update");
-            vcx.simulate_keystrokes("enter");
-            vcx.run_until_parked();
-            panel.read_with(vcx, |panel, _| {
-                assert!(matches!(panel.items.last(), Some(Item::Error(message))
-                    if message == "Update failed: checksum mismatch."));
-            });
-            assert!(
-                commands.try_recv().is_err(),
-                "Linux updater never invokes the model or CLI updater"
-            );
-            crate::updates::clear_test_actions();
-        }
+        };
+
+        crate::updates::set_release_status(crate::updates::ReleaseStatus::Current {
+            latest: crate::update_entry::RELEASE_VERSION.into(),
+        });
+        settle(vcx);
+        panel.read_with(vcx, |panel, _| {
+            assert!(matches!(
+                panel.items.last(),
+                Some(Item::Assistant(message))
+                    if *message
+                        == format!(
+                            "Up to date · v{}",
+                            crate::update_entry::RELEASE_VERSION
+                        )
+            ));
+        });
+
+        // A newer release names the version and where to download it.
+        vcx.simulate_input("/update");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        crate::updates::set_release_status(crate::updates::ReleaseStatus::Newer {
+            version: "9.9.9".into(),
+            url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v9.9.9".into(),
+        });
+        settle(vcx);
+        panel.read_with(vcx, |panel, _| {
+            assert!(matches!(
+                panel.items.last(),
+                Some(Item::Assistant(message))
+                    if message == "New version v9.9.9 is available. Download it from https://github.com/Mark-Jordan/pi-gui/releases/tag/v9.9.9"
+            ));
+        });
+
+        // An unreachable server is reported, never hidden or crashed on.
+        vcx.simulate_input("/update");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        crate::updates::set_release_status(crate::updates::ReleaseStatus::Error {
+            message: "Could not reach the update server. Check your connection and try again."
+                .into(),
+        });
+        settle(vcx);
+        panel.read_with(vcx, |panel, _| {
+            assert!(matches!(
+                panel.items.last(),
+                Some(Item::Error(message))
+                    if message
+                        == "Could not reach the update server. Check your connection and try again."
+            ));
+        });
+        assert!(
+            commands.try_recv().is_err(),
+            "the update check never invokes the model or the CLI updater"
+        );
+        crate::updates::set_release_status(crate::updates::ReleaseStatus::Source);
     }
 
     #[gpui::test]

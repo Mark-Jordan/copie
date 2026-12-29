@@ -57,9 +57,7 @@ fn anchor_legacy_edit(file: &mut super::DiffFile, input: &str, output: &str) {
     if args.get("replace_all").and_then(|v| v.as_bool()) == Some(true) {
         return;
     }
-    let Some(new) = args
-        .get("new_string")
-        .and_then(|v| v.as_str())
+    let Some(new) = crate::diff::aliased(&args, crate::diff::NEW_TEXT_KEYS)
         .filter(|s| !s.is_empty())
     else {
         return;

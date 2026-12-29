@@ -28,8 +28,9 @@ impl PiLaunch {
             return from_path(&found);
         }
         Err(tr(concat!(
-            "pi executable not found: install @earendil-works/pi-coding-agent ",
-            "or set PI_DESKTOP_PI",
+            "pi-gui needs the pi coding agent, but pi is not installed. Install it with: ",
+            "npm install -g @earendil-works/pi-coding-agent — then restart pi-gui. ",
+            "If pi is installed in a custom location, set PI_DESKTOP_PI to point at it.",
         ))
         .into())
     }

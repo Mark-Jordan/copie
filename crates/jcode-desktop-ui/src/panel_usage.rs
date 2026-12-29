@@ -371,7 +371,9 @@ impl Panel {
                     &[&label],
                 )
             })
-            .unwrap_or_else(|| crate::i18n::tr("Context usage is not reported yet.").into());
+            .unwrap_or_else(|| {
+                crate::i18n::tr("The current model did not report context usage.").into()
+            });
         Some(
             div()
                 .id("panel-context-meter")

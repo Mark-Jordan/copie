@@ -1159,6 +1159,17 @@ impl WorkerState {
                     self.emit_identity();
                 }
             }
+            "extension_ui_cancelled" => {
+                // The desktop refused pi's dialog the moment it arrived (it
+                // has no dialog surface). Tell the transcript what pi asked,
+                // so the agent does not look like it gave up for no reason.
+                let _ = self.updates.send(Update::ExtensionDialogCancelled {
+                    session_id: self.session_id.clone(),
+                    method: text_field(&record, "method"),
+                    title: text_field(&record, "title"),
+                    detail: text_field(&record, "detail"),
+                });
+            }
             "extension_error" => {
                 eprintln!(
                     "pi desktop: extension error in {}: {}",
@@ -1539,6 +1550,15 @@ fn session_worker(
         lock_workers(&context.workers).remove(session_id);
     }
     rpc.shutdown();
+}
+
+/// A string field of a pi record, empty when absent.
+fn text_field(record: &Value, field: &str) -> String {
+    record
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -2010,6 +2030,34 @@ mod tests {
         unsafe {
             std::env::remove_var("PI_GUI_CONFIG");
         }
+    }
+
+    #[test]
+    fn auto_cancelled_extension_dialog_reaches_the_transcript() {
+        let (mut state, updates) = worker_for_test();
+        state.handle_event(json!({
+            "type": "extension_ui_cancelled",
+            "method": "confirm",
+            "title": "Clear session?",
+            "detail": "All messages will be lost.",
+        }));
+        let pending = updates.take_pending_for_test();
+        assert!(
+            pending.iter().any(|update| matches!(
+                update,
+                Update::ExtensionDialogCancelled { method, title, detail, .. }
+                    if method == "confirm"
+                        && title == "Clear session?"
+                        && detail == "All messages will be lost."
+            )),
+            "the refused dialog must be reported so the transcript can explain it"
+        );
+        // A cancellation is a notice, never a failed turn: no error event and
+        // no stop notice may be manufactured from it.
+        assert!(!pending.iter().any(|update| matches!(
+            update,
+            Update::Event { event: ApiEvent::Error { .. }, .. }
+        )));
     }
 
     fn worker_for_test() -> (WorkerState, UpdateSender) {

@@ -9,6 +9,8 @@ use std::ops::Range;
 
 use serde_json::Value;
 
+use crate::diff::{NEW_TEXT_KEYS, OLD_TEXT_KEYS, PATH_KEYS, aliased};
+
 #[path = "diff_tool_result.rs"]
 mod tool_result;
 
@@ -220,10 +222,7 @@ fn tool_value(name: &str, value: &Value, depth: usize) -> Option<DiffPreview> {
         })?;
         return from_patch(patch);
     }
-    let path = value
-        .get("file_path")
-        .or_else(|| value.get("path"))?
-        .as_str()?;
+    let path = aliased(value, PATH_KEYS)?;
     if path.trim().is_empty() {
         return None;
     }
@@ -253,8 +252,8 @@ fn tool_value(name: &str, value: &Value, depth: usize) -> Option<DiffPreview> {
         "edit" if value.get("edits").is_none() => {
             note(&mut result, SNIPPET_NOTE);
             result.hunks = snippet_diff(
-                value.get("old_string")?.as_str()?,
-                value.get("new_string")?.as_str()?,
+                aliased(value, OLD_TEXT_KEYS)?,
+                aliased(value, NEW_TEXT_KEYS)?,
             );
             if value.get("replace_all").and_then(Value::as_bool) == Some(true) {
                 note(
@@ -268,8 +267,8 @@ fn tool_value(name: &str, value: &Value, depth: usize) -> Option<DiffPreview> {
             let edits = value.get("edits")?.as_array()?;
             for (i, edit) in edits.iter().enumerate() {
                 let mut hunks = snippet_diff(
-                    edit.get("old_string")?.as_str()?,
-                    edit.get("new_string")?.as_str()?,
+                    aliased(edit, OLD_TEXT_KEYS)?,
+                    aliased(edit, NEW_TEXT_KEYS)?,
                 );
                 for hunk in &mut hunks {
                     hunk.header = format!("Edit {}: {}", i + 1, hunk.header);
@@ -1314,6 +1313,71 @@ mod tests {
         assert_eq!(merged.counts(), legacy.counts());
         assert_eq!(merged.files[0].hunks.len(), 2);
         assert!(merged.files[0].hunks[1].header.starts_with("Edit 2: "));
+    }
+
+    #[test]
+    fn pi_edit_and_write_argument_aliases_match_jcode_previews() {
+        // pi `edit` schema: {path, edits:[{oldText, newText}]}
+        let pi = from_tool(
+            "edit",
+            &json!({"path":"src/a.rs", "edits":[
+                {"oldText":"old\n", "newText":"new\n"},
+                {"oldText":"x\n", "newText":"y\n"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let jcode = from_tool(
+            "edit",
+            &json!({"file_path":"src/a.rs", "edits":[
+                {"old_string":"old\n", "new_string":"new\n"},
+                {"old_string":"x\n", "new_string":"y\n"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(pi, jcode);
+        assert_eq!(pi.files[0].path, "src/a.rs");
+        assert_eq!(pi.files[0].hunks.len(), 2);
+        assert!(pi.files[0].hunks[1].header.starts_with("Edit 2: "));
+        assert_eq!(pi.counts(), (2, 2));
+
+        // pi single-pair form.
+        let single = from_tool(
+            "edit",
+            r#"{"path":"D:/work/a.rs","oldText":"x","newText":"y"}"#,
+        )
+        .unwrap();
+        assert_eq!(single.files[0].path, "D:/work/a.rs");
+        assert_eq!(single.counts(), (1, 1));
+
+        // pi `write` schema: {path, content}
+        let written =
+            from_tool("write", r#"{"path":"docs/new.md","content":"hi\nthere"}"#).unwrap();
+        assert_eq!(written.files[0].path, "docs/new.md");
+        assert_eq!(written.files[0].kind, "Write");
+        assert_eq!(written.counts(), (2, 0));
+    }
+
+    #[test]
+    fn pi_aliases_do_not_produce_previews_for_unrelated_or_invalid_calls() {
+        for (name, input) in [
+            // `read` also carries `path` but is not a change.
+            ("read", r#"{"path":"a.rs"}"#),
+            ("edit", r#"{"path":"a.rs"}"#),
+            ("edit", r#"{"path":"a.rs","edits":[{}]}"#),
+            ("edit", r#"{"path":"a.rs","oldText":1,"newText":"y"}"#),
+            ("edit", r#"{"path":"a.rs","edits":[{"oldText":"x","newText":null}]}"#),
+            ("edit", r#"{"path":null,"oldText":"x","newText":"y"}"#),
+            ("edit", r#"{"path":"","oldText":"x","newText":"y"}"#),
+            ("write", r#"{"path":"a.rs","content":null}"#),
+            ("write", r#"{"content":"x"}"#),
+        ] {
+            assert!(from_tool(name, input).is_none(), "{name}: {input}");
+        }
+        // An empty edits array is a no-op, never an invented change.
+        let empty = from_tool("edit", r#"{"path":"a.rs","edits":[]}"#).unwrap();
+        assert_eq!(empty.counts(), (0, 0));
     }
 
     #[test]

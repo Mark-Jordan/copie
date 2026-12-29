@@ -1,6 +1,10 @@
-//! Shared desktop updater state. macOS registers Sparkle callbacks. Linux
-//! source checkouts rebuild through the host. Packaged Linux, FreeBSD and
-//! Windows builds update themselves through `jcode_desktop_updater`.
+//! Public pi-gui release status, plus the legacy jcode updater state that
+//! macOS registers Sparkle callbacks into.
+//!
+//! pi-gui checks for updates by reading the latest public GitHub release of
+//! `Mark-Jordan/pi-gui`. That check is read-only: it never downloads, installs,
+//! or relaunches anything, and `update_entry::updates_enabled()` keeps the old
+//! jcode installer (which would install jcode-desktop) switched off.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -35,6 +39,9 @@ pub enum ReleaseStatus {
     },
     Newer {
         version: String,
+        /// The GitHub release page to open in the user's browser. pi-gui has
+        /// no in-place installer, so this link is the only action.
+        url: String,
     },
     Error {
         message: String,
@@ -170,16 +177,170 @@ fn source_build() -> bool {
     }
 }
 
-fn compare_release(running: &str, latest: semver::Version) -> anyhow::Result<ReleaseStatus> {
-    let running = semver::Version::parse(running)?;
+/// pi-gui publishes releases from its own GitHub repository. The check reads
+/// that public metadata and nothing else: no assets, no installer, no writes.
+pub const RELEASES_API: &str = "https://api.github.com/repos/Mark-Jordan/pi-gui/releases/latest";
+/// Where a release is downloaded, used when the payload omits `html_url`.
+pub const RELEASES_PAGE: &str = "https://github.com/Mark-Jordan/pi-gui/releases/latest";
+const FEED_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const FEED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const FEED_USER_AGENT: &str = "pi-gui-release-check";
+/// The release payload is a few kilobytes. Refuse anything absurd.
+const FEED_LIMIT: u64 = 512 * 1024;
+
+/// The newest public pi-gui release.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LatestRelease {
+    pub version: semver::Version,
+    /// The release page, opened in the user's browser to download it.
+    pub url: String,
+}
+
+/// Why a release lookup failed, in terms a user can act on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FeedError {
+    /// No usable path to GitHub: offline, DNS, TLS, or a timeout.
+    Offline,
+    /// GitHub answered but refused the request, usually rate limiting.
+    Refused { status: u16 },
+    /// GitHub answered with something that is not release metadata.
+    Unexpected,
+}
+
+impl FeedError {
+    /// One friendly sentence. Never a stack trace and never a system dialog.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Offline => crate::i18n::tr(
+                "Could not reach the update server. Check your connection and try again.",
+            )
+            .into(),
+            Self::Refused { .. } => crate::i18n::tr(
+                "The update server is temporarily unavailable. Try again later.",
+            )
+            .into(),
+            Self::Unexpected => {
+                crate::i18n::tr("The update server returned an unexpected response.").into()
+            }
+        }
+    }
+}
+
+/// Parse a release version written either as `0.9.0` or `v0.9.0`. Build
+/// metadata is kept in the value but never affects precedence.
+pub fn parse_release_version(text: &str) -> Option<semver::Version> {
+    let text = text.trim();
+    let text = text
+        .strip_prefix('v')
+        .or_else(|| text.strip_prefix('V'))
+        .unwrap_or(text);
+    semver::Version::parse(text).ok()
+}
+
+/// Read a GitHub `releases/latest` payload. Pure, so tests need no network.
+pub fn parse_latest_release(body: &str) -> Result<LatestRelease, FeedError> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| FeedError::Unexpected)?;
+    let tag = value
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(FeedError::Unexpected)?;
+    let version = parse_release_version(tag).ok_or(FeedError::Unexpected)?;
+    let url = value
+        .get("html_url")
+        .and_then(serde_json::Value::as_str)
+        .filter(|url| url.starts_with("https://"))
+        .unwrap_or(RELEASES_PAGE)
+        .to_owned();
+    Ok(LatestRelease { version, url })
+}
+
+/// Blocking metadata read. Runs on the release-check worker thread, never on
+/// the render thread, and gives up after [`FEED_TIMEOUT`].
+fn fetch_latest_release() -> Result<LatestRelease, FeedError> {
+    use std::io::Read;
+
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(FEED_USER_AGENT)
+        .connect_timeout(FEED_CONNECT_TIMEOUT)
+        .timeout(FEED_TIMEOUT)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|_| FeedError::Offline)?;
+    let response = client
+        .get(RELEASES_API)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .map_err(|_| FeedError::Offline)?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(FeedError::Refused {
+            status: status.as_u16(),
+        });
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(FEED_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FeedError::Offline)?;
+    if bytes.len() as u64 > FEED_LIMIT {
+        return Err(FeedError::Unexpected);
+    }
+    let body = String::from_utf8(bytes).map_err(|_| FeedError::Unexpected)?;
+    parse_latest_release(&body)
+}
+
+/// Turn a finished lookup into the state the UI renders. Split out so tests
+/// can exercise every outcome without touching the network.
+pub(crate) fn settle_release(result: Result<LatestRelease, FeedError>) -> ReleaseStatus {
+    match result {
+        Ok(release) => compare_release(env!("JCODE_DESKTOP_VERSION"), &release).unwrap_or_else(|_| {
+            ReleaseStatus::Error {
+                message: crate::i18n::tr(
+                    "Could not compare this build's version with the latest release.",
+                )
+                .into(),
+            }
+        }),
+        Err(error) => ReleaseStatus::Error {
+            message: error.message(),
+        },
+    }
+}
+
+/// What a finished check means to the user, in one sentence. `None` while a
+/// check is still running, so the pill and `/update` agree on every outcome.
+pub fn release_outcome_message(status: &ReleaseStatus) -> Option<String> {
+    Some(match status {
+        ReleaseStatus::Unknown | ReleaseStatus::Checking => return None,
+        ReleaseStatus::Current { .. } => crate::i18n::tr_fmt(
+            "Up to date · v{}",
+            &[crate::update_entry::RELEASE_VERSION],
+        ),
+        ReleaseStatus::Newer { version, url } => crate::i18n::tr_fmt(
+            "New version v{} is available. Download it from {}",
+            &[version, url],
+        ),
+        ReleaseStatus::Error { message } => message.clone(),
+        ReleaseStatus::Source => {
+            crate::i18n::tr("Could not determine the latest pi-gui release.").into()
+        }
+    })
+}
+
+fn compare_release(running: &str, latest: &LatestRelease) -> anyhow::Result<ReleaseStatus> {
+    let running = parse_release_version(running)
+        .ok_or_else(|| anyhow::anyhow!("invalid running version {running:?}"))?;
     // Build metadata does not affect SemVer precedence.
-    Ok(if latest.cmp_precedence(&running).is_gt() {
+    Ok(if latest.version.cmp_precedence(&running).is_gt() {
         ReleaseStatus::Newer {
-            version: latest.to_string(),
+            version: latest.version.to_string(),
+            url: latest.url.clone(),
         }
     } else {
         ReleaseStatus::Current {
-            latest: latest.to_string(),
+            latest: latest.version.to_string(),
         }
     })
 }
@@ -191,6 +352,7 @@ fn fixture_release_status(value: &str) -> ReleaseStatus {
         },
         "newer" => ReleaseStatus::Newer {
             version: "0.2.0-beta.1".into(),
+            url: RELEASES_PAGE.into(),
         },
         "checking" => ReleaseStatus::Checking,
         "error" => ReleaseStatus::Error {
@@ -234,7 +396,7 @@ pub fn ensure_release_check() {
     }
     // Render tests run from Cargo test executables, not a packaged release.
     // Never let a unit test start external network work.
-    if cfg!(test) || source_build() || !crate::update_entry::updates_enabled() {
+    if cfg!(test) || is_source_build() || !crate::update_entry::updates_enabled() {
         *state = ReleaseStatus::Source;
         return;
     }
@@ -250,14 +412,11 @@ pub fn ensure_release_check() {
     spawn_release_check();
 }
 
-/// A release check the user asked for. Unlike the automatic check this also
-/// runs in source builds, so a checkout can see whether a newer release
-/// exists. It never installs or rebuilds anything.
+/// A release check the user asked for: click the version pill, pick
+/// "Check for Updates…", or type `/update`. Unlike the automatic check this
+/// also runs in source builds, so a checkout can see whether a newer release
+/// exists. It never installs, downloads, or rebuilds anything.
 pub fn check_release_now() {
-    if !cfg!(test) && !crate::update_entry::updates_enabled() {
-        store_release_status(ReleaseStatus::Source);
-        return;
-    }
     {
         let mut state = release_state()
             .lock()
@@ -288,27 +447,17 @@ pub fn check_release_now() {
     spawn_release_check();
 }
 
+/// Read the latest pi-gui release on a worker thread, so a slow or unreachable
+/// GitHub never blocks rendering. The result lands in the shared state the
+/// pill and `/update` read.
 fn spawn_release_check() {
     if let Err(error) = std::thread::Builder::new()
-        .name("desktop-release-check".into())
+        .name("pi-gui-release-check".into())
         .spawn(|| {
-            let result = std::panic::catch_unwind(|| {
-                compare_release(
-                    env!("JCODE_DESKTOP_VERSION"),
-                    jcode_desktop_updater::latest()?,
-                )
-            })
-            .unwrap_or_else(|_| {
-                Err(anyhow::anyhow!(crate::i18n::tr(
-                    "Release checker unexpectedly stopped"
-                )))
+            let result = std::panic::catch_unwind(fetch_latest_release).unwrap_or_else(|_| {
+                Err(FeedError::Unexpected)
             });
-            store_release_status(match result {
-                Ok(status) => status,
-                Err(error) => ReleaseStatus::Error {
-                    message: format!("{error:#}"),
-                },
-            });
+            store_release_status(settle_release(result));
         })
     {
         store_release_status(ReleaseStatus::Error {
@@ -572,6 +721,13 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 mod tests {
     use super::*;
 
+    fn latest(version: &str) -> LatestRelease {
+        LatestRelease {
+            version: semver::Version::parse(version).unwrap(),
+            url: format!("https://github.com/Mark-Jordan/pi-gui/releases/tag/v{version}"),
+        }
+    }
+
     #[test]
     fn release_comparison_respects_numeric_beta_and_stable_precedence() {
         for (running, latest, newer) in [
@@ -586,14 +742,146 @@ mod tests {
             ("0.3.0-dev.10", "0.3.0", true),
             ("0.3.0-dev.10", "0.2.1", false),
         ] {
-            let status = compare_release(running, semver::Version::parse(latest).unwrap()).unwrap();
+            let status = compare_release(running, &self::latest(latest)).unwrap();
             assert_eq!(
                 matches!(status, ReleaseStatus::Newer { .. }),
                 newer,
                 "{running} versus {latest}"
             );
         }
-        assert!(compare_release("not a version", semver::Version::new(1, 0, 0)).is_err());
+        assert!(compare_release("not a version", &latest("1.0.0")).is_err());
+    }
+
+    #[test]
+    fn a_newer_release_carries_the_page_to_download_it() {
+        let status = compare_release("0.9.0", &latest("1.0.0")).unwrap();
+        assert_eq!(
+            status,
+            ReleaseStatus::Newer {
+                version: "1.0.0".into(),
+                url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.0.0".into(),
+            }
+        );
+        let status = compare_release("0.9.0", &latest("0.9.0")).unwrap();
+        assert_eq!(
+            status,
+            ReleaseStatus::Current {
+                latest: "0.9.0".into()
+            }
+        );
+    }
+
+    #[test]
+    fn running_versions_parse_with_or_without_a_v_prefix() {
+        for running in ["0.9.0", "v0.9.0", "V0.9.0", " 0.9.0 "] {
+            assert_eq!(
+                parse_release_version(running),
+                Some(semver::Version::new(0, 9, 0)),
+                "{running}"
+            );
+            assert_eq!(
+                compare_release(running, &latest("0.9.0")).unwrap(),
+                ReleaseStatus::Current {
+                    latest: "0.9.0".into()
+                }
+            );
+        }
+        assert_eq!(parse_release_version("v0.10.0-rc.2"), Some(semver::Version::parse("0.10.0-rc.2").unwrap()));
+        assert_eq!(parse_release_version("nightly"), None);
+        assert_eq!(parse_release_version(""), None);
+    }
+
+    #[test]
+    fn the_latest_release_payload_yields_a_version_and_a_download_page() {
+        let release = parse_latest_release(
+            r#"{"tag_name":"v1.2.3","html_url":"https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.2.3","assets":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(release.version, semver::Version::new(1, 2, 3));
+        assert_eq!(
+            release.url,
+            "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.2.3"
+        );
+        // A payload without a usable page still points somewhere real.
+        let release = parse_latest_release(r#"{"tag_name":"1.2.3","html_url":"javascript:x"}"#).unwrap();
+        assert_eq!(release.url, RELEASES_PAGE);
+        // Anything that is not release metadata is a failure, never a guess.
+        assert_eq!(parse_latest_release("{}"), Err(FeedError::Unexpected));
+        assert_eq!(
+            parse_latest_release(r#"{"tag_name":"nightly"}"#),
+            Err(FeedError::Unexpected)
+        );
+        assert_eq!(parse_latest_release("<html>"), Err(FeedError::Unexpected));
+    }
+
+    #[test]
+    fn every_lookup_failure_becomes_a_friendly_message() {
+        for error in [
+            FeedError::Offline,
+            FeedError::Refused { status: 403 },
+            FeedError::Unexpected,
+        ] {
+            let status = settle_release(Err(error.clone()));
+            let ReleaseStatus::Error { message } = status else {
+                panic!("{error:?} must not claim the build is current");
+            };
+            assert_eq!(message, error.message());
+            assert!(!message.is_empty());
+        }
+        assert!(
+            release_outcome_message(&settle_release(Err(FeedError::Offline)))
+                .unwrap()
+                .contains("Could not reach the update server")
+        );
+    }
+
+    #[test]
+    fn a_settled_lookup_reports_current_or_newer_without_a_network() {
+        let running = env!("JCODE_DESKTOP_VERSION");
+        assert_eq!(
+            settle_release(Ok(LatestRelease {
+                version: parse_release_version(running).unwrap(),
+                url: RELEASES_PAGE.into(),
+            })),
+            ReleaseStatus::Current {
+                latest: parse_release_version(running).unwrap().to_string()
+            }
+        );
+        let newer = settle_release(Ok(latest("99.0.0")));
+        assert_eq!(
+            newer,
+            ReleaseStatus::Newer {
+                version: "99.0.0".into(),
+                url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v99.0.0".into(),
+            }
+        );
+        assert_eq!(
+            release_outcome_message(&newer).unwrap(),
+            format!(
+                "New version v99.0.0 is available. Download it from {}",
+                "https://github.com/Mark-Jordan/pi-gui/releases/tag/v99.0.0"
+            )
+        );
+    }
+
+    #[test]
+    fn a_finished_check_tells_the_user_which_version_they_run() {
+        let running = env!("JCODE_DESKTOP_VERSION");
+        assert_eq!(
+            release_outcome_message(&ReleaseStatus::Current {
+                latest: running.into()
+            }),
+            Some(format!("Up to date · v{running}"))
+        );
+        assert_eq!(release_outcome_message(&ReleaseStatus::Checking), None);
+        assert_eq!(release_outcome_message(&ReleaseStatus::Unknown), None);
+        assert_eq!(
+            release_outcome_message(&ReleaseStatus::Error {
+                message: "offline".into()
+            }),
+            Some("offline".into())
+        );
+        assert!(release_outcome_message(&ReleaseStatus::Source).is_some());
     }
 
     #[test]
@@ -613,6 +901,7 @@ mod tests {
             },
             ReleaseStatus::Newer {
                 version: "0.2.0".into(),
+                url: RELEASES_PAGE.into(),
             },
             ReleaseStatus::Error {
                 message: "offline".into(),

@@ -70,6 +70,21 @@ fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     value.get(name)?.as_str()
 }
 
+/// Argument spellings for the same edit request. jcode uses
+/// `file_path`/`old_string`/`new_string`; pi's `edit` schema is
+/// `{path, edits:[{oldText, newText}]}` and its `write` schema is
+/// `{path, content}`. Aliases are resolved here so every diff consumer
+/// reads one argument shape instead of testing harness-specific names.
+pub(crate) const PATH_KEYS: &[&str] = &["file_path", "path"];
+pub(crate) const OLD_TEXT_KEYS: &[&str] = &["old_string", "oldText"];
+pub(crate) const NEW_TEXT_KEYS: &[&str] = &["new_string", "newText"];
+
+/// First alias holding a string. Missing or non-string values fall through.
+pub(crate) fn aliased<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+}
+
 fn value_diffs(name: &str, input: &Value, depth: usize) -> Vec<FileDiff> {
     if depth >= 16 {
         return Vec::new();
@@ -84,7 +99,7 @@ fn value_diffs(name: &str, input: &Value, depth: usize) -> Vec<FileDiff> {
     }
     match name {
         "edit" | "multiedit" | "write" => {
-            let Some(path) = field(input, "file_path").filter(|path| !path.is_empty()) else {
+            let Some(path) = aliased(input, PATH_KEYS).filter(|path| !path.is_empty()) else {
                 return Vec::new();
             };
             let mut diff = file_diff(
@@ -167,7 +182,10 @@ fn append_lines(lines: &mut Vec<String>, prefix: char, text: &str) {
 }
 
 fn append_edit(lines: &mut Vec<String>, input: &Value) -> bool {
-    let (Some(old), Some(new)) = (field(input, "old_string"), field(input, "new_string")) else {
+    let (Some(old), Some(new)) = (
+        aliased(input, OLD_TEXT_KEYS),
+        aliased(input, NEW_TEXT_KEYS),
+    ) else {
         return false;
     };
     // Snippets are not complete files, so their missing trailing newline does
@@ -779,6 +797,112 @@ mod tests {
             merged[0].lines,
             ["-a", "+b", "@@ next requested edit @@", "-b", "+c"]
         );
+    }
+
+    #[test]
+    fn pi_edit_and_write_argument_aliases_render_like_jcode() {
+        // pi `edit` schema: {path, edits:[{oldText, newText}]}
+        let pi = tool(
+            "edit",
+            json!({"path":"src/main.rs", "edits":[
+                {"oldText":"a", "newText":"b"},
+                {"oldText":"c", "newText":"d\ne"}
+            ]}),
+        );
+        let jcode = tool(
+            "edit",
+            json!({"file_path":"src/main.rs", "edits":[
+                {"old_string":"a", "new_string":"b"},
+                {"old_string":"c", "new_string":"d\ne"}
+            ]}),
+        );
+        assert_eq!(pi, jcode);
+        assert_eq!(pi[0].path, "src/main.rs");
+        assert_eq!(pi[0].kind, "Modified");
+        assert_eq!(
+            pi[0].lines,
+            ["-a", "+b", "@@ next requested edit @@", "-c", "+d", "+e"]
+        );
+        assert_eq!((pi[0].added(), pi[0].removed()), (3, 2));
+
+        // pi single-pair form and absolute paths.
+        let single = tool(
+            "edit",
+            json!({"path":"D:/work/🦀.rs", "oldText":"old", "newText":"new"}),
+        );
+        assert_eq!(single[0].path, "D:/work/🦀.rs");
+        assert_eq!(single[0].lines, ["-old", "+new"]);
+
+        // pi `write` schema: {path, content}
+        let written = tool("write", json!({"path":"docs/new.md", "content":"++ x\ny"}));
+        assert_eq!(written[0].path, "docs/new.md");
+        assert_eq!(written[0].kind, "Written");
+        assert_eq!(
+            written[0].lines,
+            ["+++ x", "+y", "\\ No newline at end of file"]
+        );
+        assert_eq!((written[0].added(), written[0].removed()), (2, 0));
+    }
+
+    #[test]
+    fn pi_and_jcode_arguments_mix_in_one_edits_array() {
+        let diffs = tool(
+            "edit",
+            json!({"path":"x", "edits":[
+                {"oldText":"a", "newText":"b"},
+                {"old_string":"c", "new_string":"d"}
+            ]}),
+        );
+        assert_eq!(
+            diffs[0].lines,
+            ["-a", "+b", "@@ next requested edit @@", "-c", "+d"]
+        );
+    }
+
+    #[test]
+    fn pi_aliases_never_invent_diffs_for_unrelated_or_incomplete_calls() {
+        for (name, input) in [
+            // `read` also carries `path` but is not a change.
+            ("read", json!({"path":"a.rs"})),
+            ("edit", json!({"path":"a.rs"})),
+            ("edit", json!({"path":"a.rs", "edits":[]})),
+            ("edit", json!({"path":"a.rs", "edits":null})),
+            ("edit", json!({"path":"a.rs", "edits":[{}]})),
+            (
+                "edit",
+                json!({"path":"a.rs", "edits":[{"oldText":1, "newText":"x"}]}),
+            ),
+            (
+                "edit",
+                json!({"path":"a.rs", "edits":[{"oldText":"x", "newText":null}]}),
+            ),
+            ("edit", json!({"path":null, "oldText":"a", "newText":"b"})),
+            ("edit", json!({"path":3, "oldText":"a", "newText":"b"})),
+            ("edit", json!({"path":"", "oldText":"a", "newText":"b"})),
+            ("edit", json!({"oldText":"a", "newText":"b"})),
+            ("write", json!({"path":"a.rs", "content":3})),
+            ("write", json!({"path":"a.rs"})),
+            ("write", json!({"content":"x"})),
+        ] {
+            assert!(tool(name, input.clone()).is_empty(), "{name}: {input}");
+        }
+    }
+
+    #[test]
+    fn batched_pi_calls_keep_their_aliases() {
+        let diffs = tool(
+            "batch",
+            json!({"tool_calls":[
+                {"tool":"edit", "arguments":{"path":"one", "edits":[{"oldText":"a","newText":"b"}]}},
+                {"tool":"write", "path":"two", "content":"2"},
+                {"tool":"read", "path":"not-a-diff"}
+            ]}),
+        );
+        assert_eq!(
+            diffs.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(diffs[0].lines, ["-a", "+b"]);
     }
 
     #[test]

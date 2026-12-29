@@ -471,6 +471,13 @@ const UPDATE_CHIP_BOTTOM: f32 = 44.0;
 /// Update the countdown once per second, never at display refresh rate.
 const COACH_EXPIRY_WAKE: Duration = Duration::from_secs(1);
 const SHOWCASE_DURATION: Duration = Duration::from_millis(1800);
+/// How the hints card advertises its own dismissal. Windows has no comfortable
+/// Super+/ chord (the Win key belongs to the shell there), so F1 is the one
+/// key worth naming.
+#[cfg(target_os = "windows")]
+const HINTS_CLOSE_CHORD: &str = "F1 to close";
+#[cfg(not(target_os = "windows"))]
+const HINTS_CLOSE_CHORD: &str = "Super+/ or F1 to close";
 /// The hands-on curriculum in the opt-in Learn tab. Practiced skills persist
 /// across launches, and the completed tutorial remains a shortcut reference.
 const ONBOARDING_SKILLS: &[&str] = &[
@@ -2766,6 +2773,21 @@ impl Workspace {
                             panel.items.push(crate::panel::Item::Error(reason.clone()));
                             crate::sounds::play(crate::sounds::Cue::Error, cx);
                             cx.notify();
+                        });
+                        break;
+                    }
+                }
+            }
+            Update::ExtensionDialogCancelled {
+                session_id,
+                method,
+                title,
+                detail,
+            } => {
+                for slot in &self.slots {
+                    if slot.panel.read(cx).session_id == session_id {
+                        slot.panel.update(cx, |panel, cx| {
+                            panel.note_extension_dialog(method, title, detail, cx);
                         });
                         break;
                     }
@@ -8681,7 +8703,7 @@ impl Workspace {
                         div()
                             .text_color(Theme::global().TEXT_DIM)
                             .text_size(px(11.0))
-                            .child(crate::i18n::tr("Super+/ or F1 to close")),
+                            .child(crate::i18n::tr(HINTS_CLOSE_CHORD)),
                     ),
             )
             .child(

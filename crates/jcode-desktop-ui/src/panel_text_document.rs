@@ -138,6 +138,7 @@ fn fingerprint(item: &Item, prompt_expanded: bool, tool_expanded: bool) -> u64 {
             notice.retry.hash(&mut state);
         }
         Item::CacheMiss(notice) => notice.text().hash(&mut state),
+        Item::ExtensionDialog(notice) => notice.text().hash(&mut state),
         Item::Image(_) | Item::ResponseStats(_) | Item::Todos(_) => {}
         Item::Applet(instance) => instance.hash(&mut state),
     }
@@ -174,6 +175,12 @@ pub(super) fn segments_with_display(
             }
             Item::CacheMiss(_) => {
                 return vec![(format!("{index}-notice-title").into(), "Cache miss".into())];
+            }
+            Item::ExtensionDialog(_) => {
+                return vec![(
+                    format!("{index}-notice-title").into(),
+                    crate::i18n::tr("Extension dialog cancelled").into(),
+                )];
             }
             _ => {}
         }
@@ -270,6 +277,19 @@ pub(super) fn segments_with_display(
             push(format!("background-summary-{index}"), summary.clone());
         }
         Item::CacheMiss(notice) => push(format!("{index}-kv-cache-miss"), notice.text()),
+        Item::ExtensionDialog(notice) => {
+            push(format!("{index}-extension-dialog-heading"), notice.heading());
+            if let Some(title) = notice.title_line() {
+                push(format!("{index}-extension-dialog-title"), title);
+            }
+            if let Some(detail) = notice.detail_line() {
+                push(format!("{index}-extension-dialog-detail"), detail);
+            }
+            push(
+                format!("{index}-extension-dialog-explanation"),
+                notice.explanation(),
+            );
+        }
         // Pinned todos and non-text chrome are outside the transcript document.
         Item::Todos(_) | Item::Image(_) | Item::ResponseStats(_) | Item::Applet(_) => {}
     }

@@ -192,6 +192,19 @@ pub enum Update {
         saved: bool,
         error: String,
     },
+    /// pi asked for a dialog the desktop cannot render yet, so the harness
+    /// answered it with a cancellation. Carries what pi asked so the
+    /// transcript can explain the automatic refusal.
+    ExtensionDialogCancelled {
+        session_id: String,
+        /// pi's dialog method: `select`, `confirm`, `input` or `editor`.
+        method: String,
+        /// The dialog's title, empty when pi sent none.
+        title: String,
+        /// The confirm message, select options, input placeholder or editor
+        /// prefill, empty when pi sent none.
+        detail: String,
+    },
     /// The control connection died; the bridge will retry.
     Disconnected {
         reason: String,

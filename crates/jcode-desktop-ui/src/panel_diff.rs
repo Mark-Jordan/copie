@@ -1052,6 +1052,32 @@ mod tests {
         assert_eq!((files[0].added(), files[0].removed()), (0, 0));
     }
 
+    #[test]
+    fn inline_preview_accepts_pi_edit_and_write_arguments() {
+        // pi `edit`: {path, edits:[{oldText, newText}]}
+        let edit = serde_json::json!({"path": "src/main.rs", "edits": [
+            {"oldText": "old();\n", "newText": "new();\n"}
+        ]})
+        .to_string();
+        let files = inline_files("edit", &edit);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "src/main.rs");
+        assert_eq!((files[0].added(), files[0].removed()), (1, 1));
+        // The review panel reads the same arguments through the rich preview.
+        let review = crate::diff_model::from_tool_result("edit", &edit, "").unwrap();
+        assert_eq!(review.files[0].path, "src/main.rs");
+        assert_eq!(review.counts(), (1, 1));
+
+        // pi `write`: {path, content}
+        let write = serde_json::json!({"path": "docs/new.md", "content": "hello\n"}).to_string();
+        let files = inline_files("write", &write);
+        assert_eq!(files[0].kind, "Written");
+        assert_eq!((files[0].added(), files[0].removed()), (1, 0));
+
+        // `read` shares the `path` argument but is not a change.
+        assert!(inline_files("read", r#"{"path":"src/main.rs"}"#).is_empty());
+    }
+
     #[gpui::test]
     fn inline_preview_numbers_full_diff_without_expanding_long_lines(
         cx: &mut gpui::TestAppContext,

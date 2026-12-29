@@ -149,6 +149,67 @@ fn opening_more_windows_does_not_grow_the_app_keymap(cx: &mut gpui::TestAppConte
     });
 }
 
+/// The Ctrl chords Windows users reach for must resolve to the same actions
+/// the Super map already owns, without shadowing the composer's Ctrl+W word
+/// delete and without changing what the other platforms bind.
+#[cfg(test)]
+#[gpui::test]
+fn ctrl_defaults_reach_the_everyday_actions(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        bind_workspace_keys(cx);
+        input::bind_keys(cx);
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        // Resolve with an empty key context, which is what a keystroke that
+        // reaches the workspace (outside the composer and the terminal) sees.
+        let winner = |chord: &str| -> Option<std::any::TypeId> {
+            let keystroke = gpui::Keystroke::parse(chord).expect("parseable chord");
+            keymap
+                .bindings_for_input(&[keystroke], &[])
+                .0
+                .first()
+                .map(|binding| binding.action().as_any().type_id())
+        };
+        let expect = |chord: &str, action: &dyn gpui::Action| {
+            assert_eq!(
+                winner(chord),
+                Some(action.as_any().type_id()),
+                "{chord} must reach {}",
+                action.name()
+            );
+        };
+
+        // The Super map is the contract every platform shares.
+        expect("super-n", &NewPanel);
+        expect("super-t", &NewTerminal);
+        expect("super-o", &ToggleOverview);
+        expect("super-b", &ToggleSidebar);
+        expect("super-q", &ClosePanel);
+
+        // Ctrl defaults that already worked everywhere.
+        expect("ctrl-o", &OpenFolder);
+        expect("ctrl-b", &ToggleSidebar);
+        expect("ctrl-shift-w", &ClosePanel);
+        expect("ctrl-tab", &FocusRight);
+        expect("ctrl-shift-tab", &FocusLeft);
+
+        // Ctrl+W belongs to the composer, so no global binding may take it.
+        assert_eq!(winner("ctrl-w"), None, "Ctrl+W must stay with the composer");
+
+        #[cfg(target_os = "windows")]
+        {
+            expect("ctrl-n", &NewPanel);
+            expect("ctrl-t", &NewTerminal);
+            expect("ctrl-shift-o", &OpenFolder);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Unchanged outside Windows: Ctrl+T still opens a session panel.
+            expect("ctrl-t", &NewPanel);
+        }
+    });
+}
+
 /// The workspace keymap. Extracted so tests can dispatch through exactly the
 /// bindings the user presses, rather than a second copy that could drift.
 pub fn bind_workspace_keys(cx: &mut App) {
@@ -244,8 +305,27 @@ pub fn bind_workspace_keys(cx: &mut App) {
         KeyBinding::new("super-4", WidthPreset4, None),
         KeyBinding::new("super-shift-q", Quit, None),
         KeyBinding::new("ctrl-shift-n", NewPanel, None),
+        // Windows binds Ctrl+T to the terminal (see the block below), the same
+        // action Super+T has. Other platforms keep it on the new-session panel.
+        #[cfg(not(target_os = "windows"))]
         KeyBinding::new("ctrl-t", NewPanel, None),
         KeyBinding::new("ctrl-o", OpenFolder, None),
+    ]);
+
+    // Windows defaults. The Super map above stays exactly as it is, but Win
+    // chords are either swallowed by the shell (Win+N, Win+H, Win+L, Win+O) or
+    // impossible to discover, so each everyday action also gets the Ctrl chord
+    // a Windows user already has in their fingers: Ctrl+N new session, Ctrl+T
+    // new terminal (matching Super+T), Ctrl+O/Ctrl+Shift+O open folder,
+    // Ctrl+B sidebar, Ctrl+Tab/Ctrl+Shift+Tab switch panel, Ctrl+Shift+W close
+    // panel. Ctrl+W is deliberately absent: the composer deletes a word with
+    // it, and Ctrl chords typed into a terminal still reach the shell because
+    // the terminal claims them before the keymap does.
+    #[cfg(target_os = "windows")]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-n", NewPanel, None),
+        KeyBinding::new("ctrl-t", NewTerminal, None),
+        KeyBinding::new("ctrl-shift-o", OpenFolder, None),
     ]);
 
     // GPUI names the native macOS Command modifier `cmd`. Keep these explicit

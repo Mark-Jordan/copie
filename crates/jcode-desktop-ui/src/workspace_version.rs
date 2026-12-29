@@ -2,11 +2,7 @@
 use super::*;
 use crate::updates::{ReleaseStatus, UpdateState};
 
-fn status_label(
-    release: &ReleaseStatus,
-    update: &UpdateState,
-    source: bool,
-) -> (String, Option<&'static str>) {
+fn status_label(release: &ReleaseStatus, update: &UpdateState) -> (String, Option<&'static str>) {
     match update {
         UpdateState::Checking => (crate::i18n::tr("Updating…").into(), None),
         UpdateState::Available { version } => (
@@ -27,16 +23,18 @@ fn status_label(
                 crate::i18n::tr("Checking for updates…").into(),
                 None,
             ),
-            ReleaseStatus::Current { .. } => {
-                (crate::i18n::tr("No channel update").into(), None)
-            }
-            // A source checkout cannot install a release in place.
-            ReleaseStatus::Newer { version } if source => {
-                (crate::i18n::tr_fmt("{} released", &[&version]), None)
-            }
-            ReleaseStatus::Newer { version } => (
-                crate::i18n::tr_fmt("{} available", &[&version]),
-                Some(crate::i18n::tr("Update")),
+            ReleaseStatus::Current { .. } => (
+                crate::i18n::tr_fmt(
+                    "Up to date · v{}",
+                    &[crate::update_entry::RELEASE_VERSION],
+                ),
+                None,
+            ),
+            // pi-gui has no in-place installer, so the action always opens the
+            // release page, in source checkouts too.
+            ReleaseStatus::Newer { version, .. } => (
+                crate::i18n::tr_fmt("New version v{} available", &[&version]),
+                Some(crate::i18n::tr("Download")),
             ),
             ReleaseStatus::Error { .. } => (crate::i18n::tr("Unable to check").into(), None),
             ReleaseStatus::Source => (crate::i18n::tr("Development build").into(), None),
@@ -67,14 +65,19 @@ fn check_feedback(release: &ReleaseStatus, update: &UpdateState) -> Option<(Stri
             ReleaseStatus::Unknown | ReleaseStatus::Checking => {
                 (crate::i18n::tr("Checking…").into(), Tone::Busy)
             }
-            ReleaseStatus::Current { .. } => {
-                (crate::i18n::tr("No channel update").into(), Tone::Good)
+            ReleaseStatus::Current { .. } => (
+                crate::i18n::tr_fmt(
+                    "Up to date · v{}",
+                    &[crate::update_entry::RELEASE_VERSION],
+                ),
+                Tone::Good,
+            ),
+            ReleaseStatus::Newer { version, .. } => {
+                (crate::i18n::tr_fmt("New version v{}", &[&version]), Tone::News)
             }
-            ReleaseStatus::Newer { version } => {
-                (crate::i18n::tr_fmt("v{} out", &[&version]), Tone::News)
-            }
+            // The pill stays short; the reason is in the tooltip and /update.
             ReleaseStatus::Error { .. } => {
-                (crate::i18n::tr("Couldn't check").into(), Tone::Bad)
+                (crate::i18n::tr("Couldn't check for updates").into(), Tone::Bad)
             }
             ReleaseStatus::Source => return None,
         },
@@ -92,11 +95,7 @@ const CHAR_WIDTH: f32 = 5.4;
 /// Size the pill to its short version string, with room for an optional action
 /// and the result of a check the user asked for.
 pub(super) fn pill_width() -> f32 {
-    let (_, action) = status_label(
-        &updates::release_status(),
-        &updates::current(),
-        updates::is_source_build(),
-    );
+    let (_, action) = status_label(&updates::release_status(), &updates::current());
     let version =
         ((crate::build_info::VERSION.len() + 1) as f32 * CHAR_WIDTH + 16.0).clamp(64.0, 132.0);
     let feedback = visible_feedback().map_or(0.0, |(text, _)| {
@@ -106,24 +105,13 @@ pub(super) fn pill_width() -> f32 {
 }
 
 impl Workspace {
-    /// Clicking the version pill: check for a newer release right away and
-    /// ask the platform updater to check, download, or install whatever is
-    /// next. The pill shows the check and its result.
-    pub(crate) fn check_and_apply_update() {
+    /// Clicking the version pill or picking "Check for Updates…": ask for the
+    /// latest public pi-gui release. The read happens on a worker thread and
+    /// the pill shows its progress and result. Nothing is downloaded or
+    /// installed; a newer release offers its download page instead.
+    pub(crate) fn check_for_updates() {
         updates::note_user_check();
         updates::check_release_now();
-        // A source checkout only reports releases. Ctrl+R or /update rebuild it.
-        if updates::is_source_build() {
-            return;
-        }
-        if updates::request_now() == updates::UpdateRequest::Unavailable {
-            updates::set(UpdateState::Failed {
-                message: crate::i18n::tr(
-                    "Automatic updates are unavailable in this build. Install the latest Desktop release manually.",
-                )
-                .into(),
-            });
-        }
     }
 
     fn render_version_pill(
@@ -133,7 +121,7 @@ impl Workspace {
     ) -> gpui::Stateful<gpui::Div> {
         let release = updates::release_status();
         let update = updates::current();
-        let (label, action) = status_label(&release, &update, updates::is_source_build());
+        let (label, action) = status_label(&release, &update);
         let feedback = visible_feedback();
         let theme = Theme::global();
         let feedback = feedback.map(|(text, tone)| {
@@ -170,10 +158,6 @@ impl Workspace {
             self.version_pulse.retain(|_| false);
         }
         let detail = match &update {
-            UpdateState::Finished { message } if matches!(&release, ReleaseStatus::Current { .. }) => crate::i18n::tr_fmt(
-                "{} Betas published separately are not offered by this check.",
-                &[&message],
-            ),
             UpdateState::Finished { message } | UpdateState::Failed { message } => message.clone(),
             _ => match &release {
                 ReleaseStatus::Error { message } => message.clone(),
@@ -181,16 +165,21 @@ impl Workspace {
                     "Local source build. Release status cannot establish whether this checkout is current. Use Ctrl+R to rebuild local changes.",
                 )
                 .into(),
-                ReleaseStatus::Current { latest } => crate::i18n::tr_fmt(
-                    "Update channel: v{}. Betas published separately are not offered by this check.",
-                    &[&latest],
+                ReleaseStatus::Current { .. } => crate::i18n::tr_fmt(
+                    "You are on the latest pi-gui release, v{}.",
+                    &[crate::update_entry::RELEASE_VERSION],
                 ),
-                ReleaseStatus::Newer { version } if updates::is_source_build() => crate::i18n::tr_fmt(
-                    "v{} is released. This source build updates through Git and Ctrl+R.",
+                ReleaseStatus::Newer { version, .. } => crate::i18n::tr_fmt(
+                    "New version v{} is available. Open the release page to download it.",
                     &[&version],
                 ),
                 _ => label.clone(),
             },
+        };
+        // The action is a link: pi-gui never installs a release in place.
+        let download = match &release {
+            ReleaseStatus::Newer { url, .. } => Some(url.clone()),
+            _ => None,
         };
         div()
             .id("workspace-version")
@@ -212,7 +201,7 @@ impl Workspace {
             })
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.stop_propagation();
-                Self::check_and_apply_update();
+                Self::check_for_updates();
                 cx.notify();
             }))
             .tooltip(move |_, cx| {
@@ -262,6 +251,14 @@ impl Workspace {
                         .text_size(px(9.0))
                         .cursor_pointer()
                         .hover(|el| el.bg(Theme::global().ACCENT.opacity(0.22)))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            match &download {
+                                Some(url) => cx.open_url(url),
+                                None => Self::check_for_updates(),
+                            }
+                            cx.notify();
+                        }))
                         .child(action),
                 )
             })
@@ -309,6 +306,7 @@ mod tests {
 
     #[test]
     fn version_status_never_calls_an_unchecked_build_latest() {
+        let running = crate::update_entry::RELEASE_VERSION;
         for release in [
             ReleaseStatus::Unknown,
             ReleaseStatus::Checking,
@@ -317,8 +315,8 @@ mod tests {
                 message: "offline".into(),
             },
         ] {
-            let (label, action) = status_label(&release, &UpdateState::Idle, false);
-            assert_ne!(label, "No channel update");
+            let (label, action) = status_label(&release, &UpdateState::Idle);
+            assert_ne!(label, format!("Up to date · v{running}"));
             assert!(action.is_none());
         }
         assert_eq!(
@@ -326,31 +324,25 @@ mod tests {
                 &ReleaseStatus::Current {
                     latest: "1.0.0".into()
                 },
-                &UpdateState::Idle,
-                false
+                &UpdateState::Idle
             ),
-            ("No channel update".into(), None)
+            (format!("Up to date · v{running}"), None)
         );
         let newer = ReleaseStatus::Newer {
             version: "1.1.0".into(),
+            url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0".into(),
         };
         assert_eq!(
-            status_label(&newer, &UpdateState::Idle, false).1,
-            Some("Update")
+            status_label(&newer, &UpdateState::Idle),
+            ("New version v1.1.0 available".into(), Some("Download"))
         );
-        assert_eq!(
-            status_label(&newer, &UpdateState::Idle, true).1,
-            None,
-            "a source checkout cannot install a release"
-        );
-        assert_eq!(status_label(&newer, &UpdateState::Checking, false).1, None);
+        assert_eq!(status_label(&newer, &UpdateState::Checking).1, None);
         assert_eq!(
             status_label(
                 &newer,
                 &UpdateState::ReadyToRestart {
                     version: "1.1.0".into()
-                },
-                false
+                }
             )
             .1,
             Some("Restart")
@@ -359,6 +351,7 @@ mod tests {
 
     #[test]
     fn a_requested_check_reports_progress_then_its_result() {
+        let running = crate::update_entry::RELEASE_VERSION;
         let current = ReleaseStatus::Current {
             latest: "1.0.0".into(),
         };
@@ -372,7 +365,7 @@ mod tests {
         );
         assert_eq!(
             check_feedback(&current, &UpdateState::Idle),
-            Some(("No channel update".into(), Tone::Good))
+            Some((format!("Up to date · v{running}"), Tone::Good))
         );
         assert_eq!(
             check_feedback(
@@ -381,16 +374,17 @@ mod tests {
                     message: "current".into()
                 }
             ),
-            Some(("No channel update".into(), Tone::Good))
+            Some((format!("Up to date · v{running}"), Tone::Good))
         );
         assert_eq!(
             check_feedback(
                 &ReleaseStatus::Newer {
-                    version: "1.1.0".into()
+                    version: "1.1.0".into(),
+                    url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0".into(),
                 },
                 &UpdateState::Idle
             ),
-            Some(("v1.1.0 out".into(), Tone::News))
+            Some(("New version v1.1.0".into(), Tone::News))
         );
         assert_eq!(
             check_feedback(
@@ -398,9 +392,8 @@ mod tests {
                     message: "offline".into()
                 },
                 &UpdateState::Idle
-            )
-            .map(|(_, tone)| tone),
-            Some(Tone::Bad)
+            ),
+            Some(("Couldn't check for updates".into(), Tone::Bad))
         );
         assert_eq!(
             check_feedback(
@@ -414,7 +407,7 @@ mod tests {
         );
     }
     #[gpui::test]
-    fn workspace_version_lives_in_header_and_update_button_runs_platform_action(
+    fn workspace_version_lives_in_header_and_update_button_opens_the_release_page(
         cx: &mut gpui::TestAppContext,
     ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -460,8 +453,12 @@ mod tests {
             "workspace footer must not duplicate version"
         );
         assert!(vcx.debug_bounds("workspace-update-button").is_none());
+        // A newer release offers its download page. pi-gui never installs a
+        // release in place, so the jcode installer must stay untouched.
+        let release_url = "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0";
         updates::set_release_status(ReleaseStatus::Newer {
             version: "1.1.0".into(),
+            url: release_url.into(),
         });
         // SAFETY: the arguments are valid extern "C" callbacks or a NUL-terminated string (or null) that outlive the call, as the export requires.
         unsafe {
@@ -471,44 +468,52 @@ mod tests {
         let header = vcx.debug_bounds("workspace-version").unwrap();
         let button = vcx
             .debug_bounds("workspace-update-button")
-            .expect("new release offers Update");
+            .expect("new release offers Download");
         let build = vcx.debug_bounds("workspace-build").unwrap();
         assert!(build.right() <= button.left());
         assert!((build.center().y - button.center().y).abs() < px(1.0));
         assert!(button.right() <= header.right());
         assert!(button.origin.y >= header.origin.y);
         assert!(button.bottom() <= header.bottom());
-        let before = REQUESTS.load(Ordering::SeqCst);
+        assert_eq!(vcx.opened_url(), None);
         vcx.simulate_click(button.center(), gpui::Modifiers::default());
         draw(vcx);
-        assert_eq!(REQUESTS.load(Ordering::SeqCst), before + 1);
+        assert_eq!(
+            vcx.opened_url().as_deref(),
+            Some(release_url),
+            "the action opens the release download page"
+        );
+        assert_eq!(
+            REQUESTS.load(Ordering::SeqCst),
+            0,
+            "checking for updates must never reach the jcode installer"
+        );
         assert!(
-            vcx.debug_bounds("workspace-update-button").is_none(),
-            "busy update cannot be clicked twice"
+            vcx.debug_bounds("workspace-update-button").is_some(),
+            "the download page stays reachable"
         );
         assert!(
             vcx.debug_bounds("update-chip").is_none(),
             "workspace uses footer pill, not update overlay"
         );
-        // Clicking the version text itself also checks for and applies updates.
+        // Clicking the version text itself starts a release check.
         updates::clear_test_actions();
         updates::set_release_status(ReleaseStatus::Current {
             latest: "1.0.0".into(),
         });
-        // SAFETY: the arguments are valid extern "C" callbacks or a NUL-terminated string (or null) that outlive the call, as the export requires.
-        unsafe {
-            updates::jcode_update_register_actions(check, check);
-        }
         draw(vcx);
         let build = vcx.debug_bounds("workspace-build").unwrap();
         let compact = vcx.debug_bounds("workspace-version").unwrap().size.width;
         assert!(vcx.debug_bounds("workspace-version-check").is_none());
-        let before = REQUESTS.load(Ordering::SeqCst);
         vcx.simulate_click(build.center(), gpui::Modifiers::default());
         draw(vcx);
-        assert_eq!(REQUESTS.load(Ordering::SeqCst), before + 1);
-        assert_eq!(updates::current(), UpdateState::Checking);
+        assert_eq!(updates::current(), UpdateState::Idle);
         assert_eq!(updates::release_status(), ReleaseStatus::Checking);
+        assert_eq!(
+            REQUESTS.load(Ordering::SeqCst),
+            0,
+            "checking for updates must never reach the jcode installer"
+        );
         // The click is visible: the pill grows to show the running check.
         let check = vcx
             .debug_bounds("workspace-version-check")
@@ -525,7 +530,13 @@ mod tests {
         assert!(vcx.debug_bounds("workspace-version-check").is_some());
         assert_eq!(
             visible_feedback(),
-            Some(("No channel update".into(), Tone::Good))
+            Some((
+                format!(
+                    "Up to date · v{}",
+                    crate::update_entry::RELEASE_VERSION
+                ),
+                Tone::Good
+            ))
         );
         updates::clear_test_actions();
         updates::set_release_status(ReleaseStatus::Source);

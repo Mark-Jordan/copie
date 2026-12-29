@@ -2,8 +2,9 @@
 //!
 //! One process per session. The reader thread parses stdout records, resolves
 //! command responses by id, answers blocking extension dialogs with a
-//! cancellation (the desktop has no dialog surface yet), and forwards session
-//! events to the session worker.
+//! cancellation (the desktop has no dialog surface yet) and forwards a notice
+//! of what pi asked, so the session can explain the automatic refusal, and
+//! forwards session events to the session worker.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -38,6 +39,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const STDERR_TAIL_LIMIT: usize = 4096;
+
+/// Extension UI methods pi blocks on until the client answers. The remaining
+/// methods (`notify`, `setStatus`, `setWidget`, `setTitle`, `set_editor_text`)
+/// are fire-and-forget and never expect a response.
+const EXTENSION_DIALOG_METHODS: [&str; 4] = ["select", "confirm", "input", "editor"];
+/// Longest dialog text carried into a transcript notice, in characters. The
+/// complete text stays in pi's own session log.
+const DIALOG_TEXT_LIMIT: usize = 1000;
 
 type Pending = Arc<Mutex<HashMap<String, Sender<Result<Value, String>>>>>;
 type StdinSlot = Arc<Mutex<Option<ChildStdin>>>;
@@ -146,19 +155,17 @@ impl PiRpc {
                                 }
                             }
                             Some("extension_ui_request") => {
-                                let method = record
-                                    .get("method")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default();
-                                if matches!(method, "select" | "confirm" | "input" | "editor")
-                                    && let Some(id) = record.get("id").and_then(Value::as_str)
+                                // The desktop has no dialog surface, so every
+                                // blocking dialog is refused at once. The notice
+                                // goes to the session worker so the transcript can
+                                // explain why the agent did not get an answer.
+                                if let Some((response, notice)) =
+                                    extension_dialog_cancellation(&record)
                                 {
-                                    let response = json!({
-                                        "type": "extension_ui_response",
-                                        "id": id,
-                                        "cancelled": true,
-                                    });
                                     let _ = write_record(&stdin, &response);
+                                    if event_tx.send(notice).is_err() {
+                                        break;
+                                    }
                                 }
                             }
                             _ => {
@@ -333,6 +340,75 @@ impl PiRpc {
     }
 }
 
+/// Refuse a blocking extension dialog and describe what pi asked.
+///
+/// pi blocks until the matching `extension_ui_response` arrives, so the
+/// cancellation goes back on stdin immediately. The desktop cannot show any of
+/// the four dialog methods yet, so the answer is always `cancelled` — the
+/// default deny, never a chosen option. The returned notice travels to the
+/// session worker, which turns it into a transcript note explaining why the
+/// agent did not get an answer. Non-dialog extension requests return `None`
+/// and stay out of the transcript.
+fn extension_dialog_cancellation(record: &Value) -> Option<(Value, Value)> {
+    let method = record.get("method").and_then(Value::as_str)?;
+    if !EXTENSION_DIALOG_METHODS.contains(&method) {
+        return None;
+    }
+    let id = record.get("id").and_then(Value::as_str)?;
+    let response = json!({
+        "type": "extension_ui_response",
+        "id": id,
+        "cancelled": true,
+    });
+    let notice = json!({
+        "type": "extension_ui_cancelled",
+        "method": method,
+        "title": dialog_text(record, "title"),
+        "detail": dialog_detail(method, record),
+    });
+    Some((response, notice))
+}
+
+/// What pi asked besides the title: the confirm message, the select options,
+/// the input placeholder or the editor prefill.
+fn dialog_detail(method: &str, record: &Value) -> String {
+    match method {
+        "confirm" => dialog_text(record, "message"),
+        "select" => record
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|option| !option.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            })
+            .unwrap_or_default(),
+        "input" => dialog_text(record, "placeholder"),
+        "editor" => dialog_text(record, "prefill"),
+        _ => String::new(),
+    }
+}
+
+/// One dialog text field, trimmed and bounded. A huge prefill must not bloat
+/// the transcript; the complete text is still in pi's own session log.
+fn dialog_text(record: &Value, field: &str) -> String {
+    let text = record
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if text.chars().count() <= DIALOG_TEXT_LIMIT {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(DIALOG_TEXT_LIMIT).collect();
+    cut.push('…');
+    cut
+}
+
 fn command_type(command: &Value) -> String {
     command
         .get("type")
@@ -352,4 +428,99 @@ fn write_record(stdin: &StdinSlot, record: &Value) -> Result<(), String> {
         .write_all(&line)
         .and_then(|_| stdin.flush())
         .map_err(|error| format!("could not write to pi: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cancelled(record: &Value) -> (Value, Value) {
+        extension_dialog_cancellation(record).expect("a dialog must be answered")
+    }
+
+    #[test]
+    fn every_dialog_method_is_cancelled_with_a_notice_of_what_pi_asked() {
+        let cases = [
+            (
+                json!({"type": "extension_ui_request", "id": "a", "method": "select",
+                    "title": "Allow dangerous command?", "options": ["Allow", "Block"]}),
+                "Allow dangerous command?",
+                "Allow · Block",
+            ),
+            (
+                json!({"type": "extension_ui_request", "id": "b", "method": "confirm",
+                    "title": "Clear session?", "message": "All messages will be lost."}),
+                "Clear session?",
+                "All messages will be lost.",
+            ),
+            (
+                json!({"type": "extension_ui_request", "id": "c", "method": "input",
+                    "title": "Enter a value", "placeholder": "type something..."}),
+                "Enter a value",
+                "type something...",
+            ),
+            (
+                json!({"type": "extension_ui_request", "id": "d", "method": "editor",
+                    "title": "Edit some text", "prefill": "Line 1\nLine 2"}),
+                "Edit some text",
+                "Line 1\nLine 2",
+            ),
+        ];
+        for (record, title, detail) in cases {
+            let (response, notice) = cancelled(&record);
+            // The refusal goes back to pi exactly as before: never a value,
+            // never `confirmed: true`.
+            assert_eq!(
+                response,
+                json!({
+                    "type": "extension_ui_response",
+                    "id": record["id"],
+                    "cancelled": true,
+                })
+            );
+            assert!(response.get("value").is_none());
+            assert!(response.get("confirmed").is_none());
+            // The transcript notice names the method and carries what pi asked.
+            assert_eq!(notice["type"], "extension_ui_cancelled");
+            assert_eq!(notice["method"], record["method"]);
+            assert_eq!(notice["title"], title);
+            assert_eq!(notice["detail"], detail);
+        }
+    }
+
+    #[test]
+    fn fire_and_forget_extension_requests_are_neither_answered_nor_reported() {
+        for record in [
+            json!({"type": "extension_ui_request", "id": "e", "method": "notify",
+                "message": "Command blocked by user"}),
+            json!({"type": "extension_ui_request", "id": "f", "method": "setStatus",
+                "statusKey": "my-ext", "statusText": "Turn 3 running..."}),
+            json!({"type": "extension_ui_request", "id": "g", "method": "setTitle",
+                "title": "pi - my project"}),
+            json!({"type": "extension_ui_request", "id": "h", "method": "set_editor_text",
+                "text": "prefilled"}),
+        ] {
+            assert!(
+                extension_dialog_cancellation(&record).is_none(),
+                "a fire-and-forget request must not produce a transcript notice: {record}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dialog_without_an_id_is_left_alone_and_long_text_is_bounded() {
+        assert!(
+            extension_dialog_cancellation(&json!({"type": "extension_ui_request", "method": "confirm"}))
+                .is_none()
+        );
+        let long = "x".repeat(DIALOG_TEXT_LIMIT + 50);
+        let (_, notice) = cancelled(&json!({
+            "type": "extension_ui_request", "id": "i", "method": "editor",
+            "title": "  Edit  ", "prefill": long,
+        }));
+        assert_eq!(notice["title"], "Edit");
+        let detail = notice["detail"].as_str().unwrap();
+        assert_eq!(detail.chars().count(), DIALOG_TEXT_LIMIT + 1);
+        assert!(detail.ends_with('…'));
+    }
 }
