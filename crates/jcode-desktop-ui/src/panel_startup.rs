@@ -147,7 +147,10 @@ impl Panel {
                             layout.messages_height = height;
                             notify = true;
                         }
-                        let filled = wanted >= available - 0.5;
+                        // Once the list actually overflows, the welcome growth
+                        // phase is over even if the measured estimate lags.
+                        let filled = wanted >= available - 0.5
+                            || list.max_offset_for_scrollbar().y > px(0.5);
                         if filled != layout.filled {
                             layout.filled = filled;
                             notify = true;

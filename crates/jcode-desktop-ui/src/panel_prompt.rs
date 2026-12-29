@@ -398,16 +398,28 @@ impl Panel {
         self.prompt_times.push(Some(clock_time_now()));
     }
 
-    /// Time and copy/resend/edit row under an inline prompt.
+    /// Time and copy/resend/edit row under a prompt. The sticky copy renders
+    /// the same footer so both cards keep identical geometry.
     pub(super) fn render_prompt_footer(
         &self,
         index: usize,
+        pinned: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = Theme::global();
         let time = self.prompt_time(index).map(str::to_string);
+        let (footer_prefix, time_prefix) = if pinned {
+            ("pinned-prompt-footer", "pinned-prompt-time")
+        } else {
+            ("prompt-footer", "prompt-time")
+        };
+        let (copy_id, resend_id, edit_id) = if pinned {
+            ("pinned-copy-prompt", "pinned-resend-prompt", "pinned-edit-prompt")
+        } else {
+            ("copy-prompt", "resend-prompt", "edit-prompt")
+        };
         div()
-            .debug_selector(move || format!("prompt-footer-{index}").into())
+            .debug_selector(move || format!("{footer_prefix}-{index}").into())
             .mt_1()
             .flex()
             .items_center()
@@ -415,7 +427,7 @@ impl Panel {
             .when_some(time, |row, time| {
                 row.child(
                     div()
-                        .debug_selector(move || format!("prompt-time-{index}").into())
+                        .debug_selector(move || format!("{time_prefix}-{index}").into())
                         .mr_1()
                         .text_size(px(10.))
                         .text_color(theme.TEXT_DIM)
@@ -423,21 +435,21 @@ impl Panel {
                 )
             })
             .child(prompt_action(
-                "copy-prompt",
+                copy_id,
                 index,
                 include_bytes!("../../../assets/icons/copy.svg"),
                 "Copy message",
                 cx.listener(move |panel, _, _, cx| panel.copy_prompt(index, cx)),
             ))
             .child(prompt_action(
-                "resend-prompt",
+                resend_id,
                 index,
                 include_bytes!("../../../assets/icons/resend.svg"),
                 "Resend message",
                 cx.listener(move |panel, _, _, cx| panel.resend_prompt(index, cx)),
             ))
             .child(prompt_action(
-                "edit-prompt",
+                edit_id,
                 index,
                 include_bytes!("../../../assets/icons/pencil.svg"),
                 "Edit message",
@@ -583,9 +595,7 @@ impl Panel {
                         .child(crate::i18n::tr("Transcribed")),
                 )
             })
-            .when(!pinned, |card| {
-                card.child(self.render_prompt_footer(index, cx))
-            })
+            .child(self.render_prompt_footer(index, pinned, cx))
             .when(preview.is_some(), |card| {
                 card.child(
                     div()
@@ -1021,9 +1031,19 @@ mod tests {
             number.right() < content.left(),
             "number never overlaps prompt content"
         );
+        let footer = vcx
+            .debug_bounds(if pinned {
+                "pinned-prompt-footer-0"
+            } else {
+                "prompt-footer-0"
+            })
+            .expect("prompt footer paints");
         assert_eq!(
             card.size.height,
-            content.size.height + px(8.),
+            content.size.height
+                + px(8.)
+                + (footer.top() - content.bottom())
+                + footer.size.height,
             "number adds no footer height"
         );
         assert_eq!(
@@ -1355,9 +1375,19 @@ mod tests {
                     assert_eq!(number.size.width, px(if count == 99 { 22. } else { 29. }));
                     assert!(number.left() >= vcx.debug_bounds("transcript").unwrap().left());
                     assert_eq!(card.size.width, content.size.width + px(16.));
+                    let footer = vcx
+                        .debug_bounds(if count == 99 {
+                            "pinned-prompt-footer-98"
+                        } else {
+                            "pinned-prompt-footer-99"
+                        })
+                        .expect("pinned prompt footer paints");
                     assert_eq!(
                         card.size.height,
-                        content.size.height + px(8.),
+                        content.size.height
+                            + px(8.)
+                            + (footer.top() - content.bottom())
+                            + footer.size.height,
                         "no numbered footer"
                     );
                     assert!(card.right() <= vcx.debug_bounds("transcript").unwrap().right());
