@@ -30,6 +30,7 @@ fn message(role: &str, content: &str) -> jcode_sdk::HistoryMessage {
         tool: None,
         role: role.into(),
         content: content.into(),
+        sent_at: None,
     }
 }
 

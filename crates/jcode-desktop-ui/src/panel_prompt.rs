@@ -205,7 +205,249 @@ pub(super) fn number_badge(number: usize, background: gpui::Rgba) -> gpui::Div {
         .child(label)
 }
 
+/// Local 24-hour `HH:MM` for a pi entry timestamp (`2026-12-29T08:45:19.043Z`),
+/// shifted by the machine's current UTC offset. Timestamps without a clock
+/// time, and backends that record none, show no time at all.
+pub(crate) fn clock_time(iso: &str) -> Option<String> {
+    clock_time_with_offset(iso, local_offset_seconds())
+}
+
+/// Pure half of [`clock_time`], so the shift is testable without a clock.
+pub(crate) fn clock_time_with_offset(iso: &str, offset_seconds: i64) -> Option<String> {
+    let clock = iso.split('T').nth(1)?;
+    let hour: i64 = clock.get(0..2)?.parse().ok()?;
+    let minute: i64 = clock.get(3..5)?.parse().ok()?;
+    Some(format_clock(hour * 3_600 + minute * 60 + offset_seconds))
+}
+
+/// `HH:MM` for the local clock right now.
+pub(crate) fn clock_time_now() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default();
+    format_clock(seconds + local_offset_seconds())
+}
+
+fn format_clock(seconds: i64) -> String {
+    let seconds = seconds.rem_euclid(24 * 3_600);
+    format!("{:02}:{:02}", seconds / 3_600, (seconds % 3_600) / 60)
+}
+
+fn local_offset_seconds() -> i64 {
+    i64::from(jcode_desktop_sys::local_utc_offset_seconds())
+}
+
+/// One icon button in a prompt's footer, matching the queue's action row.
+fn prompt_action(
+    id: &'static str,
+    index: usize,
+    icon: &'static [u8],
+    tooltip: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let theme = Theme::global();
+    div()
+        .id((id, index))
+        .debug_selector(move || format!("{id}-{index}").into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.QUOTE_BG))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::usage::MeterTooltip(crate::i18n::tr(tooltip).into()))
+                .into()
+        })
+        .child(
+            gpui::svg()
+                .data(icon)
+                .size(px(11.))
+                .text_color(theme.TEXT_DIM),
+        )
+        .on_click(on_click)
+}
+
+#[cfg(test)]
+mod prompt_time_tests {
+    use super::*;
+
+    #[test]
+    fn clock_time_is_24_hour_and_shifted_to_local_time() {
+        // 08:45 UTC is 16:45 in UTC+8, and 23:45 the previous day in UTC-9.
+        assert_eq!(
+            clock_time_with_offset("2026-12-29T08:45:19.043Z", 8 * 3_600).as_deref(),
+            Some("16:45")
+        );
+        assert_eq!(
+            clock_time_with_offset("2026-12-29T08:45:19.043Z", -9 * 3_600).as_deref(),
+            Some("23:45")
+        );
+        // Midnight stays `00:xx`, never `24:xx`.
+        assert_eq!(
+            clock_time_with_offset("2026-12-29T16:05:00Z", 8 * 3_600).as_deref(),
+            Some("00:05")
+        );
+    }
+
+    #[test]
+    fn clock_time_ignores_missing_or_malformed_timestamps() {
+        assert_eq!(clock_time_with_offset("2026-12-29", 0), None);
+        assert_eq!(clock_time_with_offset("2026-12-29Txx:yy:00Z", 0), None);
+        assert_eq!(clock_time_with_offset("", 0), None);
+    }
+}
+
 impl Panel {
+    /// Position of the user prompt at `index` among all user prompts, which is
+    /// the numbering the backend rewinds by.
+    pub(crate) fn user_prompt_ordinal(&self, index: usize) -> usize {
+        self.items
+            .iter()
+            .take(index)
+            .filter(|item| matches!(item, Item::User(_)))
+            .count()
+    }
+
+    /// Local `HH:MM` the prompt at `index` was sent, when known.
+    pub(crate) fn prompt_time(&self, index: usize) -> Option<&str> {
+        let ordinal = self.user_prompt_ordinal(index);
+        self.prompt_times.get(ordinal).and_then(|time| time.as_deref())
+    }
+
+    fn prompt_text(&self, index: usize) -> Option<String> {
+        match self.items.get(index) {
+            Some(Item::User(text)) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// Copy the prompt's text to the clipboard.
+    pub(crate) fn copy_prompt(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(text) = self.prompt_text(index) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        cx.notify();
+    }
+
+    /// Send this prompt again. The context is cut back to it first, so the
+    /// conversation below it never reaches the agent.
+    pub(crate) fn resend_prompt(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(text) = self.prompt_text(index) else {
+            return;
+        };
+        self.pending_rewind = Some((index, self.user_prompt_ordinal(index)));
+        self.submit_or_queue(text, Vec::new(), false, cx);
+    }
+
+    /// Put this prompt back in the composer. Sending it later cuts the context
+    /// back to it, exactly like a resend.
+    pub(crate) fn edit_prompt(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = self.prompt_text(index) else {
+            return;
+        };
+        self.pending_rewind = Some((index, self.user_prompt_ordinal(index)));
+        self.input
+            .update(cx, |input, cx| input.recall_prompt(&text, Vec::new(), cx));
+        let focus = self.input.read(cx).focus_handle.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Cut the transcript back to the prompt being resent and ask pi to drop
+    /// the same context, so the new turn starts from exactly that point.
+    pub(crate) fn apply_pending_rewind(&mut self) {
+        let Some((index, ordinal)) = self.pending_rewind.take() else {
+            return;
+        };
+        self.truncate_transcript(index);
+        self.bridge
+            .send(crate::harness::Command::SessionOperation {
+                session_id: self.session_id.clone(),
+                operation: crate::harness::SessionOperation::Rewind(ordinal),
+            });
+    }
+
+    fn truncate_transcript(&mut self, index: usize) {
+        if !matches!(self.items.get(index), Some(Item::User(_))) {
+            return;
+        }
+        self.items.truncate(index);
+        self.transcript_measurements.dirty = true;
+        let ordinal = self.user_prompt_ordinal(index);
+        self.prompt_times.truncate(ordinal);
+        self.expanded_prompts.retain(|(row, _)| *row < index);
+        self.pending_users.retain(|row| *row < index);
+        self.accepted_users.retain(|row, _| *row < index);
+        self.local_echoes.retain(|_, row| *row < index);
+    }
+
+    /// Stamp the prompt that just appeared at `index` with the local send time.
+    pub(crate) fn stamp_prompt_time(&mut self, index: usize) {
+        let ordinal = self.user_prompt_ordinal(index);
+        self.prompt_times.truncate(ordinal);
+        self.prompt_times.push(Some(clock_time_now()));
+    }
+
+    /// Time and copy/resend/edit row under an inline prompt.
+    pub(super) fn render_prompt_footer(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = Theme::global();
+        let time = self.prompt_time(index).map(str::to_string);
+        div()
+            .debug_selector(move || format!("prompt-footer-{index}").into())
+            .mt_1()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .when_some(time, |row, time| {
+                row.child(
+                    div()
+                        .debug_selector(move || format!("prompt-time-{index}").into())
+                        .mr_1()
+                        .text_size(px(10.))
+                        .text_color(theme.TEXT_DIM)
+                        .child(time),
+                )
+            })
+            .child(prompt_action(
+                "copy-prompt",
+                index,
+                include_bytes!("../../../assets/icons/copy.svg"),
+                "Copy message",
+                cx.listener(move |panel, _, _, cx| panel.copy_prompt(index, cx)),
+            ))
+            .child(prompt_action(
+                "resend-prompt",
+                index,
+                include_bytes!("../../../assets/icons/resend.svg"),
+                "Resend message",
+                cx.listener(move |panel, _, _, cx| panel.resend_prompt(index, cx)),
+            ))
+            .child(prompt_action(
+                "edit-prompt",
+                index,
+                include_bytes!("../../../assets/icons/pencil.svg"),
+                "Edit message",
+                cx.listener(move |panel, _, window, cx| {
+                    panel.edit_prompt(index, window, cx)
+                }),
+            ))
+            .into_any_element()
+    }
+
     /// Inline and sticky cards use exactly the same content, colors, width,
     /// padding, selection, and acknowledgement animation. Only placement differs.
     pub(super) fn render_user_prompt(
@@ -340,6 +582,9 @@ impl Panel {
                         )
                         .child(crate::i18n::tr("Transcribed")),
                 )
+            })
+            .when(!pinned, |card| {
+                card.child(self.render_prompt_footer(index, cx))
             })
             .when(preview.is_some(), |card| {
                 card.child(

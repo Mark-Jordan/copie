@@ -898,6 +898,19 @@ fn startup_enter_queues_and_inline_local_recovery_preserves_it_without_remote_fa
     );
     assert!(commands.try_recv().is_err());
     assert!(vcx.debug_bounds("pending-session-status").is_none());
+    workspace.update(vcx, |w, cx| {
+        let panel = w.slots[0].panel.clone();
+        panel.update(cx, |panel, cx| {
+            panel.apply(
+                &jcode_sdk::ApiEvent::MessageAccepted {
+                    session_id: "ready-local".into(),
+                },
+                cx,
+            );
+            panel.status = "idle".into();
+            panel.connection_phase.clear();
+        });
+    });
     vcx.simulate_keystrokes("enter");
     assert!(
         matches!(commands.try_recv(), Ok(Command::Send { session_id, content, .. })

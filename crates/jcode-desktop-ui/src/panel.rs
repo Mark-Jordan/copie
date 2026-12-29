@@ -610,6 +610,12 @@ pub struct Panel {
     accepted_users: HashMap<usize, Instant>,
     /// Local previews awaiting ordinary acceptance or a tagged steer pickup.
     local_echoes: HashMap<String, usize>,
+    /// Local `HH:MM` each user prompt was sent, by prompt ordinal. Reloaded
+    /// from the backend's entry timestamps, stamped from the clock on send.
+    prompt_times: Vec<Option<String>>,
+    /// Prompt being resent or edited: its row and ordinal. Sending cuts the
+    /// transcript and pi's context back to it first.
+    pending_rewind: Option<(usize, usize)>,
     /// Newly received tool calls, keyed by call id, while their entrance runs.
     arriving_tools: HashMap<String, Instant>,
     /// Item count when each unanchored inline applet first appeared, so an
@@ -1086,6 +1092,8 @@ impl Panel {
             pending_users: VecDeque::new(),
             accepted_users: HashMap::new(),
             local_echoes: HashMap::new(),
+            prompt_times: Vec::new(),
+            pending_rewind: None,
             arriving_tools: HashMap::new(),
             applet_positions: HashMap::new(),
             applet_selection: cx.new(TextSelection::new),
@@ -2745,6 +2753,11 @@ impl Panel {
         {
             self.startup_layout = None;
         }
+        let prompt_times = messages
+            .iter()
+            .filter(|message| message.role == "user")
+            .map(|message| message.sent_at.as_deref().and_then(prompt::clock_time))
+            .collect();
         let mut items = Self::history_items(messages, images);
         if self.adopt_authoritative_over_provisional(&items) {
             self.send_queued_prompts(cx);
@@ -2766,6 +2779,7 @@ impl Panel {
         self.remap_prompt_rows(|index| Some(index + history_len));
         items.append(&mut existing);
         self.image_pane_selected = None;
+        self.prompt_times = prompt_times;
         *self.items = items;
         if self.pending_history_scroll.is_none() && self.stick_to_bottom {
             self.transcript_list.scroll_to_end();
@@ -4632,6 +4646,13 @@ impl Panel {
             .map(|terminal| terminal.read(cx).screen_contents())
     }
 
+    #[cfg(test)]
+    pub(crate) fn notify_terminal_for_test(&self, cx: &mut Context<Self>) {
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// Give this panel a settled conversation, so its composer is docked
     /// over the transcript as it is in a real session.
     #[cfg(test)]
@@ -4673,6 +4694,9 @@ fn append_reasoning(items: &mut Vec<Item>, text: String) {
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _render_scope = crate::render_stats::scope("Panel");
+        let attached_above = self.has_queued_prompts();
+        self.input
+            .update(cx, |input, cx| input.set_attached_above(attached_above, cx));
         if std::mem::take(&mut self.focus_pending) {
             self.focus_input(window, cx);
         }
@@ -5191,9 +5215,15 @@ impl Render for Panel {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .children(self.render_prompt_queue(cx))
                                 .children(self.render_voice_pending())
-                                .child(self.render_composer(window, cx))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .children(self.render_prompt_queue(window, cx))
+                                        .child(self.render_composer(window, cx)),
+                                )
                                 .child(startup::input_marker(input_bounds.clone())),
                         ),
                 )
@@ -5372,9 +5402,15 @@ impl Render for Panel {
                                     .flex()
                                     .flex_col()
                                     .gap_2()
-                                    .children(self.render_prompt_queue(cx))
                                     .children(self.render_voice_pending())
-                                    .child(self.render_composer(window, cx))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .children(self.render_prompt_queue(window, cx))
+                                            .child(self.render_composer(window, cx)),
+                                    )
                                     .child(startup::input_marker(input_bounds.clone())),
                             ),
                     )
@@ -7158,7 +7194,7 @@ mod tests {
                             .map(|line| format!("Detailed request line {line}"))
                             .collect::<Vec<_>>()
                             .join("\n\n"),
-                    },
+                    sent_at: None, },
                     jcode_sdk::HistoryMessage {
                         response_stats: None,
                         tool: None,
@@ -7167,7 +7203,7 @@ mod tests {
                             .map(|line| format!("Detailed response line {line}"))
                             .collect::<Vec<_>>()
                             .join("\n\n"),
-                    },
+                    sent_at: None, },
                 ],
                 Vec::new(),
                 cx,
@@ -7210,13 +7246,13 @@ mod tests {
                         tool: None,
                         role: "user".into(),
                         content: "Fix the rendering".into(),
-                    },
+                    sent_at: None, },
                     jcode_sdk::HistoryMessage {
                         response_stats: None,
                         tool: None,
                         role: "assistant".into(),
                         content: "Fixed.".into(),
-                    },
+                    sent_at: None, },
                 ],
                 Vec::new(),
                 cx,
@@ -7334,7 +7370,7 @@ mod tests {
                     tool: None,
                     role: if index % 2 == 0 { "user" } else { "assistant" }.into(),
                     content: format!("restored message {index}"),
-                })
+                sent_at: None, })
                 .collect();
             panel.load_history(history, Vec::new(), cx);
         });
@@ -9180,12 +9216,12 @@ mod tests {
                         response_stats: None, tool: None,
                         role: "user".into(),
                         content: "hello".into(),
-                    },
+                    sent_at: None, },
                     jcode_sdk::HistoryMessage {
                         response_stats: None, tool: None,
                         role: "assistant".into(),
                         content: "recovered response".into(),
-                    },
+                    sent_at: None, },
                 ],
                 Vec::new(),
                 cx,
@@ -9199,11 +9235,11 @@ mod tests {
             *panel.items = vec![Item::User("next".into())];
             panel.streaming_text = "partial".into();
             panel.load_history(
-                vec![jcode_sdk::HistoryMessage { role: "user".into(), content: "next".into(), response_stats: None, tool: None }, jcode_sdk::HistoryMessage {
+                vec![jcode_sdk::HistoryMessage { role: "user".into(), content: "next".into(), response_stats: None, tool: None, sent_at: None }, jcode_sdk::HistoryMessage {
                     response_stats: None, tool: None,
                     role: "assistant".into(),
                     content: "partial response completed".into(),
-                }],
+                sent_at: None, }],
                 Vec::new(),
                 cx,
             );
@@ -9279,7 +9315,7 @@ mod tests {
                     tool: None,
                     role: "user".into(),
                     content: "what is in this?".into(),
-                }],
+                sent_at: None, }],
                 vec![jcode_sdk::RenderedImage {
                     history_message_index: None,
                     media_type: "image/png".into(),

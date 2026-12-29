@@ -56,7 +56,8 @@ pub(crate) fn render(session: &jcode_base::session::Session) -> History {
                 }),
             role: message.role,
             content: message.content,
-        })
+            sent_at: None,
+})
         .collect();
     let images = images
         .into_iter()

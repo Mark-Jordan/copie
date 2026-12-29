@@ -18,7 +18,8 @@ fn history(rows: &[(&str, &str)]) -> Vec<jcode_sdk::HistoryMessage> {
             content: (*content).into(),
             response_stats: None,
             tool: None,
-        })
+            sent_at: None,
+})
         .collect()
 }
 

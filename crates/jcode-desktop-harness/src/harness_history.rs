@@ -196,6 +196,7 @@ mod tests {
             content: "one".into(),
             tool: None,
             response_stats: None,
+            sent_at: None,
         };
         let mut buf = reconcile("s", &[prompt], vec![steer, peer("two"), peer("one")]);
         assert!(buf.pop_front().unwrap().1);

@@ -8,7 +8,8 @@ fn history(pairs: &[(&str, &str)]) -> crate::persisted_history::History {
             tool: None,
             role: (*role).into(),
             content: (*content).into(),
-        })
+            sent_at: None,
+})
         .collect();
     (messages, Vec::new())
 }

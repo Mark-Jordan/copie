@@ -126,7 +126,7 @@ fn queued_follow_up_resumes_after_retry_but_not_after_user_stop(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn ctrl_enter_queues_until_completion_and_enter_still_sends(cx: &mut gpui::TestAppContext) {
+fn ctrl_enter_queues_until_completion_and_idle_enter_sends(cx: &mut gpui::TestAppContext) {
     cx.update(crate::input::bind_keys);
     let (bridge, commands) = crate::harness::spawn_recording();
     let (panel, vcx) = cx.add_window_view(|_, cx| {
@@ -184,8 +184,18 @@ fn ctrl_enter_queues_until_completion_and_enter_still_sends(cx: &mut gpui::TestA
     );
     assert!(vcx.debug_bounds("prompt-queue").is_none());
 
+    panel.update(vcx, |p, cx| {
+        p.apply(
+            &event(json!({"ev":"message_accepted", "session_id":"queue-test"})),
+            cx,
+        );
+        p.status = "idle".into();
+        p.connection_phase.clear();
+    });
+    vcx.run_until_parked();
     vcx.simulate_input("send immediately");
     vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
     assert!(
         matches!(commands.try_recv(), Ok(Command::Send { content, .. }) if content == "send immediately")
     );
@@ -626,8 +636,8 @@ fn multiple_queued_prompts_stack_without_squeezing_input(cx: &mut gpui::TestAppC
     let send = vcx.debug_bounds("send-queued-prompt-0").unwrap();
     let recall = vcx.debug_bounds("recall-queued-prompt-0").unwrap();
     assert!(
-        recall.right() <= items.right() && send.right() <= recall.left(),
-        "long text must not push the arrows out"
+        recall.right() <= send.left() && send.right() <= items.right(),
+        "long text must not push the controls out"
     );
     assert!(vcx.debug_bounds("remove-queued-prompt-0").is_none());
     vcx.simulate_click(recall.center(), gpui::Modifiers::default());
@@ -686,5 +696,53 @@ fn send_now_arrow_sends_one_queued_prompt_immediately(cx: &mut gpui::TestAppCont
     panel.read_with(cx, |p, _| {
         assert_eq!(p.prompt_queue.prompts.len(), 1);
         assert_eq!(p.prompt_queue.prompts[0].content, "first queued");
+    });
+}
+
+#[gpui::test]
+fn enter_queues_while_busy_and_insert_now_steers(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::input::bind_keys);
+    let (bridge, commands) = crate::harness::spawn_recording();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        let mut panel = Panel::new("enter-queue".into(), None, None, bridge, cx);
+        panel.history_loaded = true;
+        panel.status = "running".into();
+        panel.items.push(Item::User("First".into()));
+        panel.pending_users.push_back(0);
+        panel
+    });
+    vcx.update(|window, cx| {
+        Panel::connect_input(&panel, cx);
+        let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+        window.focus(&handle, cx);
+    });
+    vcx.simulate_input("queued by enter");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(commands.try_recv().is_err(), "Enter must queue while busy");
+    panel.read_with(vcx, |p, cx| {
+        assert_eq!(p.prompt_queue.prompts.len(), 1);
+        assert_eq!(p.prompt_queue.prompts[0].content, "queued by enter");
+        assert!(p.input.read(cx).content.is_empty());
+    });
+    let queue = vcx.debug_bounds("prompt-queue").unwrap();
+    let input = vcx.debug_bounds("prompt-input").unwrap();
+    assert!(queue.bottom() <= input.top(), "queue attached above input");
+    assert!(
+        (queue.left() - input.left()).abs() <= px(0.5)
+            && (queue.right() - input.right()).abs() <= px(0.5),
+        "queue bar must share the input's edges: queue {queue:?}, input {input:?}"
+    );
+    let insert = vcx.debug_bounds("send-queued-prompt-0").unwrap();
+    let edit = vcx.debug_bounds("recall-queued-prompt-0").unwrap();
+    assert!(edit.right() <= insert.left(), "edit sits left of insert");
+    vcx.simulate_click(insert.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert!(
+        matches!(commands.try_recv(), Ok(Command::Send { content, .. }) if content == "queued by enter"),
+        "Insert now sends immediately"
+    );
+    panel.read_with(vcx, |p, _| {
+        assert!(p.prompt_queue.prompts.is_empty());
     });
 }

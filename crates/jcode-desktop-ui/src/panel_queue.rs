@@ -1,5 +1,8 @@
 //! Keep unsent prompts in the panel snapshot until attachment is ready. Prompts
-//! explicitly queued by Ctrl+Enter also wait for the current turn to finish.
+//! typed into the composer wait for the current turn to finish instead of
+//! steering it: the queue bar above the input offers "Insert" (send now, as an
+//! urgent steer) and "Edit" (recall into the composer), and the queue flushes
+//! on its own at the next safe turn boundary.
 use super::*;
 
 #[path = "panel_auto_poke.rs"]
@@ -137,6 +140,9 @@ impl Panel {
         previous
     }
 
+    /// Queue a prompt while the session is busy so it can be sent at the next
+    /// safe turn boundary. The composer passes `queued = true` for Enter and
+    /// Ctrl+Enter; other callers that opt out keep the immediate steer path.
     pub(crate) fn submit_or_queue(
         &mut self,
         content: String,
@@ -145,10 +151,8 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         let waiting_for_history = !self.prompt_session_ready();
-        if waiting_for_history
-            || self.prompt_queue.waiting_for_connection
-            || (queued && (self.activity_active() || !self.pending_users.is_empty()))
-        {
+        let busy = self.activity_active() || !self.pending_users.is_empty();
+        if waiting_for_history || self.prompt_queue.waiting_for_connection || (queued && busy) {
             self.prompt_queue.waiting_for_connection |= waiting_for_history;
             self.prompt_queue
                 .prompts
@@ -181,6 +185,7 @@ impl Panel {
         // An explicit new user boundary supersedes any unconfirmed answer
         // from the previous attachment. It must not land under the new echo.
         self.reconnect_response = None;
+        self.apply_pending_rewind();
         let client_id = jcode_base::id::new_id("desktop");
         self.bridge.send(Command::Send {
             session_id: self.session_id.clone(),
@@ -199,6 +204,7 @@ impl Panel {
         }
         let index = self.items.len();
         self.items.push(Item::User(content));
+        self.stamp_prompt_time(index);
         self.items.extend(
             images.into_iter().map(|(media_type, data)| {
                 Item::Image(TranscriptImage::new(media_type, data, None))
@@ -339,11 +345,21 @@ impl Panel {
         cx.notify();
     }
 
-    pub(super) fn render_prompt_queue(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn render_prompt_queue(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         if self.prompt_queue.prompts.is_empty() {
             return None;
         }
         let theme = Theme::global();
+        let focused = self.input.read(cx).focus_handle.is_focused(window);
+        let border_color = if focused {
+            theme.PANEL_BORDER_FOCUS
+        } else {
+            theme.INPUT_BORDER
+        };
         let background = theme
             .prompt_background(0)
             .blend(theme.TEXT_USER.opacity(0.09));
@@ -356,14 +372,24 @@ impl Panel {
             div()
                 .id("prompt-queue")
                 .debug_selector(|| "prompt-queue".into())
+                .w_full()
+                .min_w_0()
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .min_w_0()
+                .gap_1()
+                .rounded_t(px(18.))
+                .border_1()
+                .border_b_0()
+                .border_color(border_color)
+                .bg(theme.INPUT_BG)
+                .px_2()
+                .pt_2()
+                .pb_1()
                 .when(connecting && !self.prompt_queue.paused, |el| {
                     el.child(
                         div()
+                            .px_1()
                             .text_size(px(12.))
                             .text_color(theme.TEXT_DIM)
                             .child(crate::i18n::tr("Queued · sends when connected")),
@@ -424,19 +450,18 @@ impl Panel {
                                             )),
                                     )
                                     .child(queue_action(
-                                        "send-queued-prompt",
-                                        index,
-                                        include_bytes!("../../../assets/icons/arrow-up.svg"),
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.send_queued_prompt_now(index, cx)
-                                        }),
-                                    ))
-                                    .child(queue_action(
                                         "recall-queued-prompt",
                                         index,
-                                        include_bytes!("../../../assets/icons/arrow-down.svg"),
+                                        include_bytes!("../../../assets/icons/pencil.svg"),
+                                        "Edit",
                                         cx.listener(move |this, _, window, cx| {
                                             this.recall_queued_prompt(index, window, cx)
+                                        }),
+                                    ))
+                                    .child(queue_insert_action(
+                                        index,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.send_queued_prompt_now(index, cx)
                                         }),
                                     ))
                             },
@@ -470,6 +495,7 @@ fn queue_action(
     id: &'static str,
     index: usize,
     icon: &'static [u8],
+    tooltip: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let theme = Theme::global();
@@ -485,11 +511,47 @@ fn queue_action(
         .rounded_full()
         .cursor_pointer()
         .hover(|el| el.bg(theme.QUOTE_BG))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::usage::MeterTooltip(crate::i18n::tr(tooltip).into()))
+                .into()
+        })
         .child(
             gpui::svg()
                 .data(icon)
                 .size(px(13.))
                 .text_color(theme.TEXT_DIM),
+        )
+        .on_click(on_click)
+}
+
+fn queue_insert_action(
+    index: usize,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let theme = Theme::global();
+    div()
+        .id(("send-queued-prompt", index))
+        .debug_selector(move || format!("send-queued-prompt-{index}").into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(22.))
+        .px_2()
+        .mt(px(3.))
+        .rounded_full()
+        .bg(theme.QUOTE_BG)
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.ACCENT_DIM))
+        .tooltip(|_, cx| {
+            cx.new(|_| super::usage::MeterTooltip(crate::i18n::tr("Insert now").into()))
+                .into()
+        })
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.TEXT_DIM)
+                .child(crate::i18n::tr("Insert")),
         )
         .on_click(on_click)
 }

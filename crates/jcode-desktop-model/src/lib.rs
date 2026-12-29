@@ -15,5 +15,6 @@ pub mod mermaid;
 pub mod pdf_render;
 pub mod platform_dirs;
 pub mod prompt_media;
+pub mod providers;
 pub mod swarm_layout;
 pub mod todoist;

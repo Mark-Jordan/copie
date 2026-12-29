@@ -122,6 +122,33 @@ export default function piGuiSubagents(pi) {
     await syncTools();
   });
 
+  pi.registerCommand("pi-gui-reload-runtime", {
+    description: "Reload Pi model and provider configuration",
+    handler: async (_args, ctx) => {
+      try {
+        await ctx.modelRegistry.refresh();
+      } catch (error) {
+        ctx.ui.notify(`Failed to reload models: ${error?.message || error}`, "error");
+      }
+    },
+  });
+
+  // Used by the desktop "resend" / "edit and send" actions: navigating to a
+  // user message moves the leaf to its parent, so that prompt and everything
+  // after it leave the context while the session file stays the same.
+  pi.registerCommand("pi-gui-rewind", {
+    description: "Drop the conversation from a user message onwards",
+    handler: async (args, ctx) => {
+      const entryId = String(args || "").trim();
+      if (!entryId) return;
+      try {
+        await ctx.navigateTree(entryId, { summarize: false });
+      } catch (error) {
+        ctx.ui.notify(`Failed to rewind session: ${error?.message || error}`, "error");
+      }
+    },
+  });
+
   pi.registerTool({
     name: "subagent",
     label: "Subagent",

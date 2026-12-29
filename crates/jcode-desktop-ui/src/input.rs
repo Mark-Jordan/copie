@@ -221,6 +221,9 @@ pub struct PromptInput {
     trailing_inset: f32,
     /// False when a host container draws the box (onboarding email tab).
     chrome: bool,
+    /// True when a host renders a queue bar directly above this input, so the
+    /// input drops its top border and top rounding to join with it.
+    attached_above: bool,
     /// Cycle example prompts behind an empty chat composer.
     example_prompts: bool,
     /// Project this composer works in. Scopes personalized example prompts.
@@ -616,6 +619,7 @@ impl PromptInput {
             spacious: false,
             trailing_inset: 0.,
             chrome: true,
+            attached_above: false,
             example_prompts: false,
             working_dir: None,
             motion: Default::default(),
@@ -719,6 +723,14 @@ impl PromptInput {
     pub(crate) fn set_trailing_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
         if self.trailing_inset != inset {
             self.trailing_inset = inset;
+            cx.notify();
+        }
+    }
+
+    /// Join this input to a host-rendered bar directly above it.
+    pub(crate) fn set_attached_above(&mut self, attached: bool, cx: &mut Context<Self>) {
+        if self.attached_above != attached {
+            self.attached_above = attached;
             cx.notify();
         }
     }
@@ -957,7 +969,9 @@ impl PromptInput {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
-        self.submit_prompt(false, window, cx);
+        // Enter queues while a turn is active; the queue's Insert action is
+        // the explicit path for steering immediately.
+        self.submit_prompt(true, window, cx);
     }
 
     fn queue(&mut self, _: &Queue, window: &mut Window, cx: &mut Context<Self>) {
@@ -2551,6 +2565,7 @@ impl Render for PromptInput {
             .flex_none()
             .when(self.chrome, |el| el.bg(Theme::global().INPUT_BG))
             .border_1()
+            .when(self.attached_above, |el| el.border_t_0())
             .border_color(if !self.chrome {
                 gpui::transparent_black().into()
             } else if focused {
@@ -2562,6 +2577,7 @@ impl Render for PromptInput {
             // 18px radius reads as fully round while multi-line drafts keep
             // straight sides instead of turning into an ellipse.
             .rounded(px(18.0))
+            .when(self.attached_above, |el| el.rounded_t(px(0.)))
             .when(!self.attachments.is_empty(), |el| {
                 el.child(
                     div()

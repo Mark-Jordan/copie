@@ -747,7 +747,8 @@ impl Panel {
     }
 
     /// Send only this utterance, never text or attachments already in the
-    /// composer. Sent ASAP like Enter: an active turn is steered.
+    /// composer. Spoken input is sent ASAP: an active turn is steered, unlike
+    /// typed Enter, which queues behind the running turn.
     fn send_voice_directly(&mut self, text: String, cx: &mut Context<Self>) {
         self.voice.phase = Phase::Idle;
         self.voice.error = None;
@@ -904,7 +905,7 @@ impl Panel {
         self.voice.error = error;
         if coding_agent {
             // Send only this utterance, never text or attachments already in the composer.
-            // Send ASAP like Enter: an active turn is steered, not queued behind.
+            // Send ASAP: an active turn is steered, not queued behind like typed Enter.
             self.submit_or_queue(tag::wrap(&text), Vec::new(), false, cx);
             self.voice.decision = Some(if self.prompt_queue.waiting_for_connection {
                 crate::i18n::tr("Jev chose: Coding agent · Queued until connected").into()

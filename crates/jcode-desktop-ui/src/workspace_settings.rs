@@ -274,6 +274,7 @@ impl Workspace {
                 .gap_2()
                 .child(self.render_agent_settings(cx))
                 .into_any_element(),
+            SettingsSection::Providers => self.render_providers_settings_section(cx),
         }
     }
 

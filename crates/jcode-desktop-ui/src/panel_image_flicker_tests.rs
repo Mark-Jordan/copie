@@ -332,7 +332,8 @@ fn inline_html_requires_success_and_replays_the_same_document(cx: &mut gpui::Tes
             name: "inline_html".into(),
             input: input.clone(),
         }),
-    };
+        sent_at: None,
+};
     assert!(Panel::history_items(vec![history("Rejected")], vec![]).is_empty());
     panel.update(vcx, |panel, cx| {
         *panel.items = Panel::history_items(vec![history(receipt)], vec![]);

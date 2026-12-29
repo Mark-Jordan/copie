@@ -32,6 +32,22 @@ use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
 const EVENT_POLL: Duration = Duration::from_millis(15);
 const STATE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long to wait for a `pi-gui-rewind` command to shrink the context.
+const REWIND_POLL_ATTEMPTS: usize = 60;
+const REWIND_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Number of user prompts in a pi `get_messages` reply.
+fn user_message_count(data: &Value) -> usize {
+    data.get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| {
+            messages
+                .iter()
+                .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+                .count()
+        })
+        .unwrap_or(0)
+}
 
 type SharedWorkers = Arc<Mutex<HashMap<String, Sender<PiSessionCommand>>>>;
 
@@ -66,6 +82,7 @@ enum PiSessionCommand {
     },
     Cancel,
     SetModel(String),
+    RefreshRuntime,
     Operation(SessionOperation),
     Fork,
     Stop,
@@ -215,7 +232,14 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                     state: None,
                 });
             }
-            Command::RefreshRuntime { .. } => {}
+            Command::RefreshRuntime { session_id } => {
+                if !route(&workers, &session_id, PiSessionCommand::RefreshRuntime) {
+                    let _ = updates.send(Update::CommandFailed {
+                        session_id,
+                        reason: tr("session is not connected").into(),
+                    });
+                }
+            }
             Command::AuthChanged { .. } => {}
             Command::BackgroundTool { .. } => {}
             Command::Transfer { .. } => {}
@@ -418,6 +442,20 @@ fn session_info_from_state(session_id: &str, state: &Value, cwd: Option<&PathBuf
     }
 }
 
+/// Drop providers and models the user disabled in Settings > Providers.
+fn filter_available_models(mut models: Vec<Value>) -> Vec<Value> {
+    let filter = jcode_desktop_model::providers::ProviderFilter::load();
+    models.retain(|model| {
+        let provider = model
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let id = model.get("id").and_then(Value::as_str).unwrap_or("");
+        filter.allows(provider, id)
+    });
+    models
+}
+
 struct WorkerState {
     session_id: String,
     updates: UpdateSender,
@@ -548,7 +586,16 @@ impl WorkerState {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let (rows, images) = sessions::history_from_messages(&messages);
+                // `get_messages` returns bare agent messages, which carry no
+                // send time. The session entries do, so read them for the
+                // prompt timestamps; a failure here only costs the times.
+                let stamps = rpc
+                    .request_default(json!({ "type": "get_entries" }))
+                    .ok()
+                    .and_then(|data| data.get("entries").and_then(Value::as_array).cloned())
+                    .map(|entries| sessions::user_prompt_stamps(&entries))
+                    .unwrap_or_default();
+                let (rows, images) = sessions::history_from_messages(&messages, &stamps);
                 let _ = self.updates.send(Update::History {
                     session_id: self.session_id.clone(),
                     messages: rows,
@@ -706,6 +753,38 @@ impl WorkerState {
                 }
                 false
             }
+            PiSessionCommand::RefreshRuntime => {
+                let _ = rpc.request_default(json!({
+                    "type": "prompt",
+                    "message": "/pi-gui-reload-runtime",
+                }));
+                std::thread::sleep(Duration::from_millis(150));
+                for attempt in 0..5 {
+                    match rpc.request_default(json!({"type": "get_available_models"})) {
+                        Ok(data) => {
+                            let models = data
+                                .get("models")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            self.models = filter_available_models(models);
+                            if let Ok(state) = rpc.request_default(json!({"type": "get_state"})) {
+                                self.apply_state(&state);
+                            }
+                            self.emit_identity();
+                            break;
+                        }
+                        Err(error) if attempt == 4 => {
+                            let _ = self.updates.send(Update::CommandFailed {
+                                session_id: self.session_id.clone(),
+                                reason: error,
+                            });
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(200)),
+                    }
+                }
+                false
+            }
             PiSessionCommand::Operation(operation) => self.handle_operation(operation, rpc),
             PiSessionCommand::Fork => {
                 match rpc.request(json!({"type": "clone"}), Duration::from_secs(15)) {
@@ -817,11 +896,66 @@ impl WorkerState {
                 });
                 true
             }
-            SessionOperation::Rewind(_)
-            | SessionOperation::RewindUndo
+            SessionOperation::Rewind(ordinal) => {
+                if self.streaming {
+                    let _ = self.updates.send(Update::CommandFailed {
+                        session_id: self.session_id.clone(),
+                        reason: tr("wait for the current answer to finish before resending").into(),
+                    });
+                    return false;
+                }
+                match self.rewind_before_prompt(rpc, ordinal) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        let _ = self.updates.send(Update::CommandFailed {
+                            session_id: self.session_id.clone(),
+                            reason: error,
+                        });
+                    }
+                }
+                false
+            }
+            SessionOperation::RewindUndo
             | SessionOperation::AppletAction { .. }
             | SessionOperation::CloseApplet(_) => false,
         }
+    }
+
+    /// Truncate pi's context so it ends just before user prompt `ordinal`
+    /// (0-based, counting every user prompt the session recorded).
+    ///
+    /// pi has no RPC for tree navigation, but its extension API does
+    /// (`ctx.navigateTree`) and the bundled extension exposes it as the
+    /// `pi-gui-rewind` command. Navigating to a user message moves the leaf to
+    /// that message's parent, so the prompt and everything after it leave the
+    /// context while the session file and id stay the same.
+    fn rewind_before_prompt(&mut self, rpc: &PiRpc, ordinal: usize) -> Result<(), String> {
+        let data = rpc.request_default(json!({ "type": "get_fork_messages" }))?;
+        let entry_id = data
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|messages| messages.get(ordinal))
+            .and_then(|message| message.get("entryId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| tr("could not find that message in the pi session"))?
+            .to_string();
+        rpc.request(
+            json!({
+                "type": "prompt",
+                "message": format!("/pi-gui-rewind {entry_id}"),
+            }),
+            Duration::from_secs(15),
+        )?;
+        // `prompt` answers on preflight, before the command handler finishes,
+        // so wait for the context to actually shrink before the resend lands.
+        for _ in 0..REWIND_POLL_ATTEMPTS {
+            let messages = rpc.request_default(json!({ "type": "get_messages" }))?;
+            if user_message_count(&messages) == ordinal {
+                return Ok(());
+            }
+            std::thread::sleep(REWIND_POLL_INTERVAL);
+        }
+        Err(tr("pi did not rewind the session").into())
     }
 
     fn handle_event(&mut self, record: Value) {
@@ -1317,11 +1451,12 @@ fn session_worker(
     });
     state.emit_history(&rpc);
     if let Ok(data) = rpc.request_default(json!({"type": "get_available_models"})) {
-        state.models = data
+        let models = data
             .get("models")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        state.models = filter_available_models(models);
     }
     state.emit_identity();
     if let Some(name) = initial_state

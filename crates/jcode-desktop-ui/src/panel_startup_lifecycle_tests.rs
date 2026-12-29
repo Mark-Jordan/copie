@@ -7,7 +7,8 @@ fn history(prompt: &str) -> Vec<jcode_sdk::HistoryMessage> {
         tool: None,
         role: "user".into(),
         content: prompt.into(),
-    }]
+        sent_at: None,
+}]
 }
 
 fn focused_startup_panel(
@@ -301,6 +302,8 @@ fn startup_each_native_submission_paints_the_newest_row(cx: &mut gpui::TestAppCo
         crate::test_input::commit_text(vcx, &text);
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
+        // Settle each send so the next Enter is a fresh idle submission.
+        panel.update(vcx, |panel, _| panel.pending_users.clear());
         panel.read_with(vcx, |panel, _| {
             assert_eq!(panel.items.len(), index + 1);
             assert!(

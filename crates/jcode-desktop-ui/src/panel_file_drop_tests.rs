@@ -131,6 +131,13 @@ fn picked_video_survives_draft_restore_and_queue_recall_without_an_image_preview
     assert!(vcx.debug_bounds("video-attachment").is_some());
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
+    assert!(
+        commands.try_recv().is_err(),
+        "Enter queues the recalled video while busy"
+    );
+    let insert = vcx.debug_bounds("send-queued-prompt-0").unwrap();
+    vcx.simulate_click(insert.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
     let Command::Send {
         content, images, ..
     } = commands.try_recv().unwrap()

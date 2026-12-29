@@ -353,13 +353,72 @@ fn observe_meta_entry(entry: &Value, name: &mut Option<String>, first_user: &mut
     }
 }
 
+/// Send time of one user prompt, taken from its session entry.
+///
+/// pi records `timestamp` on every JSONL entry but `get_messages` returns bare
+/// agent messages, so the entry list is the only place a send time survives a
+/// reload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserPromptStamp {
+    pub text: String,
+    pub at: String,
+}
+
+/// Collect the send time of every user prompt in `entries` (`get_entries`
+/// rows, or the raw session JSONL lines).
+pub fn user_prompt_stamps(entries: &[Value]) -> Vec<UserPromptStamp> {
+    let mut stamps = Vec::new();
+    for entry in entries {
+        if entry.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let message = &entry["message"];
+        if message.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let Some(at) = entry.get("timestamp").and_then(Value::as_str) else {
+            continue;
+        };
+        let (text, _) = content_text_and_images(&message["content"]);
+        stamps.push(UserPromptStamp {
+            text,
+            at: at.to_string(),
+        });
+    }
+    stamps
+}
+
+/// Advance `cursor` to the stamp matching `text` and return its time.
+///
+/// Repeated prompts are consumed in order, so a session that sends the same
+/// text twice keeps both times. A prompt with no matching stamp is timed from
+/// the cursor onwards only, never reusing an earlier prompt's time.
+fn take_stamp(stamps: &[UserPromptStamp], cursor: &mut usize, text: &str) -> Option<String> {
+    while *cursor < stamps.len() {
+        let stamp = &stamps[*cursor];
+        *cursor += 1;
+        if stamp.text == text {
+            return Some(stamp.at.clone());
+        }
+    }
+    None
+}
+
 /// Convert pi `AgentMessage` values (from `get_messages` or session JSONL) into
 /// the desktop transcript rows.
-pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<RenderedImage>) {
+///
+/// `stamps` supplies the send time of each user prompt in order; a prompt whose
+/// text no longer matches a stamp (compaction, an injected notice, a branched
+/// session) simply carries no time.
+pub fn history_from_messages(
+    messages: &[Value],
+    stamps: &[UserPromptStamp],
+) -> (Vec<HistoryMessage>, Vec<RenderedImage>) {
     let mut rows: Vec<HistoryMessage> = Vec::new();
     let mut images: Vec<RenderedImage> = Vec::new();
     let mut tool_rows: HashMap<String, usize> = HashMap::new();
     let mut prompt_ordinal = 0usize;
+    let mut stamp_cursor = 0usize;
 
     for message in messages {
         let role = message.get("role").and_then(Value::as_str).unwrap_or("");
@@ -381,11 +440,13 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                         history_message_index: None,
                     });
                 }
+                let sent_at = take_stamp(stamps, &mut stamp_cursor, &text);
                 rows.push(HistoryMessage {
                     response_stats: None,
                     role: "user".into(),
                     content: text,
                     tool: None,
+                    sent_at,
                 });
                 prompt_ordinal += 1;
             }
@@ -407,6 +468,7 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                         role: "assistant".into(),
                         content: text,
                         tool: None,
+                        sent_at: None,
                     });
                 }
                 for block in &content {
@@ -431,6 +493,7 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                         role: "tool".into(),
                         content: String::new(),
                         tool: Some(HistoryTool { id, name, input }),
+                        sent_at: None,
                     });
                 }
             }
@@ -469,6 +532,7 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                                 name: tool_name.clone(),
                                 input: Value::Null,
                             }),
+                            sent_at: None,
                         });
                     }
                 }
@@ -507,6 +571,7 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                         name: "bash".into(),
                         input: serde_json::json!({ "command": command }),
                     }),
+                    sent_at: None,
                 });
             }
             "custom" => {
@@ -520,6 +585,7 @@ pub fn history_from_messages(messages: &[Value]) -> (Vec<HistoryMessage>, Vec<Re
                         role: "assistant".into(),
                         content: text,
                         tool: None,
+                        sent_at: None,
                     });
                 }
             }
@@ -587,11 +653,12 @@ mod tests {
             json!({"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false}),
             json!({"role":"assistant","content":[{"type":"text","text":"All green."}]}),
         ];
-        let (rows, images) = history_from_messages(&messages);
+        let (rows, images) = history_from_messages(&messages, &[]);
         assert!(images.is_empty());
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].role, "user");
         assert_eq!(rows[0].content, "Fix the build");
+        assert_eq!(rows[0].sent_at, None);
         assert_eq!(rows[1].role, "assistant");
         assert_eq!(rows[1].content, "Running tests.");
         assert_eq!(rows[2].role, "tool");

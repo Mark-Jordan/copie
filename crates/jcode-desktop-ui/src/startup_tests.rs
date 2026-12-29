@@ -119,6 +119,19 @@ fn startup_draft_accepts_typing_before_connection_and_promotes_in_place(
         commands.try_recv().is_err(),
         "history does not replay the queue"
     );
+    workspace.update(vcx, |workspace, cx| {
+        let panel = workspace.slots[0].panel.clone();
+        panel.update(cx, |panel, cx| {
+            panel.apply(
+                &jcode_sdk::ApiEvent::MessageAccepted {
+                    session_id: "session-ready".into(),
+                },
+                cx,
+            );
+            panel.status = "idle".into();
+            panel.connection_phase.clear();
+        });
+    });
     vcx.simulate_input("after connection");
     vcx.simulate_keystrokes("enter");
     assert!(

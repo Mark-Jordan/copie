@@ -18,10 +18,12 @@ fn reconnect_turn_completion_reconciles_idle_and_active_history(cx: &mut gpui::T
             panel.status = "lost: reconnecting".into();
             panel.load_history(vec![jcode_sdk::HistoryMessage {
                 response_stats: None, tool: None, role: "user".into(), content: "hello".into(),
-            }, jcode_sdk::HistoryMessage {
+                sent_at: None,
+}, jcode_sdk::HistoryMessage {
                 response_stats: None, tool: None,
                 role: "assistant".into(), content: "partial response".into(),
-            }], vec![], cx);
+                sent_at: None,
+}], vec![], cx);
             panel.apply(&ApiEvent::SessionStatus {
                 session_id: panel.session_id.clone(),
                 status: if active { "running" } else { "idle" }.into(),
@@ -79,13 +81,15 @@ fn reconnect_history_does_not_replay_previous_answer_over_a_new_turn(
                     tool: None,
                     role: "assistant".into(),
                     content: "old answer".into(),
-                },
+                    sent_at: None,
+},
                 jcode_sdk::HistoryMessage {
                     response_stats: None,
                     tool: None,
                     role: "user".into(),
                     content: "next".into(),
-                },
+                    sent_at: None,
+},
             ],
             vec![],
             cx,

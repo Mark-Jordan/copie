@@ -30,6 +30,15 @@ pub(super) struct Checkout {
 /// this interval rather than on every hover repaint.
 const CHECKOUT_TTL: Duration = Duration::from_secs(3);
 
+/// Half-strength accent wash for the header of the project that owns the
+/// focused session. The focused row itself keeps the full `ACCENT_DIM`, so a
+/// header reads as the group holding focus instead of competing with it.
+pub(super) fn focused_project_fill() -> gpui::Rgba {
+    let mut fill = Theme::global().ACCENT_DIM;
+    fill.a *= 0.5;
+    fill
+}
+
 #[derive(Default)]
 pub(super) struct State {
     /// Explicit disclosure choices. Unset projects use their default.
@@ -252,6 +261,7 @@ impl Workspace {
         count: usize,
         collapsed: bool,
         branch: Option<String>,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = Theme::global();
@@ -296,6 +306,8 @@ impl Workspace {
             .gap_1()
             .rounded_full()
             .cursor_pointer()
+            // A wash states which project holds focus without moving any row.
+            .when(focused, |el| el.bg(focused_project_fill()))
             .hover(|el| el.bg(theme.TOOL_BG))
             .tooltip(move |_, cx| {
                 cx.new(|_| remotes::HeaderTooltip(tooltip.clone().into()))
@@ -326,7 +338,9 @@ impl Workspace {
                     .debug_selector(move || format!("sidebar-project-label-{index}"))
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.TEXT_DIM)
+                    // The focused session's project reads brighter than its
+                    // neighbours, so the drawer names where focus lives.
+                    .text_color(if focused { theme.TEXT } else { theme.TEXT_DIM })
                     .child(project.label.clone()),
             )
             .children(branch.map(|branch| {
@@ -346,6 +360,18 @@ impl Workspace {
                     .child(sidebar_worktrees::icon(sidebar_worktrees::BRANCH_ICON, 9.0))
                     .child(div().min_w_0().truncate().child(branch))
             }))
+            // Zero-size marker: the header's own selector must stay stable for
+            // existing assertions, so focus gets an element of its own.
+            .when(focused, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(0.0))
+                        .debug_selector(move || format!("sidebar-project-focus-{index}")),
+                )
+            })
             .child(div().flex_1())
             .child(
                 div()
@@ -783,5 +809,68 @@ mod tests {
                 assert!(bounds.size.height > px(24.0), "row {index} active {active}");
             }
         }
+    }
+    /// The sidebar must state which project holds focus: the focused session's
+    /// row and its project header both carry a marker, and only that pair does.
+    /// Markers are zero-size children so switching focus cannot reflow rows.
+    #[gpui::test]
+    fn focus_marks_only_the_focused_row_and_its_project_header(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, mut vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            panel_in(&mut workspace, "session_fox_alpha_one", "/nowhere/alpha", cx);
+            panel_in(&mut workspace, "session_owl_beta_one", "/nowhere/beta", cx);
+            workspace.active = 0;
+            workspace
+        });
+        vcx.run_until_parked();
+
+        let marks = |vcx: &mut gpui::VisualTestContext| {
+            let project = (0..2)
+                .map(|index| {
+                    vcx.debug_bounds(
+                        format!("sidebar-project-focus-{index}").leak() as &'static str,
+                    )
+                    .is_some()
+                })
+                .collect::<Vec<_>>();
+            let session = (0..2)
+                .map(|index| {
+                    vcx.debug_bounds(
+                        format!("sidebar-session-focus-{index}").leak() as &'static str,
+                    )
+                    .is_some()
+                })
+                .collect::<Vec<_>>();
+            (project, session)
+        };
+
+        assert_eq!(marks(vcx), (vec![true, false], vec![true, false]));
+        let alpha_row = vcx.debug_bounds("sidebar-session-0").unwrap();
+        let beta_row = vcx.debug_bounds("sidebar-session-1").unwrap();
+        let alpha_header = vcx.debug_bounds("sidebar-project-0").unwrap();
+
+        // Focus the other project's session through the same path a click uses.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.active = 1;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert_eq!(marks(vcx), (vec![false, true], vec![false, true]));
+
+        // Highlighting is paint-only: rows and headers keep their geometry.
+        assert_eq!(vcx.debug_bounds("sidebar-session-0").unwrap(), alpha_row);
+        assert_eq!(vcx.debug_bounds("sidebar-session-1").unwrap(), beta_row);
+        assert_eq!(vcx.debug_bounds("sidebar-project-0").unwrap(), alpha_header);
+
+        // A collapsed project still shows where focus went.
+        vcx.simulate_click(alpha_header.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(
+            vcx.debug_bounds("sidebar-session-focus-0").is_none(),
+            "a collapsed project hides its rows"
+        );
+        assert!(vcx.debug_bounds("sidebar-project-focus-1").is_some());
     }
 }

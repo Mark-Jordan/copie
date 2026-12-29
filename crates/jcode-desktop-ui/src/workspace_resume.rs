@@ -1135,7 +1135,8 @@ fn load_preview_history(id: &str) -> Result<PreviewHistory, String> {
             tool: None,
             role: role.into(),
             content,
-        };
+            sent_at: None,
+};
         let name = if id.ends_with("alpha") {
             "Alpha"
         } else {
@@ -1216,7 +1217,8 @@ mod tests {
             tool: None,
             role: role.into(),
             content: content.into(),
-        };
+            sent_at: None,
+};
         let (host, vcx) = cx.add_window_view(|_, cx| {
             let panel = preview_panel(
                 "abc".into(),

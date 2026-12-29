@@ -1,17 +1,12 @@
 //! A section menu for the top-left navigation, not the live sessions.
 use super::*;
 
-const COUNT: usize = 12;
+const COUNT: usize = 11;
 const STEP: f32 = 48.0;
 const TABS: [(&str, &str, Option<SidebarView>); COUNT] = [
     ("sidebar-sessions-tab", "chat", Some(SidebarView::Sessions)),
     ("sidebar-learn-tab", "learn", Some(SidebarView::Learn)),
     ("sidebar-files-tab", "files", Some(SidebarView::Files)),
-    (
-        "sidebar-accounts-tab",
-        "accounts",
-        Some(SidebarView::Accounts),
-    ),
     ("sidebar-theme-tab", "theme", Some(SidebarView::Theme)),
     (
         "sidebar-settings-tab",
@@ -123,12 +118,12 @@ impl Workspace {
             self.sidebar_roller.view = Some(view);
         } else {
             match index {
-                6 => self.open_orchestration(&OpenOrchestration, window, cx),
-                7 => self.new_unfinished_work(&NewUnfinishedWork, window, cx),
-                8 => self.open_todoist(&OpenTodoist, window, cx),
-                9 => self.open_gmail(&OpenGmail, window, cx),
-                10 => self.open_folder(&OpenFolder, window, cx),
-                11 => {
+                5 => self.open_orchestration(&OpenOrchestration, window, cx),
+                6 => self.new_unfinished_work(&NewUnfinishedWork, window, cx),
+                7 => self.open_todoist(&OpenTodoist, window, cx),
+                8 => self.open_gmail(&OpenGmail, window, cx),
+                9 => self.open_folder(&OpenFolder, window, cx),
+                10 => {
                     self.missed("new_panel", cx);
                     self.open_new_session(cx);
                 }
@@ -270,7 +265,7 @@ impl Workspace {
 
     fn render_roller_popout(&self, _fullscreen: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut pages = div().flex().flex_col().gap_1();
-        for pair in (0..6).collect::<Vec<_>>().chunks(2) {
+        for pair in (0..5).collect::<Vec<_>>().chunks(2) {
             let mut row = div().flex().gap_1();
             for &index in pair {
                 let (id, label, view) = TABS[index];
@@ -317,7 +312,7 @@ impl Workspace {
         }
         let target = self.sidebar_roller.target.rem_euclid(COUNT as f32) as usize;
         let mut actions = div().flex().flex_wrap().gap_1();
-        for (index, &(id, label, _)) in TABS.iter().enumerate().skip(6) {
+        for (index, &(id, label, _)) in TABS.iter().enumerate().skip(5) {
             actions = actions.child(
                 div()
                     .id(format!("{id}-expanded"))
@@ -487,7 +482,6 @@ mod tests {
         let pages = [
             SidebarView::Learn,
             SidebarView::Files,
-            SidebarView::Accounts,
             SidebarView::Theme,
             SidebarView::Settings,
         ];
@@ -641,7 +635,7 @@ mod tests {
         assert!(restored.left() >= trigger.left() && restored.right() <= trigger.right());
         workspace.read_with(vcx, |w, _| {
             assert_eq!(w.sidebar_view, SidebarView::Settings);
-            assert_eq!(w.sidebar_roller.target, 5.0);
+            assert_eq!(w.sidebar_roller.target, 4.0);
         });
     }
 
@@ -655,8 +649,8 @@ mod tests {
         let tabs = vcx.debug_bounds("sidebar-section-trigger").unwrap();
         for (dx, dy, expected) in [
             (-48.0, 0.0, SidebarView::Learn),
-            (0.0, -96.0, SidebarView::Accounts),
-            (-432.0, -1.0, SidebarView::Sessions),
+            (0.0, -96.0, SidebarView::Theme),
+            (-432.0, -1.0, SidebarView::Learn),
             (48.0, 1.0, SidebarView::Sessions),
             (0.0, 528.0, SidebarView::Sessions),
         ] {
@@ -678,7 +672,7 @@ mod tests {
         }
         vcx.update(|window, cx| window.simulate_mouse_move(tabs.center(), cx));
         vcx.run_until_parked();
-        for (selector, _, view) in TABS.iter().take(6) {
+        for (selector, _, view) in TABS.iter().take(5) {
             let selector = Box::leak(format!("{selector}-expanded").into_boxed_str());
             let tab = vcx.debug_bounds(selector).unwrap();
             vcx.simulate_click(tab.center(), gpui::Modifiers::default());

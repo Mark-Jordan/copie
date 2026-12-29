@@ -93,6 +93,17 @@ impl LoginInput {
     pub fn content_empty(&self) -> bool {
         self.secret.text.is_empty()
     }
+    /// The current secret, for the owning form to read when saving.
+    pub fn value(&self) -> &str {
+        &self.secret.text
+    }
+    /// Replace the secret, used when toggling between masked and visible input.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.secret.clear();
+        self.secret.replace(0..0, text);
+        self.last_layout = None;
+        cx.notify();
+    }
     pub fn take(&mut self, cx: &mut Context<Self>) -> String {
         let text = self.secret.take();
         self.last_layout = None;

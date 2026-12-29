@@ -25,6 +25,8 @@ pub(crate) mod resume;
 mod menu;
 #[path = "workspace_settings.rs"]
 mod settings_modal;
+#[path = "workspace_providers.rs"]
+mod provider_settings;
 #[path = "workspace_single_panel.rs"]
 mod single_panel;
 #[path = "workspace_mobile_close.rs"]
@@ -406,10 +408,11 @@ enum SettingsSection {
     Sound,
     Voice,
     Agents,
+    Providers,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Workspace,
         Self::Appearance,
         Self::Language,
@@ -417,6 +420,7 @@ impl SettingsSection {
         Self::Sound,
         Self::Voice,
         Self::Agents,
+        Self::Providers,
     ];
 
     fn id(self) -> &'static str {
@@ -428,6 +432,7 @@ impl SettingsSection {
             Self::Sound => "sound",
             Self::Voice => "voice",
             Self::Agents => "agents",
+            Self::Providers => "providers",
         }
     }
 
@@ -440,6 +445,7 @@ impl SettingsSection {
             Self::Sound => "Sound",
             Self::Voice => "Voice",
             Self::Agents => "Agents",
+            Self::Providers => "Providers",
         }
     }
 }
@@ -847,6 +853,7 @@ pub struct Workspace {
     sidebar_view: SidebarView,
     settings_open: bool,
     settings_section: SettingsSection,
+    providers_ui: provider_settings::ProviderState,
     settings_return_view: Option<SidebarView>,
     /// Track bounds for the settings background-opacity slider, filled by its
     /// canvas so pointer events map to the current slider width.
@@ -1210,6 +1217,7 @@ impl Workspace {
             sidebar_view: SidebarView::Sessions,
             settings_open: false,
             settings_section: SettingsSection::default(),
+            providers_ui: provider_settings::ProviderState::new(cx),
             settings_return_view: None,
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
@@ -1639,6 +1647,7 @@ impl Workspace {
             settings_open: false,
             settings_section: SettingsSection::default(),
             settings_return_view: None,
+            providers_ui: provider_settings::ProviderState::new_for_test(cx),
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
@@ -6447,6 +6456,14 @@ impl Workspace {
             }
         }
         let ordered_sessions = ordered_sessions_with_children;
+        // The project that owns the focused session reads brighter in the
+        // drawer, while rows that only happen to be open stay quiet.
+        let focused_project = active_id.as_deref().and_then(|id| {
+            ordered_sessions
+                .iter()
+                .find(|row| row.session.session_id == id)
+                .map(|row| row.project)
+        });
         let selection_order = ordered_sessions
             .iter()
             .filter(|row| row.open && !row.collapsed)
@@ -6579,7 +6596,15 @@ impl Workspace {
                                 .when(sidebar_index + 1 == ordered_sessions.len(), |el| el.pb_2());
                             if row.header {
                                 let (project, _, count) = &groups[row.project];
-                                let header = this.render_project_header(row.project, project, *count, collapsed_projects[row.project], project_branches[row.project].clone(), cx);
+                                let header = this.render_project_header(
+                                    row.project,
+                                    project,
+                                    *count,
+                                    collapsed_projects[row.project],
+                                    project_branches[row.project].clone(),
+                                    focused_project == Some(row.project),
+                                    cx,
+                                );
                                 list = list
                                     .when(sidebar_index > 0, |el| el.pt_3())
                                     .child(header);
@@ -6758,6 +6783,23 @@ impl Workspace {
                                     .mr_2()
                                     .mb(px(2.0))
                                     .relative()
+                                    // Zero-size marker: focus is reported by an
+                                    // element of its own so the row's own selector
+                                    // keeps its bounds. Out of flow, so highlighting
+                                    // focus cannot reflow the list.
+                                    .when(selected, |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .size(px(0.0))
+                                                .debug_selector(move || {
+                                                    format!("sidebar-session-focus-{sidebar_index}")
+                                                        .into()
+                                                }),
+                                        )
+                                    })
                                     .px_2()
                                     .py(px(2.0))
                                     .when(is_child, |el| el.py(px(1.0)).mb(px(1.0)))
@@ -6769,8 +6811,10 @@ impl Workspace {
                                     .when(selected && folders, |el| el.child(folder_surface::measure(
                                         folder_frame.clone(), folder_surface::Region::SelectedTab,
                                     )))
+                                    // The focused row wears the accent wash instead of the
+                                    // plain panel tone, so it never reads as a hover.
                                     .when(!folders, |el| el.mr_2().rounded_lg().bg(if selected {
-                                        Theme::global().PANEL_BG
+                                        Theme::global().ACCENT_DIM
                                     } else {
                                         Theme::global().HEADER_BG
                                     }))
@@ -6828,7 +6872,9 @@ impl Workspace {
                                                     .text_size(px(title_size))
                                                     .line_height(relative(1.5))
                                                     // Past sessions stay listed but read dimmer than live ones.
-                                                    .when(!live, |el| el.text_color(Theme::global().TEXT_DIM));
+                                                    .when(!live, |el| el.text_color(Theme::global().TEXT_DIM))
+                                                    // The focused session reads at full strength.
+                                                    .when(selected, |el| el.text_color(Theme::global().TEXT));
                                                 // A working session's title breathes in step
                                                 // with running tool rows. The pulse is its own
                                                 // view, so a tick redraws only the title instead

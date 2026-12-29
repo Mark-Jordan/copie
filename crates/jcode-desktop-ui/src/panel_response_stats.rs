@@ -371,7 +371,8 @@ mod tests {
                     content: "Question".into(),
                     response_stats: None,
                     tool: None,
-                },
+                    sent_at: None,
+},
                 jcode_sdk::HistoryMessage {
                     role: "assistant".into(),
                     content: "Answer".into(),
@@ -381,7 +382,8 @@ mod tests {
                         output_tokens: Some(500),
                         ..Default::default()
                     }),
-                },
+                    sent_at: None,
+},
             ]
         };
         panel.update(vcx, |panel, cx| {
