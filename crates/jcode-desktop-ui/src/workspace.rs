@@ -244,6 +244,10 @@ actions!(
 const CAMERA_DURATION: Duration = transition::STANDARD_DURATION;
 /// The bundled applet behind Super+Shift+G and the sidebar inbox entry.
 const GMAIL_APPLET: &str = "gmail";
+/// After a deliberate panel switch, the panel the user just left can grab
+/// keyboard focus back while the switch settles. Ignore its focus for this
+/// long instead of following it back to the session they left.
+const FOCUS_HANDOFF: Duration = Duration::from_millis(400);
 /// A tiny amount of presentation smoothing removes the one-frame stepping
 /// caused by touchpad events arriving between compositor frames without making
 /// the canvas feel detached from the fingers.
@@ -980,6 +984,8 @@ pub struct Workspace {
     focus_pending: bool,
     /// Active panel when highlight and keyboard focus were last reconciled.
     focus_synced_active: Option<gpui::EntityId>,
+    /// The panel left by the last deliberate switch, and when it happened.
+    focus_handoff: Option<(gpui::EntityId, Instant)>,
     /// When the last touchpad pan delta arrived. Drives the gesture reticle
     /// that marks where focus will land while a swipe is in flight.
     gesture_last: Option<Instant>,
@@ -1324,6 +1330,7 @@ impl Workspace {
             sidebar_roller: sidebar_roller::Roller::default(),
             focus_pending: false,
             focus_synced_active: None,
+            focus_handoff: None,
             gesture_last: None,
             gesture: StripGesture::default(),
             gesture_seen: None,
@@ -1744,6 +1751,7 @@ impl Workspace {
             sidebar_roller: sidebar_roller::Roller::default(),
             focus_pending: false,
             focus_synced_active: None,
+            focus_handoff: None,
             gesture_last: None,
             gesture: StripGesture::default(),
             gesture_seen: None,
@@ -3034,6 +3042,7 @@ impl Workspace {
             .map(|slot| slot.panel.entity_id());
         if let Some(outgoing) = outgoing {
             self.previous = Some(outgoing);
+            self.focus_handoff = Some((outgoing, Instant::now()));
         }
         if self.last_canvas_width.is_some()
             && (self.active != index || self.active_row != self.slots[index].row)
@@ -3112,6 +3121,7 @@ impl Workspace {
                 && self.active != index
             {
                 self.previous = Some(outgoing);
+                self.focus_handoff = Some((outgoing, Instant::now()));
             }
             self.active = index;
             self.row_focus[self.active_row] = Some(self.slots[index].panel.entity_id());
@@ -4789,13 +4799,20 @@ impl Workspace {
             !slot.closing && slot.panel.read(cx).owns_keyboard_focus(window, cx)
         });
         if !in_active
-            && let Some((index, _)) = self.slots.iter().enumerate().find(|(index, slot)| {
-                *index != self.active
+            && let Some((index, panel)) = self.slots.iter().enumerate().find_map(|(index, slot)| {
+                (index != self.active
                     && !slot.closing
-                    && slot.panel.read(cx).owns_keyboard_focus(window, cx)
+                    && slot.panel.read(cx).owns_keyboard_focus(window, cx))
+                    .then(|| (index, slot.panel.entity_id()))
             })
         {
-            if self.focus_synced_active == active {
+            // The panel just left by a deliberate switch grabbing focus back
+            // must not drag the highlight back to the session the user left.
+            if self.focus_handoff.is_some_and(|(outgoing, started)| {
+                outgoing == panel && started.elapsed() < FOCUS_HANDOFF
+            }) {
+                self.focus_active(window, cx);
+            } else if self.focus_synced_active == active {
                 self.set_active(index, cx);
             } else {
                 self.focus_active(window, cx);
@@ -5251,6 +5268,9 @@ impl Workspace {
                 .capture_any_mouse_down(cx.listener(
                     move |this, event: &gpui::MouseDownEvent, _window, cx| {
                         if event.button == gpui::MouseButton::Left {
+                            // A press is the user naming this panel, so it may
+                            // take focus even from the panel just left.
+                            this.focus_handoff = None;
                             this.clicked_to_focus(index, cx);
                             this.set_active(index, cx);
                         }
@@ -5377,7 +5397,9 @@ impl Workspace {
                     move |bounds, window, _| {
                         window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
                     },
-                    move |_, hitbox, window, _| {
+                    move |_, hitbox, window, cx| {
+                        let pressed = entity.clone();
+                        let pressed_hitbox = hitbox.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
                                 if phase != gpui::DispatchPhase::Capture
@@ -5412,6 +5434,20 @@ impl Workspace {
                                         cx.stop_propagation();
                                     }
                                 });
+                            },
+                        );
+                        // A press inside a panel is the user naming it, so it
+                        // may take focus (and the highlight) from the panel
+                        // just left. Composers consume the press before the
+                        // panel container sees it, so watch the row instead.
+                        window.on_mouse_event(
+                            move |_: &gpui::MouseDownEvent, phase, window, cx| {
+                                if phase != gpui::DispatchPhase::Capture
+                                    || !pressed_hitbox.should_handle_scroll(window)
+                                {
+                                    return;
+                                }
+                                pressed.update(cx, |this, _| this.focus_handoff = None);
                             },
                         );
                     },

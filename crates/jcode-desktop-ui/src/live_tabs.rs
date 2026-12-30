@@ -2447,6 +2447,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tab_click_across_workspaces_keeps_the_clicked_session_when_its_panel_grabs_focus_back(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::bind_workspace_keys);
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.show_sidebar = false;
+            for name in ["First session", "Second session"] {
+                workspace.push_test_panel(name, cx);
+            }
+            workspace.slots[1].row = 1;
+            workspace
+        });
+        vcx.run_until_parked();
+        let first_handle = workspace.read_with(vcx, |w, cx| {
+            w.slots[0].panel.read(cx).input_focus_handle(cx)
+        });
+        vcx.update(|window, cx| window.focus(&first_handle, cx));
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| assert_eq!(w.active, 0));
+
+        let tab = vcx.debug_bounds("live-session-tab-1").unwrap();
+        vcx.simulate_click(tab.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| assert_eq!(w.active, 1));
+
+        // The panel the user just left grabs keyboard focus back while the
+        // click ends, as a real composer or terminal does.
+        vcx.update(|window, cx| window.focus(&first_handle, cx));
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, _| {
+            assert_eq!(w.active, 1, "the clicked workspace kept the highlight");
+            assert_eq!(w.active_row, 1);
+        });
+    }
+
+    #[gpui::test]
     fn live_tabs_switch_rows_and_stay_detached_from_panels(cx: &mut gpui::TestAppContext) {
         let (workspace, vcx) = cx.add_window_view(|_, cx| {
             let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
