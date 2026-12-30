@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- The highlighted session row in the sidebar no longer blinks. Its raised sheet is now painted inside the sidebar's own retained subtree, so a workspace repaint that reuses the sidebar no longer clears the measured tab bounds before they are drawn again.
 - Edits and file writes made by pi's `edit` and `write` tools now show up as a diff on the tool card and in the Review panel. pi sends `path` with `oldText`/`newText` edits, and the diff parser now understands both that shape and the original `file_path`/`old_string`/`new_string` one, so changed files appear with their +/- lines instead of a plain tool row.
 - When a pi extension asks a question the desktop cannot display yet (confirm, select, input or editor), the conversation now shows a copyable notice naming the request and explaining that it was cancelled automatically, instead of the agent silently giving up with no trace.
 - Check for Updates…, the version pill and `/update` now query the pi-gui GitHub Releases instead of reporting that updates are unavailable. They show a checking state, confirm when the build is up to date, and when a newer release exists offer a Download action that opens its release page in the browser.

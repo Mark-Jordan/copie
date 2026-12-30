@@ -7139,6 +7139,14 @@ impl Workspace {
             .relative()
             .when(!folders, |el| el.bg(Theme::global().HEADER_BG))
             // Folder mode leaves this transparent: the native path owns its tab.
+            // The selected tab's sheet is painted here, inside the sidebar's
+            // own retained subtree, so it is cleared, measured and painted in
+            // the same subtree and can never outlive the rows that measured it.
+            .when(folders, |el| {
+                el.child(folder_surface::selected_tab_sheet(
+                    self.folder_frame.clone(),
+                ))
+            })
             .child({
                 let navigation = if folders {
                     self.render_sidebar_roller(fullscreen, cx)

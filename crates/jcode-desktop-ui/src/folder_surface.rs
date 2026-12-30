@@ -47,6 +47,36 @@ pub(super) fn measure(frame: SharedFrame, region: Region) -> impl IntoElement {
     .size_full()
 }
 
+/// The raised sheet behind the selected sidebar tab.
+///
+/// It lives in the sidebar's own element tree, which is a retained subtree of
+/// its own: the bounds it paints are measured by the sidebar rows in that same
+/// subtree, so a replayed sidebar keeps the sheet it drew last frame and a
+/// rebuilt one re-measures before painting. Owning the sheet at the workspace
+/// root instead let a root-only repaint reset the frame while the retained
+/// sidebar skipped its measurement, which blinked the sheet off on every
+/// repaint the workspace did for anything else.
+pub(super) fn selected_tab_sheet(frame: SharedFrame) -> impl IntoElement {
+    let reset = frame.clone();
+    canvas(
+        move |_, _, _| reset.borrow_mut().selected_tab = None,
+        move |_, _, window, _| {
+            let frame = frame.borrow();
+            let Some(tab) = frame.selected_tab else {
+                return;
+            };
+            let Some((bounds, radius)) = sheet(Rect::from_bounds(tab)) else {
+                return;
+            };
+            window.paint_quad(gpui::fill(bounds, Theme::global().PANEL_BG).corner_radii(radius));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 pub(super) fn background(frame: SharedFrame) -> impl IntoElement {
     let reset = frame.clone();
     div()
@@ -55,41 +85,16 @@ pub(super) fn background(frame: SharedFrame) -> impl IntoElement {
         .size_full()
         .child(
             canvas(
-                move |_, _, _| *reset.borrow_mut() = Frame::default(),
-                move |_, _, window, _| {
-                    let frame = frame.borrow();
-                    if frame.canvas.is_none() {
-                        return;
-                    }
-                    let mut regions = vec![];
-                    // The recessed panel backing is HEADER_BG, which the workspace
-                    // root already fills the window with, so only the raised
-                    // selected tab is a sheet. Repainting the backing added a
-                    // near full-window layer to every frame for no visible
-                    // change, and software renderers paid for it on each
-                    // click-driven repaint (#5).
-                    if let Some(tab) = frame.selected_tab {
-                        regions.push((Rect::from_bounds(tab), Theme::global().PANEL_BG));
-                    }
-                    // Paint separately: disconnected navigation should never
-                    // require a bridge across the header or another panel.
-                    // The panel strip is recessed backing, not active paper.
-                    // Otherwise the active pane's rounded cutouts disappear
-                    // into it and the inactive panes look like the top layer.
-                    // The selected sidebar tab remains its own raised sheet.
-                    //
-                    // Each sheet is one rectangle, so it is a rounded quad,
-                    // not a path. The panel backing covers most of the window,
-                    // and as a path it went through a full-window 4x MSAA
-                    // pass on every frame. On Windows software rendering that
-                    // made each click-driven repaint stall the UI (#5).
-                    for (region, color) in regions {
-                        let Some((bounds, radius)) = sheet(region) else {
-                            continue;
-                        };
-                        window.paint_quad(gpui::fill(bounds, color).corner_radii(radius));
-                    }
+                // Only the regions the workspace root measures itself: the
+                // panel bounds. The selected tab belongs to the sidebar, which
+                // clears and measures it inside its own retained subtree.
+                move |_, _, _| {
+                    let mut frame = reset.borrow_mut();
+                    frame.canvas = None;
+                    frame.active_panel = None;
+                    frame.panel_right = px(0.);
                 },
+                |_, _, _, _| {},
             )
             .size_full(),
         )

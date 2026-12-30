@@ -194,3 +194,37 @@ fn normal_mode_uses_separate_equal_height_panels_without_the_folder_surface(
     assert_eq!(b.left(), a.right());
     assert_eq!(a.top(), b.top());
 }
+
+#[gpui::test]
+fn selected_tab_sheet_survives_a_retained_sidebar_repaint(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx) = cx.add_window_view(|_, cx| {
+        let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+        workspace.push_test_panel("session_fox_active", cx);
+        workspace.apply(
+            Update::Sessions {
+                sessions: vec![crate::workspace::tests::session_info(
+                    "session_fox_active",
+                    Some("active work"),
+                )],
+            },
+            cx,
+        );
+        workspace
+    });
+    vcx.run_until_parked();
+    let frame = workspace.read_with(vcx, |w, _| w.folder_frame.clone());
+    assert!(
+        frame.borrow().selected_tab.is_some(),
+        "initial frame must measure the selected tab"
+    );
+    // A camera-only notification: the workspace root re-renders, rebuilding the
+    // folder background canvas, while the retained sidebar subtree replays its
+    // last frame without prepainting its rows.
+    vcx.update(|_, cx| cx.notify(workspace.entity_id()));
+    vcx.run_until_parked();
+    assert!(
+        frame.borrow().selected_tab.is_some(),
+        "the selected tab sheet vanished when the workspace re-rendered while \
+         the sidebar was retained"
+    );
+}
