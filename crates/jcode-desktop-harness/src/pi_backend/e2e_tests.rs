@@ -1955,6 +1955,200 @@ fn scenario_swarm_board() -> Result<(), String> {
 // Scenario 10: pending reports persist across a bridge restart
 // ---------------------------------------------------------------------------
 
+fn handoff_marker(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("pi-gui-e2e-{name}-{}.txt", std::process::id()))
+}
+
+fn bash_handoff_behavior(marker: PathBuf) -> impl Fn(&MockRequest) -> MockReply + Send + Sync {
+    let marker = marker.to_string_lossy().replace('\\', "/");
+    move |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        let role = request.last_role();
+        if role == "user" && last.contains("E2E_BASH_ROOT") {
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "bash".into(),
+                    arguments: json!({"command": format!("sleep 5; echo done > {marker}")}),
+                }],
+                text: None,
+            };
+        }
+        if role == "user" && last.contains("E2E_BASH_STEER") {
+            return MockReply::Text("ANSWERED_WHILE_TOOL_RUNNING".into());
+        }
+        if last.contains("finished after") {
+            return MockReply::Text("E2E_BASH_DONE".into());
+        }
+        if role == "tool" && last.contains("moved to the background") {
+            return MockReply::Text("E2E_BASH_BACKGROUND_ACK".into());
+        }
+        MockReply::Text("FALLBACK_BASH".into())
+    }
+}
+
+fn wait_update_text(bridge: &Bridge, updates: &mut Vec<Update>, marker: &str, timeout: Duration) -> bool {
+    wait_updates(bridge, updates, timeout, |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event { event: ApiEvent::TextDelta { text, .. }, .. } if text.contains(marker)
+            )
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: a steering message answers while the running bash keeps going
+// ---------------------------------------------------------------------------
+
+fn scenario_bash_background_handoff() -> Result<(), String> {
+    let marker = handoff_marker("handoff");
+    let _ = std::fs::remove_file(&marker);
+    let server = MockServer::start(bash_handoff_behavior(marker.clone()));
+    let env = scenario_env(server.port(), false, false);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &session, "E2E_BASH_ROOT");
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event { event: ApiEvent::ToolStart { name, .. }, .. } if name == "bash"
+            )
+        })
+    }) {
+        return Err("bash tool never started".into());
+    }
+    send_prompt(&bridge, &session, "E2E_BASH_STEER");
+    let answered = wait_update_text(
+        &bridge,
+        &mut updates,
+        "ANSWERED_WHILE_TOOL_RUNNING",
+        Duration::from_secs(4),
+    );
+    if !answered {
+        return Err("steering message was not answered while bash ran".into());
+    }
+    if marker.exists() {
+        return Err("bash finished before the steering reply: it was awaited, not backgrounded".into());
+    }
+    if !wait_until(Duration::from_secs(12), || marker.exists()) {
+        return Err("background bash did not finish in the running session".into());
+    }
+    if wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_text().contains("finished after")
+    })
+    .is_none()
+    {
+        let seen: Vec<String> = server
+            .requests()
+            .iter()
+            .map(|request| format!("{}: {}", request.last_role(), request.last_text()))
+            .collect();
+        return Err(format!(
+            "background result was not reported back to the model: {seen:?}"
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_BASH_DONE", E2E_TIMEOUT) {
+        return Err("model did not continue after the background result".into());
+    }
+    let _ = std::fs::remove_file(&marker);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: background commands follow the session; keep_running outlives it
+// ---------------------------------------------------------------------------
+
+fn scenario_bash_session_ownership() -> Result<(), String> {
+    let detach_marker = handoff_marker("detach");
+    let keep_marker = handoff_marker("keep");
+    for marker in [&detach_marker, &keep_marker] {
+        let _ = std::fs::remove_file(marker);
+    }
+    let detach = detach_marker.to_string_lossy().replace('\\', "/");
+    let keep = keep_marker.to_string_lossy().replace('\\', "/");
+    let behavior = move |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        let role = request.last_role();
+        if role == "user" && last.contains("E2E_BASH_SESSION_DETACH") {
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "bash".into(),
+                    arguments: json!({"command": format!("sleep 5; echo done > {detach}")}),
+                }],
+                text: None,
+            };
+        }
+        if role == "user" && last.contains("E2E_BASH_SESSION_KEEP") {
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "bash".into(),
+                    arguments: json!({"command": format!("sleep 5; echo done > {keep}"), "keep_running": true}),
+                }],
+                text: None,
+            };
+        }
+        if role == "user" && last.contains("E2E_BASH_SESSION_STEER") {
+            return MockReply::Text("E2E_BASH_SESSION_ANSWER".into());
+        }
+        MockReply::Text("FALLBACK_BASH_SESSION".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &session, "E2E_BASH_SESSION_KEEP");
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event { event: ApiEvent::ToolStart { name, .. }, .. } if name == "bash"
+            )
+        })
+    }) {
+        return Err("keep_running bash never started".into());
+    }
+    // The session ends while the keep_running command is still running.
+    drop(bridge);
+    if !wait_until(Duration::from_secs(12), || keep_marker.exists()) {
+        return Err("keep_running command stopped with the session".into());
+    }
+
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &session, "E2E_BASH_SESSION_DETACH");
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event { event: ApiEvent::ToolStart { name, .. }, .. } if name == "bash"
+            )
+        })
+    }) {
+        return Err("detach bash never started".into());
+    }
+    send_prompt(&bridge, &session, "E2E_BASH_SESSION_STEER");
+    if !wait_update_text(
+        &bridge,
+        &mut updates,
+        "E2E_BASH_SESSION_ANSWER",
+        Duration::from_secs(4),
+    ) {
+        return Err("steering message was not answered".into());
+    }
+    drop(bridge);
+    std::thread::sleep(Duration::from_secs(7));
+    if detach_marker.exists() {
+        return Err("background bash outlived its session".into());
+    }
+    let _ = std::fs::remove_file(&keep_marker);
+    Ok(())
+}
+
 fn scenario_pending_restart() -> Result<(), String> {
     let parent_killed = Arc::new(AtomicBool::new(false));
     let behavior_parent_killed = parent_killed.clone();
@@ -2123,6 +2317,8 @@ fn live_subagent_safety_e2e() {
         ("timeout_reap", scenario_timeout_reap),
         ("swarm_board_blocked", scenario_swarm_board),
         ("pending_restart", scenario_pending_restart),
+        ("bash_background_handoff", scenario_bash_background_handoff),
+        ("bash_session_ownership", scenario_bash_session_ownership),
     ];
     let mut failures = Vec::new();
     let filter = std::env::var("PI_GUI_E2E_SCENARIO").ok();

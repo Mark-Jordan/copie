@@ -21,8 +21,8 @@ use super::launch::PiLaunch;
 
 #[derive(Clone, Debug, Default)]
 pub struct PiSpawnOptions {
-    /// Built-in or user extension loaded with `--extension`.
-    pub extension: Option<std::path::PathBuf>,
+    /// Built-in or user extensions loaded with `--extension`.
+    pub extensions: Vec<std::path::PathBuf>,
     /// Extra instructions appended to pi's system prompt for this process.
     pub append_system_prompt: Option<String>,
     /// Optional model override, for example `provider/id`.
@@ -78,7 +78,7 @@ impl PiRpc {
         if let Some(session) = session_file {
             command.arg("--session").arg(session);
         }
-        if let Some(extension) = &options.extension {
+        for extension in &options.extensions {
             command.arg("--extension").arg(extension);
         }
         if let Some(prompt) = &options.append_system_prompt {

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const EXTENSION_SOURCE: &str = include_str!("../../assets/pi-gui-subagents.js");
+const BASH_EXTENSION_SOURCE: &str = include_str!("../../assets/pi-gui-bash.js");
 static EXTENSION_LOCK: Mutex<()> = Mutex::new(());
 
 const CHILD_SYSTEM_PROMPT: &str = "You are a subagent launched by another pi session in pi-gui. \
@@ -94,8 +95,8 @@ pub(super) fn state_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("pi-gui"))
 }
 
-/// Materialize the embedded extension and return its path for `--extension`.
-pub(super) fn ensure_extension() -> Result<PathBuf, String> {
+/// Materialize the embedded extensions and return their paths for `--extension`.
+pub(super) fn ensure_extensions() -> Result<Vec<PathBuf>, String> {
     // Swarm workers start concurrently, and several sessions can launch at
     // once. Serialize the check/write so no pi process reads a partial file.
     let _guard = EXTENSION_LOCK
@@ -104,13 +105,20 @@ pub(super) fn ensure_extension() -> Result<PathBuf, String> {
     let directory = state_dir().join("extensions");
     fs::create_dir_all(&directory)
         .map_err(|error| format!("could not create extension directory: {error}"))?;
-    let path = directory.join("pi-gui-subagents.js");
-    let current = fs::read_to_string(&path).ok();
-    if current.as_deref() != Some(EXTENSION_SOURCE) {
-        fs::write(&path, EXTENSION_SOURCE)
-            .map_err(|error| format!("could not write built-in subagent extension: {error}"))?;
+    let mut paths = Vec::new();
+    for (name, source) in [
+        ("pi-gui-subagents.js", EXTENSION_SOURCE),
+        ("pi-gui-bash.js", BASH_EXTENSION_SOURCE),
+    ] {
+        let path = directory.join(name);
+        let current = fs::read_to_string(&path).ok();
+        if current.as_deref() != Some(source) {
+            fs::write(&path, source)
+                .map_err(|error| format!("could not write built-in extension {name}: {error}"))?;
+        }
+        paths.push(path);
     }
-    Ok(path)
+    Ok(paths)
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -933,8 +941,8 @@ pub(super) fn base_options(
             .to_string_lossy()
             .into_owned(),
     ));
-    match ensure_extension() {
-        Ok(path) => options.extension = Some(path),
+    match ensure_extensions() {
+        Ok(paths) => options.extensions = paths,
         Err(error) => eprintln!("pi-gui: {error}"),
     }
     if ctx.control.port != 0 {
@@ -1253,10 +1261,10 @@ fn spawn_child_inner(
         })
         .unwrap_or_else(default_cwd);
     let launch = PiLaunch::resolve()?;
-    let extension = ensure_extension()?;
+    let extensions = ensure_extensions()?;
     let session_token = ctx.control.issue_token();
     let mut options = base_options(ctx, None, &session_token);
-    options.extension = Some(extension);
+    options.extensions = extensions;
     options.env.push((
         "PI_GUI_PARENT_SESSION_ID".into(),
         parent_id.to_string(),
