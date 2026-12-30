@@ -58,7 +58,7 @@ pub(crate) use jcode_desktop_harness::{
 // GPUI-free models (diff previews, learning coach, Todoist, PDF rendering).
 pub use jcode_desktop_model::todoist;
 pub(crate) use jcode_desktop_model::{
-    diff, diff_model, friendly_error, learning, pdf_render, platform_dirs, providers,
+    diff, diff_model, friendly_error, learning, pdf_render, platform_dirs, providers, skills,
     terminal_shell,
 };
 // The shared UI foundation every view uses, in its own crate so feature view

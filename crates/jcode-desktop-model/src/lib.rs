@@ -16,6 +16,7 @@ pub mod pdf_render;
 pub mod platform_dirs;
 pub mod prompt_media;
 pub mod providers;
+pub mod skills;
 pub mod swarm_layout;
 pub mod terminal_shell;
 pub mod todoist;

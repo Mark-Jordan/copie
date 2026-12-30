@@ -819,7 +819,7 @@ impl Workspace {
             .collect()
     }
 
-    fn request_pi_reload(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn request_pi_reload(&mut self, cx: &mut Context<Self>) {
         let sessions = self
             .slots
             .iter()

@@ -107,6 +107,25 @@ The choice is saved as `[appearance] language = "en" | "zh_hans"` in
 holds the string table: English text is the lookup key, so any string without an
 entry falls back to English instead of breaking.
 
+## Skills
+
+Settings has a **Skills** section that discovers the skills Pi loads for the
+desktop agent: global skills under `<state-dir>/agent/skills`, `~/.agents/skills`
+and explicit local paths in the agent's `settings.json`, plus project skills
+under `<project>/.pi/skills`, ancestor `.agents/skills` folders up to the
+repository root, and explicit project settings paths.
+
+- **Enabled / Disabled** writes Pi's exact `+path` / `-path` override into the
+  matching `settings.json` without touching the skill on disk. Global skills use
+  `<state-dir>/agent/settings.json`; project skills use
+  `<project>/.pi/settings.json`, so they apply to this desktop agent only.
+- **Delete** asks for a second confirmation, then removes the skill's folder or
+  file from disk and drops settings entries that pointed at it. It refuses
+  paths outside the discovered root and protected application or home folders.
+- Changing a skill reloads idle sessions through `/pi-gui-reload-runtime`;
+  running turns pick the change up on the next session or reload.
+- Skills bundled inside Pi packages are not listed here.
+
 ## Build and run
 
 Rust 1.101, MSVC toolchain:

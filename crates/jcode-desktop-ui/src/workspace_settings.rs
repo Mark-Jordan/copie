@@ -30,6 +30,10 @@ impl Workspace {
         }
         self.settings_open = true;
         self.sidebar_view = SidebarView::Settings;
+        self.skills_ui.error = None;
+        self.skills_ui.notice = None;
+        self.skills_ui.loaded = false;
+        self.refresh_skills(cx);
         if !self.single_panel {
             self.show_sidebar = true;
             self.compact_sidebar_open =
@@ -136,6 +140,9 @@ impl Workspace {
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.settings_section = item;
+                            if item == SettingsSection::Skills {
+                                this.refresh_skills(cx);
+                            }
                             cx.notify();
                         }),
                     )
@@ -280,6 +287,7 @@ impl Workspace {
                 .gap_2()
                 .child(self.render_agent_settings(cx))
                 .into_any_element(),
+            SettingsSection::Skills => self.render_skills_settings_section(cx),
             SettingsSection::Providers => self.render_providers_settings_section(cx),
         }
     }
@@ -870,6 +878,7 @@ mod tests {
             ("terminal", "settings-terminal-shell"),
             ("voice", "settings-voice-toggle"),
             ("agents", "settings-subagents"),
+            ("skills", "settings-skills"),
         ] {
             let navigation = vcx
                 .debug_bounds(Box::leak(

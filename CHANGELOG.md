@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Settings now has a **Skills** section. It discovers skills from the desktop agent's own folders (the global `~/.agents/skills` and agent skills folders, plus explicit local skill paths in settings) and from the current project (`.pi/skills`, ancestor `.agents/skills`, and project setting paths), grouped by scope with name, description, source and path. **Enabled / Disabled** writes Pi's exact `+`/`-` override to the matching settings file and leaves the files on disk, while **Delete** asks for a second confirmation, removes the skill folder or file from disk, and cleans up settings references. Idle sessions reload immediately; running turns pick the change up on their next session.
 - A user prompt in the conversation now stops at 18% of the window height and ellipsizes the rest, instead of pushing the reply out of view with a long or CJK paragraph. Hovering the prompt shows it in full, and moving the pointer away collapses it back.
 - Sending a message while a bash command is still running now gets an answer right away: the command moves to the background instead of holding the reply, its result arrives in a follow-up message, and it keeps running until it exits or the session closes. A command stays attached to its session when the session ends, unless the call is marked `keep_running` because the user asked to keep it or stopping it would break work that must survive.
 - The context ring in the composer now drops to the compacted size as soon as compaction is applied, instead of staying red until the next reply reports usage.

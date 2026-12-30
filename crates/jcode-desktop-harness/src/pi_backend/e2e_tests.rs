@@ -2300,6 +2300,145 @@ fn scenario_pending_restart() -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Scenario: skill settings changes reload a live session
+// ---------------------------------------------------------------------------
+
+fn scenario_skills_reload() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        if request.last_role() == "user" && last.contains("E2E_SKILLS_ONE") {
+            return MockReply::Text("SKILLS_ONE_DONE".into());
+        }
+        if request.last_role() == "user" && last.contains("E2E_SKILLS_TWO") {
+            return MockReply::Text("SKILLS_TWO_DONE".into());
+        }
+        if request.last_role() == "user" && last.contains("E2E_SKILLS_THREE") {
+            return MockReply::Text("SKILLS_THREE_DONE".into());
+        }
+        MockReply::Text("FALLBACK_SKILLS".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let write_skill = |root: &Path, name: &str, description: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\nBody.\n"),
+        )
+        .unwrap();
+    };
+    write_skill(
+        &env.agent_dir.join("skills"),
+        "desktop-skill",
+        "Desktop skill for the reload test",
+    );
+    write_skill(
+        &env.workdir.join(".pi").join("skills"),
+        "project-skill",
+        "Project skill for the reload test",
+    );
+    // Trust the project so Pi loads its project skills in this isolated run.
+    let settings_path = env.agent_dir.join("settings.json");
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["defaultProjectTrust"] = json!("always");
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+
+    // A repository root stops the ancestor `.agents/skills` walk inside the
+    // temp directory, and the fake home keeps the real user skills out.
+    std::fs::create_dir_all(env.workdir.join(".git")).unwrap();
+    let fake_home = env.workdir.join("fake-home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let roots = jcode_desktop_model::skills::SkillRoots {
+        agent_dir: env.agent_dir.clone(),
+        home_dir: Some(fake_home),
+        working_dir: Some(env.workdir.clone()),
+    };
+    let find_skill = |name: &str| {
+        jcode_desktop_model::skills::discover(&roots)
+            .skills
+            .into_iter()
+            .find(|skill| skill.name == name)
+            .ok_or_else(|| format!("skill {name} was not discovered"))
+    };
+
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let parent = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &parent, &parent_session_prompt("E2E_SKILLS_ONE"));
+    let first = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_SKILLS_ONE")
+    })
+    .ok_or("the first skills prompt never reached the provider")?;
+    let system = first.all_text();
+    for name in ["desktop-skill", "project-skill"] {
+        if !system.contains(name) {
+            return Err(format!("the session prompt is missing skill {name}"));
+        }
+    }
+    if !wait_update_text(&bridge, &mut updates, "SKILLS_ONE_DONE", E2E_TIMEOUT) {
+        return Err("the first skills turn did not finish".into());
+    }
+
+    let desktop = find_skill("desktop-skill")?;
+    let project = find_skill("project-skill")?;
+    jcode_desktop_model::skills::set_enabled(&roots, &desktop, false)
+        .map_err(|error| format!("disable desktop skill: {error}"))?;
+    jcode_desktop_model::skills::set_enabled(&roots, &project, false)
+        .map_err(|error| format!("disable project skill: {error}"))?;
+    if !desktop.target.exists() || !project.target.exists() {
+        return Err("disabling a skill removed its files from disk".into());
+    }
+    bridge.send(Command::RefreshRuntime {
+        session_id: parent.clone(),
+    });
+    send_prompt(&bridge, &parent, &parent_session_prompt("E2E_SKILLS_TWO"));
+    let second = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_SKILLS_TWO")
+    })
+    .ok_or("the second skills prompt never reached the provider")?;
+    let system = second.all_text();
+    for name in ["desktop-skill", "project-skill"] {
+        if system.contains(name) {
+            return Err(format!("disabled skill {name} is still in the session prompt"));
+        }
+    }
+    if !wait_update_text(&bridge, &mut updates, "SKILLS_TWO_DONE", E2E_TIMEOUT) {
+        return Err("the second skills turn did not finish".into());
+    }
+
+    let desktop = find_skill("desktop-skill")?;
+    let project = find_skill("project-skill")?;
+    jcode_desktop_model::skills::set_enabled(&roots, &desktop, true)
+        .map_err(|error| format!("enable desktop skill: {error}"))?;
+    jcode_desktop_model::skills::delete_skill(&roots, &project)
+        .map_err(|error| format!("delete project skill: {error}"))?;
+    if project.target.exists() {
+        return Err("deleting a skill left its folder on disk".into());
+    }
+    bridge.send(Command::RefreshRuntime {
+        session_id: parent.clone(),
+    });
+    send_prompt(&bridge, &parent, &parent_session_prompt("E2E_SKILLS_THREE"));
+    let third = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_SKILLS_THREE")
+    })
+    .ok_or("the third skills prompt never reached the provider")?;
+    let system = third.all_text();
+    if !system.contains("desktop-skill") {
+        return Err("re-enabled desktop skill is missing from the session prompt".into());
+    }
+    if system.contains("project-skill") {
+        return Err("deleted project skill is still in the session prompt".into());
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a local pi install; spawns real pi parent and child sessions against a local mock provider"]
 fn live_subagent_safety_e2e() {
@@ -2317,6 +2456,7 @@ fn live_subagent_safety_e2e() {
         ("timeout_reap", scenario_timeout_reap),
         ("swarm_board_blocked", scenario_swarm_board),
         ("pending_restart", scenario_pending_restart),
+        ("skills_toggle_reload", scenario_skills_reload),
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),
     ];

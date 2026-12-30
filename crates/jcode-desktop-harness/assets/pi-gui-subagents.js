@@ -123,12 +123,26 @@ export default function piGuiSubagents(pi) {
   });
 
   pi.registerCommand("pi-gui-reload-runtime", {
-    description: "Reload Pi model and provider configuration",
+    description: "Reload Pi model, provider and skill configuration",
     handler: async (_args, ctx) => {
       try {
         await ctx.modelRegistry.refresh();
       } catch (error) {
-        ctx.ui.notify(`Failed to reload models: ${error?.message || error}`, "error");
+        try {
+          ctx.ui.notify(`Failed to reload models: ${error?.message || error}`, "error");
+        } catch {}
+      }
+      // A loaded skill list is part of the session's system prompt. Reloading
+      // resources picks up settings changes immediately while idle; a running
+      // turn keeps its current list and picks up the new one on the next
+      // session or reload.
+      if (!ctx.isIdle()) return;
+      try {
+        await ctx.reload();
+      } catch (error) {
+        try {
+          ctx.ui.notify(`Failed to reload skills: ${error?.message || error}`, "error");
+        } catch {}
       }
     },
   });

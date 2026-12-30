@@ -27,6 +27,8 @@ mod menu;
 mod settings_modal;
 #[path = "workspace_providers.rs"]
 mod provider_settings;
+#[path = "workspace_skills.rs"]
+mod skill_settings;
 #[path = "workspace_single_panel.rs"]
 mod single_panel;
 #[path = "workspace_mobile_close.rs"]
@@ -411,11 +413,12 @@ enum SettingsSection {
     Terminal,
     Voice,
     Agents,
+    Skills,
     Providers,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Workspace,
         Self::Appearance,
         Self::Language,
@@ -424,6 +427,7 @@ impl SettingsSection {
         Self::Terminal,
         Self::Voice,
         Self::Agents,
+        Self::Skills,
         Self::Providers,
     ];
 
@@ -437,6 +441,7 @@ impl SettingsSection {
             Self::Terminal => "terminal",
             Self::Voice => "voice",
             Self::Agents => "agents",
+            Self::Skills => "skills",
             Self::Providers => "providers",
         }
     }
@@ -451,6 +456,7 @@ impl SettingsSection {
             Self::Terminal => "Terminal",
             Self::Voice => "Voice",
             Self::Agents => "Agents",
+            Self::Skills => "Skills",
             Self::Providers => "Providers",
         }
     }
@@ -867,6 +873,7 @@ pub struct Workspace {
     settings_open: bool,
     settings_section: SettingsSection,
     providers_ui: provider_settings::ProviderState,
+    skills_ui: skill_settings::SkillState,
     settings_return_view: Option<SidebarView>,
     /// Track bounds for the settings background-opacity slider, filled by its
     /// canvas so pointer events map to the current slider width.
@@ -1231,6 +1238,7 @@ impl Workspace {
             settings_open: false,
             settings_section: SettingsSection::default(),
             providers_ui: provider_settings::ProviderState::new(cx),
+            skills_ui: skill_settings::SkillState::new(),
             settings_return_view: None,
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
@@ -1661,6 +1669,7 @@ impl Workspace {
             settings_section: SettingsSection::default(),
             settings_return_view: None,
             providers_ui: provider_settings::ProviderState::new_for_test(cx),
+            skills_ui: skill_settings::SkillState::new_for_test(),
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
