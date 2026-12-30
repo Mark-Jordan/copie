@@ -325,6 +325,8 @@ impl Workspace {
             .as_deref()
             .is_some_and(|dir| Path::new(dir).join(".git").exists());
         let group: &'static str = "sidebar-project-header";
+        // Two points above the session names so the grouping reads first.
+        let label_size = crate::config::sidebar_font_size() + 2.0;
         div()
             .id(("sidebar-project", index))
             .debug_selector(move || format!("sidebar-project-{index}"))
@@ -334,7 +336,7 @@ impl Workspace {
             .mb_1()
             .pl_2()
             .pr_1()
-            .h(px(24.0))
+            .h(px((label_size + 10.0).max(24.0)))
             .flex()
             .items_center()
             .gap_1()
@@ -370,7 +372,7 @@ impl Workspace {
                     .min_w_0()
                     .truncate()
                     .debug_selector(move || format!("sidebar-project-label-{index}"))
-                    .text_size(px(11.0))
+                    .text_size(px(label_size))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     // The focused session's project reads brighter than its
                     // neighbours, so the drawer names where focus lives.
@@ -518,6 +520,7 @@ impl Workspace {
             ),
         };
         let path = checkout.map(|checkout| checkout.path.clone());
+        let label_size = (crate::config::sidebar_font_size() - 1.0).max(8.0);
         div()
             .id(("sidebar-checkout", index))
             .debug_selector(move || format!("sidebar-checkout-{index}"))
@@ -528,12 +531,12 @@ impl Workspace {
             .mb(px(2.0))
             .pl_1()
             .pr_1()
-            .h(px(22.0))
+            .h(px((label_size + 11.0).max(22.0)))
             .flex()
             .items_center()
             .gap_1()
             .rounded_full()
-            .text_size(px(11.0))
+            .text_size(px(label_size))
             .text_color(theme.TEXT_DIM)
             .tooltip(move |_, cx| {
                 cx.new(|_| remotes::HeaderTooltip(tooltip.clone().into()))

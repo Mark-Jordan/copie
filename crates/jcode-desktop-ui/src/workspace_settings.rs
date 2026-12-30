@@ -309,6 +309,7 @@ impl Workspace {
                     .child(crate::i18n::tr("Choose a palette. Changes save automatically.")),
             )
             .child(self.render_transcript_font_size_setting(cx))
+            .child(self.render_sidebar_font_size_setting(cx))
             .child(self.render_theme_preset_list(cx))
             .into_any_element()
     }
@@ -458,6 +459,135 @@ impl Workspace {
                     )
                     .child(increase)
                     .child(reset),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn step_sidebar_font_size(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let current = crate::config::sidebar_font_size();
+        let next = crate::config::normalize_sidebar_font_size(
+            current + direction as f32 * crate::config::SIDEBAR_FONT_SIZE_STEP,
+        );
+        if (next - current).abs() < 0.01 {
+            return;
+        }
+        match crate::config::set_sidebar_font_size(next) {
+            Ok(_) => cx.notify(),
+            Err(error) => eprintln!("failed to persist sidebar font size: {error}"),
+        }
+    }
+
+    fn reset_sidebar_font_size(&mut self, cx: &mut Context<Self>) {
+        let default = crate::config::SIDEBAR_FONT_SIZE_DEFAULT;
+        if (crate::config::sidebar_font_size() - default).abs() < 0.01 {
+            return;
+        }
+        match crate::config::set_sidebar_font_size(default) {
+            Ok(_) => cx.notify(),
+            Err(error) => eprintln!("failed to persist sidebar font size: {error}"),
+        }
+    }
+
+    fn render_sidebar_font_size_setting(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = Theme::global();
+        let size = crate::config::sidebar_font_size();
+        let at_min = size <= crate::config::SIDEBAR_FONT_SIZE_MIN + 0.01;
+        let at_max = size >= crate::config::SIDEBAR_FONT_SIZE_MAX - 0.01;
+        let at_default = (size - crate::config::SIDEBAR_FONT_SIZE_DEFAULT).abs() < 0.01;
+        let step_button = |id: &'static str, label: &'static str, disabled: bool, direction: i32| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .size(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme.HEADER_BG)
+                .text_color(if disabled { theme.TEXT_FAINT } else { theme.TEXT })
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .hover(|el| el.bg(theme.ACCENT_DIM))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.step_sidebar_font_size(direction, cx);
+                            }),
+                        )
+                })
+                .child(label)
+        };
+        div()
+            .id("settings-sidebar-font-size")
+            .debug_selector(|| "settings-sidebar-font-size".into())
+            .flex_none()
+            .px_3()
+            .py_2()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(theme.TOOL_BG)
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(theme.TEXT)
+                    .child(crate::i18n::tr("Sidebar font size")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(step_button(
+                        "settings-sidebar-font-decrease",
+                        "−",
+                        at_min,
+                        -1,
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-sidebar-font-value".into())
+                            .min_w(px(34.0))
+                            .text_center()
+                            .text_color(theme.ACCENT)
+                            .child(crate::config::format_sidebar_font_size(size)),
+                    )
+                    .child(step_button(
+                        "settings-sidebar-font-increase",
+                        "+",
+                        at_max,
+                        1,
+                    ))
+                    .child(
+                        div()
+                            .id("settings-sidebar-font-reset")
+                            .debug_selector(|| "settings-sidebar-font-reset".into())
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(theme.HEADER_BG)
+                            .text_size(px(10.0))
+                            .text_color(if at_default {
+                                theme.TEXT_FAINT
+                            } else {
+                                theme.TEXT
+                            })
+                            .when(!at_default, |el| {
+                                el.cursor_pointer()
+                                    .hover(|el| el.bg(theme.ACCENT_DIM))
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.reset_sidebar_font_size(cx);
+                                        }),
+                                    )
+                            })
+                            .child(crate::i18n::tr("Restore default")),
+                    ),
             )
             .into_any_element()
     }

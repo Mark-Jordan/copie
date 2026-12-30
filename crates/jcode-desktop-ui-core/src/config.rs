@@ -24,6 +24,27 @@ pub fn format_transcript_font_size(size: f32) -> String {
     format!("{:.1}", normalize_transcript_font_size(size))
 }
 
+/// Sidebar session name size in logical pixels. Project titles render two
+/// points larger so the grouping stays distinct at every size.
+pub const SIDEBAR_FONT_SIZE_DEFAULT: f32 = 12.0;
+pub const SIDEBAR_FONT_SIZE_MIN: f32 = 8.0;
+pub const SIDEBAR_FONT_SIZE_MAX: f32 = 20.0;
+pub const SIDEBAR_FONT_SIZE_STEP: f32 = 0.5;
+
+/// Clamp and snap a sidebar font size to the supported half-pixel steps.
+pub fn normalize_sidebar_font_size(size: f32) -> f32 {
+    if !size.is_finite() {
+        return SIDEBAR_FONT_SIZE_DEFAULT;
+    }
+    let clamped = size.clamp(SIDEBAR_FONT_SIZE_MIN, SIDEBAR_FONT_SIZE_MAX);
+    ((clamped * 2.0).round() / 2.0).clamp(SIDEBAR_FONT_SIZE_MIN, SIDEBAR_FONT_SIZE_MAX)
+}
+
+/// Stable display form for the sidebar font row.
+pub fn format_sidebar_font_size(size: f32) -> String {
+    format!("{:.1}", normalize_sidebar_font_size(size))
+}
+
 /// Whole-app background opacity. 1.0 keeps the palette opaque; lower values
 /// let the desktop show through every window's theme surfaces.
 pub const BACKGROUND_OPACITY_DEFAULT: f32 = 1.0;
@@ -284,6 +305,8 @@ impl DesktopConfig {
             .collect();
         self.display.transcript_font_size =
             normalize_transcript_font_size(self.display.transcript_font_size);
+        self.display.sidebar_font_size =
+            normalize_sidebar_font_size(self.display.sidebar_font_size);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.clamp(100, 1_000_000);
         self.terminal.shell = self.terminal.shell.trim().to_string();
         if self.terminal.shell.is_empty() {
@@ -344,6 +367,8 @@ pub struct DisplayConfig {
     /// Transcript body size in logical pixels. Per-session overrides live in
     /// `[workspace] transcript_font_sizes`; this value is the shared default.
     pub transcript_font_size: f32,
+    /// Sidebar session name size in logical pixels.
+    pub sidebar_font_size: f32,
 }
 
 impl Default for DisplayConfig {
@@ -358,6 +383,7 @@ impl Default for DisplayConfig {
             debug_visual: false,
             screenshot_mode: false,
             transcript_font_size: TRANSCRIPT_FONT_SIZE_DEFAULT,
+            sidebar_font_size: SIDEBAR_FONT_SIZE_DEFAULT,
         }
     }
 }
@@ -524,6 +550,15 @@ impl DisplayConfig {
                 }
                 next.transcript_font_size = normalize_transcript_font_size(parsed);
             }
+            "sidebar_font_size" => {
+                let parsed = value.trim().parse::<f32>().map_err(|_| {
+                    crate::i18n::tr("Expected a font size between 8 and 20.").to_string()
+                })?;
+                if !parsed.is_finite() {
+                    return Err(crate::i18n::tr("Expected a font size between 8 and 20.").into());
+                }
+                next.sidebar_font_size = normalize_sidebar_font_size(parsed);
+            }
             _ => {
                 return Err(crate::i18n::tr("Unknown Desktop display setting.").into());
             }
@@ -614,6 +649,18 @@ pub fn transcript_font_size() -> f32 {
 pub fn set_transcript_font_size(size: f32) -> Result<f32, String> {
     let size = normalize_transcript_font_size(size);
     set_display("transcript_font_size", &format_transcript_font_size(size))?;
+    Ok(size)
+}
+
+/// Live sidebar font size.
+pub fn sidebar_font_size() -> f32 {
+    normalize_sidebar_font_size(display().sidebar_font_size)
+}
+
+/// Persist the sidebar font size and publish it immediately.
+pub fn set_sidebar_font_size(size: f32) -> Result<f32, String> {
+    let size = normalize_sidebar_font_size(size);
+    set_display("sidebar_font_size", &format_sidebar_font_size(size))?;
     Ok(size)
 }
 
@@ -1409,6 +1456,31 @@ mod tests {
             super::TRANSCRIPT_FONT_SIZE_MAX
         );
         assert!(defaults.with_setting("transcript_font_size", "wide").is_err());
+    }
+
+    #[test]
+    fn sidebar_font_size_defaults_clamps_and_validates() {
+        let defaults = super::DisplayConfig::default();
+        assert_eq!(
+            defaults.sidebar_font_size,
+            super::SIDEBAR_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(defaults.value("sidebar_font_size").as_deref(), Some("12.0"));
+        assert_eq!(super::normalize_sidebar_font_size(1.0), 8.0);
+        assert_eq!(super::normalize_sidebar_font_size(99.0), 20.0);
+        assert_eq!(super::normalize_sidebar_font_size(12.26), 12.5);
+        assert_eq!(
+            super::normalize_sidebar_font_size(f32::NAN),
+            super::SIDEBAR_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(
+            defaults
+                .with_setting("sidebar_font_size", "14.5")
+                .unwrap()
+                .sidebar_font_size,
+            14.5
+        );
+        assert!(defaults.with_setting("sidebar_font_size", "big").is_err());
     }
 
     #[test]

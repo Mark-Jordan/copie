@@ -284,6 +284,10 @@ mod panel_surface_tests;
 mod hover_scroll_tests;
 
 #[cfg(test)]
+#[path = "sidebar_font_tests.rs"]
+mod sidebar_font_tests;
+
+#[cfg(test)]
 #[path = "focus_follow_tests.rs"]
 mod focus_follow_tests;
 #[path = "workspace_pull.rs"]
@@ -6558,6 +6562,7 @@ impl Workspace {
         let folders = self.layout_mode == crate::config::LayoutMode::FolderTabs;
         let folder_frame = self.folder_frame.clone();
         let workspace = cx.entity();
+        let sidebar_font_size = crate::config::sidebar_font_size();
         let mut list = div()
             .id("sidebar-session-list")
             .debug_selector(|| "sidebar-session-list".into())
@@ -6659,7 +6664,7 @@ impl Workspace {
                                         .ml(px(if checkout_rows[row.project] { 30.0 } else { 20.0 }))
                                         .mt(px(2.0))
                                         .mb(px(2.0))
-                                        .text_size(px(9.0))
+                                        .text_size(px((sidebar_font_size - 3.0).max(8.0)))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(Theme::global().TEXT_FAINT)
                                         .child(section),
@@ -6778,9 +6783,15 @@ impl Workspace {
                                     None => agents,
                                 }
                             };
-                            let row_height = if is_child { 16.0 } else { 18.0 };
-                            let title_size = if is_child { 11.0 } else { 12.0 };
-                            let icon_size = if is_child { 11.0 } else { 12.0 };
+                            let title_size = if is_child {
+                                sidebar_font_size - 1.0
+                            } else {
+                                sidebar_font_size
+                            };
+                            let row_height = title_size * 1.5;
+                            let icon_size = title_size;
+                            // Secondary lines stay three points under the name.
+                            let detail_size = (sidebar_font_size - 3.0).max(8.0);
                             let icon_width = if is_child { 13.0 } else { 16.0 };
                             let details_indent = if is_child { 16.0 } else { 20.0 };
                             let child_margin = if under_checkout { 30.0 } else { 22.0 }
@@ -7077,7 +7088,7 @@ impl Workspace {
                                                 .items_center()
                                                 .gap_2()
                                                 .min_w_0()
-                                                .text_size(px(9.0))
+                                                .text_size(px(detail_size))
                                                 .text_color(Theme::global().TEXT_DIM)
                                                 .when_some(child_status, |line, status| {
                                                     line.child(
@@ -7152,6 +7163,41 @@ impl Workspace {
             .debug_selector(|| "sidebar".into())
             .on_mouse_move(cx.listener(|this, event, _, _| this.move_sidebar_gesture(event)))
             .relative()
+            // Ctrl+wheel over the sidebar resizes its text. Capture phase, so
+            // the scroll containers underneath keep their own wheel handling.
+            .child({
+                let sidebar = cx.entity();
+                gpui::canvas(
+                    |bounds, window, _| {
+                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                    },
+                    move |_, hitbox, window, _| {
+                        window.on_mouse_event(
+                            move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                                if phase != gpui::DispatchPhase::Capture
+                                    || !event.modifiers.control
+                                    || !hitbox.should_handle_scroll(window)
+                                {
+                                    return;
+                                }
+                                let delta = f32::from(
+                                    event.delta.pixel_delta(window.line_height()).y,
+                                );
+                                if delta == 0.0 {
+                                    return;
+                                }
+                                let direction = if delta > 0.0 { 1 } else { -1 };
+                                sidebar.update(cx, |this, cx| {
+                                    this.step_sidebar_font_size(direction, cx);
+                                });
+                                cx.stop_propagation();
+                            },
+                        );
+                    },
+                )
+                .absolute()
+                .size_full()
+            })
             .when(!folders, |el| el.bg(Theme::global().HEADER_BG))
             // Folder mode leaves this transparent: the native path owns its tab.
             // The selected tab's sheet is painted here, inside the sidebar's
