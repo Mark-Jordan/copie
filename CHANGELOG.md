@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- New **Liquid Glass / 液态玻璃** theme: a light, cool-tinted glass palette where the sidebar, panels, settings dialog, buttons, inputs, chat options and code blocks all use translucent tinted surfaces over the compositor-blurred window instead of opaque white blocks, with readable ink and tinted inline code, quotes, selections and diffs. Blur stays on the window background; inner controls only layer tint.
+
 - Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle`, the jiti loader and the 2.2 MB photon-node image resizer instead of the whole 153 MB npm package.
 - Release builds are smaller: the desktop binary is linked with thin LTO, one codegen unit per crate and stripped symbols (no panic-abort), and packages are compressed with deflate level 9 and `gzip -9`.
 

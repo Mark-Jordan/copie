@@ -85,6 +85,17 @@ impl Theme {
         paper
     }
 
+    /// Large glass overlays (settings, dialogs) keep more of the glass tint
+    /// than a floating popover so ink underneath stays quiet while the surface
+    /// remains translucent. Opaque palettes are unchanged.
+    pub fn overlay_background(&self) -> Rgba {
+        let mut color = self.PANEL_BG;
+        if color.a < 1.0 {
+            color.a = color.a.max(0.86);
+        }
+        color
+    }
+
     /// A light wash of the CLI prompt-number rainbow in reverse hue order.
     /// Newest prompts start violet and older prompts move toward red, retaining
     /// the exponential fade back into the palette's card paper rather than gray.
@@ -453,10 +464,11 @@ pub enum ThemePreset {
     DarkNeutral,
     PureBlack,
     Glass,
+    LiquidGlass,
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::WarmNeutral,
         Self::WarmStudio,
         Self::NeutralDark,
@@ -475,6 +487,7 @@ impl ThemePreset {
         Self::DarkNeutral,
         Self::PureBlack,
         Self::Glass,
+        Self::LiquidGlass,
     ];
     pub const fn id(self) -> &'static str {
         match self {
@@ -496,6 +509,7 @@ impl ThemePreset {
             Self::DarkNeutral => "dark-neutral",
             Self::PureBlack => "pure-black",
             Self::Glass => "glass",
+            Self::LiquidGlass => "liquid-glass",
         }
     }
     pub const fn label(self) -> &'static str {
@@ -518,6 +532,7 @@ impl ThemePreset {
             Self::DarkNeutral => "Dark Neutral",
             Self::PureBlack => "Pure Black",
             Self::Glass => "Glass",
+            Self::LiquidGlass => "Liquid Glass",
         }
     }
     const fn index(self) -> usize {
@@ -540,6 +555,7 @@ impl ThemePreset {
             Self::DarkNeutral => 15,
             Self::PureBlack => 16,
             Self::Glass => 17,
+            Self::LiquidGlass => 18,
         }
     }
     pub fn from_id(value: &str) -> Self {
@@ -804,6 +820,7 @@ fn raw_themes() -> [Theme; ThemePreset::ALL.len()] {
         palettes::dark_neutral(),
         palettes::pure_black(),
         palettes::glass(),
+        palettes::liquid_glass(),
     ]
     .map(|mut theme| {
         palettes::apply_code_colors(&mut theme);
@@ -1238,7 +1255,11 @@ mod tests {
     /// stack roles over the canvas, and the canvas over the blurred wallpaper.
     /// Measure against a white wallpaper, the worst case for light text.
     fn painted(theme: &Theme, role: Rgba) -> Rgba {
-        let canvas = over(theme.BG, rgb_c(0xffffff));
+        painted_over(theme, role, rgb_c(0xffffff))
+    }
+
+    fn painted_over(theme: &Theme, role: Rgba, wallpaper: Rgba) -> Rgba {
+        let canvas = over(theme.BG, wallpaper);
         if role == theme.BG {
             canvas
         } else if role == theme.PANEL_BG || role == theme.HEADER_BG {
@@ -1433,12 +1454,16 @@ mod tests {
     }
 
     #[test]
-    fn glass_is_the_only_translucent_palette_and_keeps_text_readable() {
+    fn glass_is_the_only_dark_translucent_palette_and_keeps_text_readable() {
         let preset = ThemePreset::Glass;
         assert_eq!(ThemePreset::from_id("glass"), preset);
         assert_eq!(preset.label(), "Glass");
         for (other, theme) in ThemePreset::ALL.into_iter().zip(raw_themes()) {
-            assert_eq!(theme.is_translucent(), other == preset, "{other:?}");
+            assert_eq!(
+                theme.is_translucent(),
+                matches!(other, ThemePreset::Glass | ThemePreset::LiquidGlass),
+                "{other:?}"
+            );
         }
         let theme = &raw_themes()[preset.index()];
         assert!(theme.BG.a < 0.75 && theme.PANEL_BG.a < 1.0);
@@ -1462,6 +1487,86 @@ mod tests {
             );
         }
         assert!(contrast(theme.HEADING, theme.USER_BG) >= 7.0);
+    }
+
+    #[test]
+    fn liquid_glass_uses_one_translucent_light_glass_base_for_every_surface() {
+        let preset = ThemePreset::LiquidGlass;
+        assert_eq!(ThemePreset::from_id("liquid-glass"), preset);
+        assert_eq!(preset.label(), "Liquid Glass");
+        let theme = &raw_themes()[preset.index()];
+        assert!(theme.is_translucent());
+        assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");
+        // Every surface role is a translucent tint, never an opaque white or
+        // black hard block.
+        for role in [
+            theme.BG,
+            theme.PANEL_BG,
+            theme.HEADER_BG,
+            theme.USER_BG,
+            theme.TOOL_BG,
+            theme.CODE_BG,
+            theme.CODE_HEADER_BG,
+            theme.INLINE_CODE_BG,
+            theme.INPUT_BG,
+            theme.QUOTE_BG,
+            theme.SELECTION,
+        ] {
+            assert!(role.a < 1.0, "opaque surface {role:?}");
+        }
+        for role in [
+            theme.PANEL_BG,
+            theme.HEADER_BG,
+            theme.USER_BG,
+            theme.CODE_BG,
+            theme.CODE_HEADER_BG,
+            theme.INLINE_CODE_BG,
+            theme.INPUT_BG,
+        ] {
+            assert!(
+                !(role.r > 0.999 && role.g > 0.999 && role.b > 0.999),
+                "pure white surface {role:?}"
+            );
+            assert!(
+                !(role.r < 0.001 && role.g < 0.001 && role.b < 0.001),
+                "pure black surface {role:?}"
+            );
+        }
+        for age in [0, 1, 6, 40, usize::MAX] {
+            assert_eq!(theme.prompt_background(age).a, 1.0);
+        }
+        // Light glass keeps dark ink readable over both a bright wallpaper and
+        // a dark one, since the compositor blur can show either.
+        for wallpaper in [rgb_c(0xffffff), rgb_c(0x000000)] {
+            for role in [
+                theme.PANEL_BG,
+                theme.HEADER_BG,
+                theme.INPUT_BG,
+                theme.CODE_BG,
+                theme.INLINE_CODE_BG,
+                theme.TOOL_BG,
+            ] {
+                let painted = painted_over(theme, role, wallpaper);
+                assert!(
+                    contrast(theme.TEXT, painted) >= 4.5,
+                    "{role:?} contrast {}",
+                    contrast(theme.TEXT, painted)
+                );
+                assert!(
+                    contrast(theme.TEXT_DIM, painted) >= 4.5,
+                    "{role:?} dim contrast {}",
+                    contrast(theme.TEXT_DIM, painted)
+                );
+            }
+        }
+        assert!(contrast(theme.HEADING, theme.USER_BG) >= 7.0);
+        assert!(contrast(theme.CODE_TEXT, theme.CODE_BG) >= 4.5);
+        let overlay = theme.overlay_background();
+        assert!(overlay.a > theme.PANEL_BG.a && overlay.a < 1.0);
+        assert_eq!(
+            (overlay.r, overlay.g, overlay.b),
+            (theme.PANEL_BG.r, theme.PANEL_BG.g, theme.PANEL_BG.b)
+        );
     }
 
     #[test]

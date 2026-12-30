@@ -516,3 +516,75 @@ pub(super) fn glass() -> Theme {
     theme.CURSOR = theme.HEADING;
     theme
 }
+
+/// Liquid Glass: a light, cool-tinted glass base where every surface is a
+/// translucent wash of the same tint instead of opaque white paper. The window
+/// compositor blurs the desktop behind the translucent canvas; panels, controls
+/// and code blocks only add tinted alpha layers (no per-element blur) so the
+/// stack stays cheap and the hierarchy comes from tint strength, not hard white.
+pub(super) fn liquid_glass() -> Theme {
+    let mut theme = Palette {
+        bg: 0xeaf2fa,
+        panel: 0xf3f8fe,
+        raised: 0xd6e5f5,
+        border: 0x46698c,
+        text: 0x1c2733,
+        muted: 0x41526a,
+        accent: 0x2f5c86,
+        secondary: 0x35695b,
+        keyword: 0x2463c4,
+        string: 0x306844,
+        number: 0x805518,
+        error: 0xa33636,
+        ok: 0x2c6642,
+        warn: 0x7a5317,
+    }
+    .theme();
+    theme.BG = rgba_c(0xeaf2fab8);
+    theme.CANVAS_DOT = rgba_c(0x1c273312);
+    theme.PANEL_BG = rgba_c(0xf3f8fed6);
+    theme.HEADER_BG = rgba_c(0xdce8f5cc);
+    theme.PANEL_BORDER = rgba_c(0x46698c38);
+    theme.PANEL_BORDER_FOCUS = rgba_c(0x2f5c868c);
+    theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
+    theme.TEXT = rgb_c(0x18222d);
+    theme.TEXT_DIM = rgb_c(0x35475e);
+    theme.TEXT_FAINT = rgb_c(0x41536a);
+    theme.TEXT_USER = rgb_c(0x14202c);
+    theme.REASONING = theme.TEXT_DIM;
+    theme.ACCENT = rgb_c(0x2f5c86);
+    theme.ACCENT_DIM = rgba_c(0x2f5c861f);
+    theme.ACCENT_MUTED = rgb_c(0x35577a);
+    theme.USER_ACCENT = rgb_c(0x2f5c86);
+    theme.AI_ACCENT = rgb_c(0x35695b);
+    theme.USER_BG = rgba_c(0xe7f0fab8);
+    theme.PROMPT_TINT_STRENGTH = 0.04;
+    theme.TOOL_BG = rgba_c(0xd6e5f58c);
+    theme.TOOL_TEXT = rgb_c(0x2f4056);
+    theme.TOOL_BORDER = rgba_c(0x46698c2e);
+    theme.REASONING_BG = rgba_c(0x46698c12);
+    theme.ERROR_BG = rgba_c(0xa336361f);
+    theme.CODE_BG = rgba_c(0xe6f0facc);
+    theme.CODE_BORDER = rgba_c(0x46698c2e);
+    theme.CODE_HEADER_BG = rgba_c(0xd4e4f4a6);
+    theme.CODE_GUTTER = rgb_c(0x41536a);
+    theme.INLINE_CODE_BG = rgba_c(0xcbddf0a6);
+    theme.QUOTE_BG = rgba_c(0x46698c14);
+    theme.TABLE_STRIPE = rgba_c(0x46698c0f);
+    theme.INPUT_BG = rgba_c(0xeef5fdb3);
+    theme.INPUT_BORDER = rgba_c(0x2f5c8652);
+    theme.CURSOR = theme.TEXT;
+    theme.HEADING = theme.TEXT;
+    theme.LINK = rgb_c(0x235e92);
+    theme.SELECTION = rgba_c(0x3a7fd066);
+    theme.OK = rgb_c(0x2c6642);
+    theme.WARN = rgb_c(0x7a5317);
+    theme.ERROR = rgb_c(0xa33636);
+    theme.MINIMAP_TRACK = rgba_c(0x1c27330f);
+    theme.MINIMAP_TRACK_ACTIVE = rgba_c(0x1c27331f);
+    theme.MINIMAP_VIEWPORT = rgba_c(0x2f5c8666);
+    theme.MINIMAP_PANEL = rgb_c(0x7c93ad);
+    theme.MINIMAP_PANEL_BUSY = rgb_c(0x2f5c86);
+    theme.MINIMAP_BG = rgba_c(0xe4eef9d9);
+    theme
+}

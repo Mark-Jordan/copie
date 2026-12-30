@@ -184,7 +184,7 @@ impl Workspace {
                     .rounded_xl()
                     .border_1()
                     .border_color(theme.PANEL_BORDER_FOCUS)
-                    .bg(theme.popover_background())
+                    .bg(theme.overlay_background())
                     .shadow_lg()
                     .flex()
                     .flex_col()
