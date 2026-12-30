@@ -514,18 +514,12 @@ pub fn append_audit_line(file: &str, entry: &Value, max_bytes: u64, max_lines: u
 /// Record a test-integrity decision (rejection, suspicious change, or a
 /// high-risk verification outcome) for later review.
 pub fn audit_test_integrity(entry: &Value) {
-    append_audit_line("test_integrity.jsonl", entry, 1_000_000, 2_000);
+    audit_test_integrity_in(&state_dir().join("audit"), entry);
 }
 
-/// The same audit entry written under a chosen state directory (tests).
-pub fn audit_test_integrity_at(state: &Path, entry: &Value) {
-    append_audit_line_at(
-        &state.join("audit"),
-        "test_integrity.jsonl",
-        entry,
-        1_000_000,
-        2_000,
-    );
+/// The same audit entry written under a chosen audit directory.
+pub fn audit_test_integrity_in(directory: &Path, entry: &Value) {
+    append_audit_line_at(directory, "test_integrity.jsonl", entry, 1_000_000, 2_000);
 }
 
 /// How a message should be delivered after policy checks.

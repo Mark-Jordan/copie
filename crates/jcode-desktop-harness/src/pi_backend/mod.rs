@@ -9,6 +9,7 @@ mod grants;
 mod launch;
 mod messages;
 mod projects;
+mod prompts;
 mod questions;
 mod rpc;
 mod sessions;
@@ -113,14 +114,21 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
             (subagents::disabled_control(), None)
         }
     };
-    let context = BridgeContext {
-        workers: workers.clone(),
+    let context = BridgeContext::new(
+        workers.clone(),
         watched,
-        updates: updates.clone(),
-        subagents: Arc::new(SubagentStore::default()),
+        updates.clone(),
+        Arc::new(SubagentStore::default()),
         control,
-        starting: Arc::new(Mutex::new(HashSet::new())),
-    };
+        Arc::new(Mutex::new(HashSet::new())),
+    );
+    // Background wake can be switched off in `[agents]`; the delivery policy
+    // reads the same switch the extension uses for its tool matrix.
+    context
+        .policy
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .set_background_wake(subagents::config().background_wake);
     let control_server: Option<ControlServer> = listener
         .map(|listener| subagents::serve_control(listener, context.clone()));
 
@@ -167,6 +175,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
             Command::Watch { session_id } => {
                 lock_watched(&context.watched).insert(session_id.clone());
                 if route(&workers, &session_id, PiSessionCommand::Watch) {
+                    flush_pending(&context, &session_id);
                     continue;
                 }
                 spawn_resume(context.clone(), session_id);
@@ -175,12 +184,32 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 lock_watched(&context.watched).remove(&session_id);
                 unwatch_session(&workers, &session_id);
             }
+            Command::RelocatePersonal {
+                working_dir,
+                request_id,
+            } => {
+                let context = context.clone();
+                let updates = updates.clone();
+                let _ = std::thread::Builder::new()
+                    .name("pi-relocate-personal".into())
+                    .spawn(move || {
+                        if let Err(reason) = relocate_personal(&context, &working_dir) {
+                            let _ = updates.send(Update::CommandFailed {
+                                session_id: request_id.unwrap_or_else(|| "personal".into()),
+                                reason,
+                            });
+                        }
+                    });
+            }
             Command::Send {
                 session_id,
                 client_id,
                 content,
                 images,
             } => {
+                // Anything queued while the session was idle lands before the
+                // person's next message, so a report is never missed.
+                flush_pending(&context, &session_id);
                 let command = PiSessionCommand::Send {
                     client_id: client_id.clone(),
                     content,
@@ -411,6 +440,119 @@ fn unwatch_session(workers: &SharedWorkers, session_id: &str) {
     let _ = lock_workers(workers).contains_key(session_id);
 }
 
+/// Deliver reports queued for an idle session when it is opened or messaged.
+fn flush_pending(ctx: &BridgeContext, session_id: &str) {
+    for content in ctx.subagents.take_pending(session_id) {
+        if subagents::inject_to_worker(ctx, session_id, content, InjectMode::FollowUp, true)
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+/// Fork the Personal Agent into `working_dir`. The old session stays on disk as
+/// history; project-lead ownership and queued reports move to the new id.
+fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, String> {
+    let target = PathBuf::from(working_dir.trim());
+    if !target.is_dir() {
+        return Err(format!(
+            "working directory does not exist: {}",
+            target.display()
+        ));
+    }
+    let canonical = std::fs::canonicalize(&target).unwrap_or(target);
+    let previous = projects::load_personal_at(&ctx.personal_dir)
+        .ok_or_else(|| "the Personal Agent session is not registered".to_string())?;
+    let previous_cwd = PathBuf::from(&previous.cwd);
+    let previous_cwd = std::fs::canonicalize(&previous_cwd).unwrap_or(previous_cwd);
+    if canonical == previous_cwd {
+        return Ok(json!({"relocated": false, "session_id": previous.session_id}));
+    }
+    let old_session_file = previous
+        .session_file
+        .clone()
+        .or_else(|| {
+            sessions::find_session(&previous.session_id)
+                .map(|meta| meta.path.to_string_lossy().into_owned())
+        })
+        .ok_or_else(|| "the previous Personal session file was not found".to_string())?;
+    let launch = PiLaunch::resolve()?;
+    let extensions = subagents::ensure_extensions()?;
+    let session_token = ctx.control.issue_token();
+    let env = subagents::AgentEnv {
+        role: "personal".into(),
+        ..Default::default()
+    };
+    let mut options = subagents::base_options(ctx, None, &env, &session_token);
+    options.extensions = extensions;
+    options.fork = Some(PathBuf::from(&old_session_file));
+    let rpc = PiRpc::spawn_with(&launch, &canonical, None, &options)?;
+    let state = match fetch_state(&rpc) {
+        Ok(state) => state,
+        Err(error) => {
+            rpc.shutdown();
+            ctx.control.revoke_token(&session_token);
+            return Err(error);
+        }
+    };
+    let Some(new_id) = state.get("sessionId").and_then(Value::as_str).map(str::to_string) else {
+        rpc.shutdown();
+        ctx.control.revoke_token(&session_token);
+        return Err("pi did not report a new Personal session id".into());
+    };
+    ctx.control.bind_token(&session_token, &new_id);
+    let session_file = state
+        .get("sessionFile")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let _ = rpc.request_default(json!({"type": "set_session_name", "name": "Personal Agent"}));
+    // Stop the old worker: its session file stays as history, never rewritten.
+    if let Some(worker) = lock_workers(&ctx.workers).remove(&previous.session_id) {
+        let _ = worker.send(PiSessionCommand::Stop);
+    }
+    ctx.control.revoke_session(&previous.session_id);
+    // Control ownership moves; the sidebar grouping does not change.
+    ctx.subagents
+        .reparent_children(&previous.session_id, &new_id);
+    ctx.subagents.move_pending(&previous.session_id, &new_id);
+    let mut record = previous.clone();
+    record.previous_session_ids.push(previous.session_id.clone());
+    record.session_id = new_id.clone();
+    record.session_file = session_file;
+    record.cwd = canonical.to_string_lossy().into_owned();
+    record.updated_at_ms = subagents::now_ms();
+    projects::save_personal_at(&ctx.personal_dir, &record)?;
+    if let Some(mut old_record) = ctx.subagents.get(&previous.session_id) {
+        old_record.role = None;
+        old_record.label = "Personal Agent (previous)".into();
+        old_record.updated_at_ms = subagents::now_ms();
+        ctx.subagents.put(old_record);
+    }
+    let (tx, rx) = channel();
+    let ctx_thread = ctx.clone();
+    let worker_id = new_id.clone();
+    std::thread::Builder::new()
+        .name(format!("pi-session-{new_id}"))
+        .spawn(move || {
+            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
+        })
+        .map_err(|error| format!("could not start session worker: {error}"))?;
+    lock_workers(&ctx.workers).insert(new_id.clone(), tx);
+    let session = sessions::find_session(&new_id)
+        .map(|meta| meta.info("idle"))
+        .ok_or_else(|| "the new Personal session was not found on disk".to_string())?;
+    let _ = ctx.updates.send(Update::PersonalRelocated {
+        session,
+        previous_session_id: previous.session_id.clone(),
+    });
+    Ok(json!({
+        "relocated": true,
+        "session_id": new_id,
+        "previous_session_id": previous.session_id,
+    }))
+}
+
 fn default_cwd() -> PathBuf {
     if let Ok(cwd) = std::env::current_dir()
         && cwd.is_dir()
@@ -454,7 +596,12 @@ fn spawn_create(
                 .filter(|path| path.is_dir())
                 .unwrap_or_else(default_cwd);
             let session_token = context.control.issue_token();
-            let options = subagents::base_options(&context, None, &session_token);
+            let options = subagents::base_options(
+                &context,
+                None,
+                &subagents::AgentEnv::default(),
+                &session_token,
+            );
             let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
                 Ok(rpc) => rpc,
                 Err(error) => {
@@ -563,6 +710,9 @@ struct WorkerState {
     session_id: String,
     updates: UpdateSender,
     subagent: Option<SubagentBinding>,
+    ctx: BridgeContext,
+    /// When the current turn started, to avoid reporting the same turn twice.
+    turn_started_at_ms: i64,
     last_assistant: String,
     last_error: Option<String>,
     /// An assistant error message that pi reported before deciding whether to
@@ -589,6 +739,7 @@ impl WorkerState {
         session_id: String,
         updates: UpdateSender,
         subagent: Option<SubagentBinding>,
+        ctx: BridgeContext,
     ) -> Self {
         let override_window = jcode_desktop_model::context_settings::load_at(
             &jcode_desktop_model::providers::agent_dir(),
@@ -599,6 +750,8 @@ impl WorkerState {
             session_id,
             updates,
             subagent,
+            ctx,
+            turn_started_at_ms: 0,
             last_assistant: String::new(),
             last_error: None,
             pending_error: None,
@@ -787,6 +940,7 @@ impl WorkerState {
                 match request_prompt(rpc, prompt, "steer") {
                     Ok(_) => {
                         self.run_trigger = RunTrigger::Resume;
+                        self.turn_started_at_ms = subagents::now_ms();
                         self.emit(ApiEvent::MessageAccepted {
                             session_id: self.session_id.clone(),
                         });
@@ -819,6 +973,7 @@ impl WorkerState {
                 match request_prompt(rpc, prompt, behavior) {
                     Ok(_) => {
                         self.run_trigger = trigger;
+                        self.turn_started_at_ms = subagents::now_ms();
                         if display {
                             self.emit(ApiEvent::PeerUserMessage {
                                 session_id: self.session_id.clone(),
@@ -1280,17 +1435,43 @@ impl WorkerState {
                     };
                     let output = self.last_assistant.clone();
                     binding.set_status(status, Some(output.clone()));
-                    if self.run_trigger == RunTrigger::Task {
-                        let detail = if let Some(error) = &self.last_error {
-                            error.clone()
-                        } else if output.trim().is_empty() {
-                            tr("(no output)").to_string()
-                        } else {
-                            output
-                        };
+                    let detail = if let Some(error) = &self.last_error {
+                        error.clone()
+                    } else if output.trim().is_empty() {
+                        tr("(no output)").to_string()
+                    } else {
+                        output
+                    };
+                    // A Project Lead reports every turn to Personal; an
+                    // explicit `result` report from the same turn wins.
+                    let caller = subagents::resolve_caller(&binding.ctx, &self.session_id);
+                    let explicit = binding
+                        .ctx
+                        .explicit_results
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .get(&self.session_id)
+                        .copied()
+                        .unwrap_or(0);
+                    let already_reported =
+                        explicit > 0 && explicit >= self.turn_started_at_ms;
+                    if (self.run_trigger == RunTrigger::Task || caller.role == "project")
+                        && !already_reported
+                    {
                         binding.deliver_report(status, &detail);
                     }
+                    if caller.role == "project" {
+                        subagents::on_project_settled(
+                            &binding.ctx,
+                            &self.session_id,
+                            status,
+                            &detail,
+                        );
+                    }
                 }
+                // Personal settling is the checkpoint for questions it still
+                // owes a decision on.
+                subagents::remind_personal_questions(&self.ctx, &self.session_id);
                 self.run_trigger = RunTrigger::Resume;
             }
             "auto_retry_start" => {
@@ -1615,7 +1796,12 @@ fn session_worker(
     subagent: Option<SubagentBinding>,
 ) {
     let updates = context.updates.clone();
-    let mut state = WorkerState::new(session_id.to_string(), updates.clone(), subagent);
+    let mut state = WorkerState::new(
+        session_id.to_string(),
+        updates.clone(),
+        subagent,
+        context.clone(),
+    );
     let initial_state = match initial {
         Some(state) => state,
         None => match fetch_state(&rpc) {
@@ -1665,18 +1851,7 @@ fn session_worker(
         });
     }
     state.emit_status(if state.streaming { "generating" } else { "idle" });
-    for content in context.subagents.take_pending(session_id) {
-        state.handle_command(
-            PiSessionCommand::Inject {
-                content,
-                mode: InjectMode::FollowUp,
-                display: true,
-                reply: None,
-                trigger: RunTrigger::ParentMessage,
-            },
-            &rpc,
-        );
-    }
+    flush_pending(&context, session_id);
 
     let mut detached = false;
     let (heartbeat, inactivity) = worker_timing();
@@ -1784,15 +1959,7 @@ mod tests {
     }
 
     fn subagent_test_context(directory: &std::path::Path) -> BridgeContext {
-        let updates = crate::harness::test_update_sender();
-        BridgeContext {
-            workers: Arc::new(Mutex::new(HashMap::new())),
-            watched: Arc::new(Mutex::new(HashSet::new())),
-            updates,
-            subagents: Arc::new(SubagentStore::with_directory(directory.to_path_buf())),
-            control: subagents::disabled_control(),
-            starting: Arc::new(Mutex::new(HashSet::new())),
-        }
+        subagents::test_context_with(directory)
     }
 
     #[test]
@@ -1811,6 +1978,7 @@ mod tests {
             updated_at_ms: 1,
             swarm_id: None,
             task_id: None,
+            ..Default::default()
         });
         let (parent_tx, parent_rx) = channel();
         lock_workers(&ctx.workers).insert("parent-a".into(), parent_tx);
@@ -1821,8 +1989,14 @@ mod tests {
             workers: ctx.workers.clone(),
             updates: ctx.updates.clone(),
             store: ctx.subagents.clone(),
+            ctx: ctx.clone(),
         };
-        let mut state = WorkerState::new("child".into(), ctx.updates.clone(), Some(binding));
+        let mut state = WorkerState::new(
+            "child".into(),
+            ctx.updates.clone(),
+            Some(binding),
+            ctx.clone(),
+        );
         state.last_assistant = format!("HEAD{}TAIL", "x".repeat(5000));
         state.run_trigger = RunTrigger::ParentMessage;
         state.handle_event(json!({"type": "agent_settled"}));
@@ -2296,7 +2470,16 @@ mod tests {
 
     fn worker_for_test() -> (WorkerState, UpdateSender) {
         let updates = crate::harness::test_update_sender();
-        (WorkerState::new("retry-test".into(), updates.clone(), None), updates)
+        let directory = std::env::temp_dir().join(format!(
+            "copie-worker-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let ctx = subagents::test_context_with(&directory);
+        (
+            WorkerState::new("retry-test".into(), updates.clone(), None, ctx),
+            updates,
+        )
     }
 
     fn assistant_error(message: &str) -> Value {

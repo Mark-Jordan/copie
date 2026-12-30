@@ -6,6 +6,9 @@
 //! sidebar and can be opened, resumed, and messaged like any other session.
 
 use super::rpc::PiSpawnOptions;
+use super::{
+    grants, messages, projects, prompts, questions,
+};
 use super::*;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -32,18 +35,51 @@ Communicate with the parent session instead of asking the user directly.";
 const MAX_LABEL_CHARS: usize = 60;
 const MAX_OUTPUT_CHARS: usize = 12_000;
 const MAX_REPORT_CHARS: usize = 4_000;
-const MAX_CHILDREN_PER_PARENT: usize = 4;
-const MAX_CHILDREN_GLOBAL: usize = 6;
+/// Active project leads one Personal Agent may run at once.
+const MAX_PROJECTS_PER_PERSONAL: usize = 8;
+/// Default active workers per Project Lead (configurable 1..=4).
+const DEFAULT_PROJECT_WORKERS: usize = 3;
+/// Hard cap on active workers per Project Lead.
+const MAX_PROJECT_WORKERS: usize = 4;
+/// Global cap on active workers across every project.
+const MAX_WORKERS_GLOBAL: usize = 12;
 const SWARM_MAX_TASKS: usize = 4;
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const ABORT_CONVERGE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Built-in pi agent switches, read from the same config file as Desktop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentsConfig {
     pub subagents: bool,
     pub swarm: bool,
+    /// Personal Agent enabled (default on).
+    pub personal: bool,
+    /// Self-wake an idle parent for terminal/question messages.
+    pub background_wake: bool,
+    /// Active workers per Project Lead, clamped to 1..=4.
+    pub project_workers: u32,
+    /// Context percentage at which copie triggers compaction.
+    pub compact_percent: u32,
+    /// Clarify rounds allowed per question.
+    pub clarify_rounds: u32,
+    /// Minutes before a waiting question is treated as timed out.
+    pub clarify_timeout_min: u32,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            subagents: false,
+            swarm: false,
+            personal: true,
+            background_wake: true,
+            project_workers: DEFAULT_PROJECT_WORKERS as u32,
+            compact_percent: 80,
+            clarify_rounds: questions::CLARIFY_ROUND_MAX,
+            clarify_timeout_min: 30,
+        }
+    }
 }
 
 pub(super) fn config_path() -> PathBuf {
@@ -84,9 +120,34 @@ fn config_at(path: &Path) -> AgentsConfig {
             .and_then(toml::Value::as_bool)
             .unwrap_or(false)
     };
+    let number = |key: &str, default: u32| {
+        table
+            .get(key)
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(default)
+    };
+    let default = AgentsConfig::default();
+    let has = |key: &str| table.get(key).is_some();
     AgentsConfig {
         subagents: flag("subagents"),
         swarm: flag("swarm"),
+        personal: if has("personal") {
+            flag("personal")
+        } else {
+            default.personal
+        },
+        background_wake: if has("background_wake") {
+            flag("background_wake")
+        } else {
+            default.background_wake
+        },
+        project_workers: number("project_workers", default.project_workers)
+            .clamp(1, MAX_PROJECT_WORKERS as u32),
+        compact_percent: number("compact_percent", default.compact_percent).clamp(30, 95),
+        clarify_rounds: number("clarify_rounds", default.clarify_rounds)
+            .clamp(1, questions::CLARIFY_ROUND_MAX),
+        clarify_timeout_min: number("clarify_timeout_min", default.clarify_timeout_min),
     }
 }
 
@@ -156,7 +217,8 @@ pub struct SubagentRecord {
     pub parent_session_id: String,
     pub label: String,
     pub task: String,
-    /// `running`, `idle`, `blocked`, `done`, `error`, `aborted`, `stopped`, or `crashed`.
+    /// `running`, `idle`, `blocked`, `waiting_agent`, `waiting_user`, `done`,
+    /// `error`, `aborted`, `stopped`, or `crashed`.
     pub status: String,
     pub last_output: String,
     pub session_file: Option<String>,
@@ -166,6 +228,20 @@ pub struct SubagentRecord {
     pub swarm_id: Option<String>,
     /// The board task id for this worker.
     pub task_id: Option<String>,
+    /// `personal`, `project`, or `worker`; `None` is a legacy worker record.
+    pub role: Option<String>,
+    pub project_id: Option<String>,
+    /// `dev`, `verify`, `review`, `research`, `docs`, or `general`.
+    pub worker_function: Option<String>,
+    /// The Project Lead's suggestion that the person must decide. A hint only:
+    /// Personal still answers, clarifies, or escalates.
+    pub needs_user: Option<bool>,
+    pub question_id: Option<String>,
+    /// `common@v2+personal@v7`-style static prompt identity used at spawn.
+    pub prompt_version: Option<String>,
+    pub prompt_hash: Option<String>,
+    /// The rendered task segment (IntentBrief/TaskBrief) for this session.
+    pub task_brief: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -203,11 +279,16 @@ pub struct SwarmMessage {
 }
 
 pub(super) fn is_terminal_status(status: &str) -> bool {
-    matches!(status, "done" | "error" | "aborted" | "stopped" | "crashed")
+    matches!(
+        status,
+        "done" | "error" | "aborted" | "stopped" | "crashed" | "failed"
+    )
 }
 
+/// Only a worker that is actually starting or running takes a slot; `idle`
+/// and `blocked` project leads must not count against the limit.
 fn is_active_status(status: &str) -> bool {
-    !is_terminal_status(status)
+    matches!(status, "running" | "starting")
 }
 
 pub(super) fn read_meta_from(directory: &Path, id: &str) -> Option<SubagentRecord> {
@@ -490,28 +571,78 @@ impl SubagentStore {
         records.into_values().collect()
     }
 
-    pub(super) fn ensure_spawn_allowed(&self, parent_session_id: &str) -> Result<(), String> {
-        let active_parent = self
+    /// Enforce the role-aware concurrency limits. A Project Lead may run
+    /// `worker_limit` active workers (default 3, hard cap 4); a root session or
+    /// Personal Agent may run up to 8 active project leads. Only `running` and
+    /// `starting` children take a slot.
+    pub(super) fn ensure_spawn_allowed(
+        &self,
+        parent_session_id: &str,
+        parent_role: &str,
+        worker_limit: u32,
+    ) -> Result<(), String> {
+        let records = self.all_records_merged();
+        let active_workers = records
+            .iter()
+            .filter(|record| record.role.as_deref() != Some("project"))
+            .filter(|record| is_active_status(&record.status))
+            .count();
+        if active_workers >= MAX_WORKERS_GLOBAL {
+            return Err(format!(
+                "E_LIMIT: global worker limit reached: {active_workers} active workers (max {MAX_WORKERS_GLOBAL})"
+            ));
+        }
+        let active_children = self
             .children_of(parent_session_id)
             .into_iter()
             .filter(|record| is_active_status(&record.status))
             .count();
-        if active_parent >= MAX_CHILDREN_PER_PARENT {
-            return Err(format!(
-                "subagent limit reached: this session already has {active_parent} active subagents (max {MAX_CHILDREN_PER_PARENT})"
-            ));
+        if parent_role == "project" {
+            let limit = worker_limit.clamp(1, MAX_PROJECT_WORKERS as u32) as usize;
+            if active_children >= limit {
+                return Err(format!(
+                    "E_LIMIT: worker limit reached: this project already has {active_children} active workers (max {limit})"
+                ));
+            }
+            return Ok(());
         }
-        let active_total = self
-            .all_records_merged()
-            .into_iter()
-            .filter(|record| is_active_status(&record.status))
-            .count();
-        if active_total >= MAX_CHILDREN_GLOBAL {
+        if active_children >= MAX_PROJECTS_PER_PERSONAL {
             return Err(format!(
-                "global subagent limit reached: {active_total} active subagents (max {MAX_CHILDREN_GLOBAL})"
+                "E_LIMIT: project limit reached: this session already has {active_children} active projects (max {MAX_PROJECTS_PER_PERSONAL})"
             ));
         }
         Ok(())
+    }
+
+    /// Point every child of `old_parent` at `new_parent`. Used when the
+    /// Personal Agent forks into a new session; the sidebar grouping and the
+    /// pi session files are untouched.
+    pub(super) fn reparent_children(&self, old_parent: &str, new_parent: &str) -> usize {
+        let mut records = self.all_records_merged();
+        let mut moved = 0;
+        for record in records.iter_mut() {
+            if record.parent_session_id == old_parent {
+                record.parent_session_id = new_parent.to_string();
+                record.updated_at_ms = now_ms();
+                let _ = write_meta_to(&self.directory, record);
+                self.entries
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(record.session_id.clone(), record.clone());
+                moved += 1;
+            }
+        }
+        moved
+    }
+
+    /// Move queued reports from `old_session` to `new_session`.
+    pub(super) fn move_pending(&self, old_session: &str, new_session: &str) -> usize {
+        let queued = self.take_pending(old_session);
+        let count = queued.len();
+        for content in queued {
+            self.push_pending(new_session, content);
+        }
+        count
     }
 
     pub(super) fn refresh_sessions(self: &Arc<Self>, updates: UpdateSender) {
@@ -748,6 +879,102 @@ pub(super) struct BridgeContext {
     pub subagents: Arc<SubagentStore>,
     pub control: ControlInfo,
     pub starting: Arc<Mutex<HashSet<String>>>,
+    pub projects: Arc<projects::ProjectStore>,
+    pub questions: Arc<questions::QuestionStore>,
+    pub grants: Arc<grants::GrantStore>,
+    pub policy: Arc<Mutex<messages::DeliveryPolicy>>,
+    /// When a session last sent an explicit `result` report, so `agent_settled`
+    /// does not report the same turn twice.
+    pub explicit_results: Arc<Mutex<HashMap<String, i64>>>,
+    /// Where `personal.json` lives (the state directory; tests redirect it).
+    pub personal_dir: PathBuf,
+    /// Where audit files are appended (tests redirect it).
+    pub audit_dir: PathBuf,
+}
+
+impl BridgeContext {
+    /// The live context used by the bridge; tests swap in temporary stores.
+    pub(super) fn new(
+        workers: SharedWorkers,
+        watched: SharedWatched,
+        updates: UpdateSender,
+        subagents: Arc<SubagentStore>,
+        control: ControlInfo,
+        starting: Arc<Mutex<HashSet<String>>>,
+    ) -> Self {
+        let state = state_dir();
+        Self {
+            workers,
+            watched,
+            updates,
+            subagents,
+            control,
+            starting,
+            projects: Arc::new(projects::ProjectStore::default()),
+            questions: Arc::new(questions::QuestionStore::default()),
+            grants: Arc::new(grants::GrantStore::default()),
+            policy: Arc::new(Mutex::new(messages::DeliveryPolicy::default())),
+            explicit_results: Arc::new(Mutex::new(HashMap::new())),
+            personal_dir: state.clone(),
+            audit_dir: state.join("audit"),
+        }
+    }
+}
+
+/// The role identity bound to one session by the Bridge. Never taken from
+/// tool parameters.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Caller {
+    pub session_id: String,
+    /// `personal`, `project`, `worker`, or `root` for a legacy root session.
+    pub role: String,
+    pub project_id: Option<String>,
+    pub worker_function: Option<String>,
+    pub root: Option<String>,
+    pub cwd: Option<String>,
+}
+
+/// Resolve the caller identity of a session from its record, the project
+/// registry and the Personal record.
+pub(super) fn resolve_caller(ctx: &BridgeContext, session_id: &str) -> Caller {
+    let meta = sessions::find_session(session_id);
+    let record = ctx.subagents.get(session_id);
+    let project = ctx
+        .projects
+        .find_by_agent_session(session_id)
+        .or_else(|| {
+            record
+                .as_ref()
+                .and_then(|record| record.project_id.as_deref())
+                .and_then(|project_id| ctx.projects.get(project_id))
+        });
+    let personal = projects::load_personal_at(&ctx.personal_dir)
+        .filter(|record| record.session_id == session_id);
+    let role = if personal.is_some() {
+        "personal"
+    } else {
+        match record.as_ref().and_then(|record| record.role.as_deref()) {
+            Some("project") => "project",
+            Some("personal") => "personal",
+            Some("worker") => "worker",
+            None if record.is_some() => "worker",
+            _ => "root",
+        }
+    };
+    Caller {
+        session_id: session_id.to_string(),
+        role: role.to_string(),
+        project_id: project.as_ref().map(|project| project.project_id.clone()),
+        worker_function: record
+            .as_ref()
+            .and_then(|record| record.worker_function.clone()),
+        root: project.as_ref().map(|project| project.root.clone()),
+        cwd: meta.and_then(|meta| meta.cwd).or_else(|| {
+            record
+                .as_ref()
+                .and_then(|record| record.cwd.clone())
+        }),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -850,6 +1077,7 @@ pub(super) struct SubagentBinding {
     pub workers: SharedWorkers,
     pub updates: UpdateSender,
     pub store: Arc<SubagentStore>,
+    pub ctx: BridgeContext,
 }
 
 impl SubagentBinding {
@@ -864,19 +1092,26 @@ impl SubagentBinding {
     }
 
     pub(super) fn deliver(&self, content: String) {
-        deliver_to_parent(
-            &self.workers,
-            &self.store,
-            &self.parent_session_id,
-            content,
-        );
+        deliver_to_parent(&self.ctx, &self.parent_session_id, "notice", content);
+    }
+
+    pub(super) fn deliver_kind(&self, kind: &str, content: String) {
+        deliver_to_parent(&self.ctx, &self.parent_session_id, kind, content);
     }
 
     pub(super) fn deliver_report(&self, status: &str, detail: &str) {
-        self.deliver(tr_fmt(
-            "[subagent \"{}\" {}]\n{}",
-            &[&self.label, status, &truncate_report(detail)],
-        ));
+        let kind = if matches!(status, "question" | "blocked") {
+            status
+        } else {
+            messages::KIND_RESULT
+        };
+        self.deliver_kind(
+            kind,
+            tr_fmt(
+                "[subagent \"{}\" {}]\n{}",
+                &[&self.label, status, &truncate_report(detail)],
+            ),
+        );
     }
 }
 
@@ -907,6 +1142,7 @@ pub(super) fn binding_for_meta(
             updated_at_ms: now_ms(),
             swarm_id: None,
             task_id: None,
+            ..Default::default()
         });
     }
     Some(SubagentBinding {
@@ -916,14 +1152,62 @@ pub(super) fn binding_for_meta(
         workers: ctx.workers.clone(),
         updates: ctx.updates.clone(),
         store: ctx.subagents.clone(),
+        ctx: ctx.clone(),
     })
 }
 
+/// Role environment handed to a pi process so the extension can pick its
+/// tool matrix, dynamic context and task segment.
+#[derive(Clone, Debug, Default)]
+pub(super) struct AgentEnv {
+    pub role: String,
+    pub project_id: Option<String>,
+    pub worker_function: Option<String>,
+}
+
+impl AgentEnv {
+    pub(super) fn for_caller(caller: &Caller) -> Self {
+        if caller.role == "root" {
+            return Self::default();
+        }
+        Self {
+            role: caller.role.clone(),
+            project_id: caller.project_id.clone(),
+            worker_function: if caller.role == "worker" {
+                Some(
+                    caller
+                        .worker_function
+                        .clone()
+                        .unwrap_or_else(|| "general".into()),
+                )
+            } else {
+                None
+            },
+        }
+    }
+
+    fn profile(&self) -> Option<prompts::PromptProfile> {
+        match self.role.as_str() {
+            "personal" => Some(prompts::PromptProfile::personal()),
+            "project" => Some(prompts::PromptProfile::project_lead()),
+            "worker" => {
+                let function = prompts::WorkerFunction::parse(
+                    self.worker_function.as_deref().unwrap_or("general"),
+                )
+                .unwrap_or(prompts::WorkerFunction::General);
+                Some(prompts::PromptProfile::worker(function))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Common pi options: built-in extension plus the loopback control channel.
-/// Child sessions also receive parent identity and their subagent instructions.
+/// Child sessions also receive parent identity and their role instructions.
 pub(super) fn base_options(
     ctx: &BridgeContext,
     binding: Option<&SubagentBinding>,
+    env: &AgentEnv,
     session_token: &str,
 ) -> PiSpawnOptions {
     let mut options = PiSpawnOptions::default();
@@ -956,6 +1240,21 @@ pub(super) fn base_options(
             session_token.to_string(),
         ));
     }
+    if !env.role.is_empty() {
+        options
+            .env
+            .push(("COPIE_AGENT_ROLE".into(), env.role.clone()));
+        if let Some(project_id) = &env.project_id {
+            options
+                .env
+                .push(("COPIE_PROJECT_ID".into(), project_id.clone()));
+        }
+        if let Some(function) = &env.worker_function {
+            options
+                .env
+                .push(("COPIE_WORKER_FUNCTION".into(), function.clone()));
+        }
+    }
     if let Some(binding) = binding {
         options.env.push((
             "COPIE_PARENT_SESSION_ID".into(),
@@ -964,8 +1263,20 @@ pub(super) fn base_options(
         options
             .env
             .push(("COPIE_AGENT_LABEL".into(), binding.label.clone()));
-        options.append_system_prompt = Some(CHILD_SYSTEM_PROMPT.to_string());
     }
+    // Static prompt (L0 common + L1 role + worker function) comes from the
+    // prompt assets; legacy child sessions keep the plain subagent prompt.
+    options.append_system_prompt = match env.profile() {
+        Some(profile) => match prompts::static_system(&profile) {
+            Ok((text, _)) => Some(text),
+            Err(error) => {
+                eprintln!("copie: could not build the role prompt: {error}");
+                None
+            }
+        },
+        None if binding.is_some() => Some(CHILD_SYSTEM_PROMPT.to_string()),
+        None => None,
+    };
     options
 }
 
@@ -1140,7 +1451,16 @@ fn handle_rpc(
     match method {
         "config" => {
             let config = config();
-            Ok(json!({"subagents": config.subagents, "swarm": config.swarm}))
+            Ok(json!({
+                "subagents": config.subagents,
+                "swarm": config.swarm,
+                "personal": config.personal,
+                "background_wake": config.background_wake,
+                "project_workers": config.project_workers,
+                "compact_percent": config.compact_percent,
+                "clarify_rounds": config.clarify_rounds,
+                "clarify_timeout_min": config.clarify_timeout_min,
+            }))
         }
         "spawn" => spawn_child(ctx, caller_session_id, params),
         "swarm" => swarm_spawn(ctx, caller_session_id, params),
@@ -1149,6 +1469,27 @@ fn handle_rpc(
         "abort" => abort_child(ctx, caller_session_id, params),
         "report" => report_to_parent(ctx, caller_session_id, params),
         "swarm_post" => post_to_swarm(ctx, caller_session_id, params),
+        "project_list" => project_list(ctx, caller_session_id, params),
+        "project_create" => project_create(ctx, caller_session_id, params),
+        "project_send" => project_send(ctx, caller_session_id, params),
+        "project_clarify" => project_clarify(ctx, caller_session_id, params),
+        "project_status" => project_status(ctx, caller_session_id, params),
+        "ask_user" => ask_user(ctx, caller_session_id, params),
+        "question_answer" => question_answer(ctx, caller_session_id, params),
+        "request_cross_project_access" => {
+            request_cross_project_access(ctx, caller_session_id, params)
+        }
+        "cross_project_grants" => cross_project_grants(ctx, caller_session_id, params),
+        "cross_project_revoke" => cross_project_revoke(ctx, caller_session_id, params),
+        "personal_relocate" => {
+            let caller = resolve_caller(ctx, caller_session_id);
+            if caller.role != "personal" {
+                return Err("E_ROLE_TOOL_DENIED: only the Personal Agent can relocate itself".into());
+            }
+            let working_dir = param_string(params, "working_dir")
+                .ok_or_else(|| "E_LIMIT: working_dir is required".to_string())?;
+            super::relocate_personal(ctx, &working_dir)
+        }
         other => Err(format!("unknown subagent control method: {other}")),
     }
 }
@@ -1183,14 +1524,27 @@ fn require_session_param_matches(caller_session_id: &str, params: &Value) -> Res
     Ok(())
 }
 
-fn validate_root_parent(
+/// A session may spawn children when it is a root session or a Project Lead.
+/// Workers never spawn, and the Personal Agent only creates projects through
+/// `project_create`.
+pub(super) fn validate_spawn_parent(
     meta: &sessions::SessionMeta,
     record: Option<&SubagentRecord>,
 ) -> Result<(), String> {
-    if meta.parent_session_id.is_some() || record.is_some() {
-        Err("subagents can only be started by a root session".into())
-    } else {
-        Ok(())
+    match record {
+        Some(record) => match record.role.as_deref() {
+            Some("project") => Ok(()),
+            Some("personal") => Err(
+                "E_ROLE_TOOL_DENIED: the Personal Agent creates projects with project_create, not subagents"
+                    .into(),
+            ),
+            _ => Err("E_ROLE_TOOL_DENIED: workers cannot spawn subagents".into()),
+        },
+        None if meta.parent_session_id.is_some() => Err(
+            "E_ROLE_TOOL_DENIED: subagents can only be started by a root session or a project lead"
+                .into(),
+        ),
+        None => Ok(()),
     }
 }
 
@@ -1200,8 +1554,40 @@ fn ensure_root_parent(
 ) -> Result<sessions::SessionMeta, String> {
     let meta = sessions::find_session(parent_id)
         .ok_or_else(|| format!("parent session file not found for {parent_id}"))?;
-    validate_root_parent(&meta, ctx.subagents.get(parent_id).as_ref())?;
+    validate_spawn_parent(&meta, ctx.subagents.get(parent_id).as_ref())?;
     Ok(meta)
+}
+
+/// The active-worker limit for a parent: the project's override when set,
+/// otherwise `[agents] project_workers` (default 3), clamped to 1..=4.
+fn worker_limit_for(ctx: &BridgeContext, caller: &Caller) -> u32 {
+    let configured = config().project_workers;
+    caller
+        .project_id
+        .as_deref()
+        .and_then(|project_id| ctx.projects.get(project_id))
+        .and_then(|project| project.worker_limit)
+        .unwrap_or(configured)
+        .clamp(1, MAX_PROJECT_WORKERS as u32)
+}
+
+/// The prompt profile a new worker of this function gets.
+fn worker_profile(worker_function: &str) -> prompts::PromptProfile {
+    let function = prompts::WorkerFunction::parse(worker_function)
+        .unwrap_or(prompts::WorkerFunction::General);
+    prompts::PromptProfile::worker(function)
+}
+
+/// Render a `task_brief` object into the task segment for this worker.
+fn render_worker_brief(
+    worker_function: &str,
+    task_brief: &Value,
+) -> Result<String, String> {
+    let template = match worker_function {
+        "verify" | "review" => prompts::TaskTemplate::ReviewerBrief,
+        _ => prompts::TaskTemplate::WorkerBrief,
+    };
+    prompts::render_task(template, task_brief).map_err(|error| error.to_string())
 }
 
 fn require_child_of(
@@ -1219,19 +1605,57 @@ fn require_child_of(
     Ok(record)
 }
 
+/// What kind of agent `spawn_child_inner` starts.
+struct SpawnSpec<'a> {
+    /// `project` for a Project Lead, `worker` for everyone else.
+    role: &'a str,
+    project_id: Option<&'a str>,
+    worker_function: Option<&'a str>,
+    /// Rendered task segment (IntentBrief/TaskBrief); replaces the raw task
+    /// text as the first message when present.
+    task_brief: Option<String>,
+}
+
 fn spawn_child(
     ctx: &BridgeContext,
     caller_session_id: &str,
     params: &Value,
 ) -> Result<Value, String> {
     let parent_id = require_parent_caller(caller_session_id, params)?;
-    let record = spawn_child_inner(ctx, parent_id, params, None)?;
+    let caller = resolve_caller(ctx, parent_id);
+    if caller.role == "personal" {
+        return Err(
+            "E_ROLE_TOOL_DENIED: the Personal Agent creates projects with project_create, not subagents"
+                .into(),
+        );
+    }
+    let worker_function = param_string(params, "worker_function")
+        .unwrap_or_else(|| "general".to_string());
+    if prompts::WorkerFunction::parse(&worker_function).is_none() {
+        return Err(format!(
+            "E_LIMIT: unknown worker_function {worker_function}"
+        ));
+    }
+    let task_brief = match params.get("task_brief").filter(|value| value.is_object()) {
+        Some(brief) => Some(render_worker_brief(&worker_function, brief)?),
+        None => None,
+    };
+    let spec = SpawnSpec {
+        role: "worker",
+        project_id: caller.project_id.as_deref(),
+        worker_function: Some(&worker_function),
+        task_brief,
+    };
+    let record = spawn_child_inner(ctx, parent_id, params, None, &spec)?;
     Ok(json!({
         "session_id": record.session_id,
         "label": record.label,
         "status": record.status,
         "swarm_id": record.swarm_id,
         "task_id": record.task_id,
+        "worker_function": record.worker_function,
+        "prompt_version": record.prompt_version,
+        "prompt_hash": record.prompt_hash,
     }))
 }
 
@@ -1240,6 +1664,7 @@ fn spawn_child_inner(
     parent_id: &str,
     params: &Value,
     swarm_link: Option<(&str, &str)>,
+    spec: &SpawnSpec<'_>,
 ) -> Result<SubagentRecord, String> {
     let task = param_string(params, "task").ok_or_else(|| "task is required".to_string())?;
     let label = param_string(params, "label")
@@ -1248,11 +1673,41 @@ fn spawn_child_inner(
         .unwrap_or_else(|| default_label(&task));
     let parent_meta = ensure_root_parent(ctx, parent_id)?;
     let parent_file = parent_meta.path.clone();
+    let parent_caller = resolve_caller(ctx, parent_id);
     let _spawn_guard = ctx.subagents.lock_spawn();
-    ctx.subagents.ensure_spawn_allowed(parent_id)?;
+    ctx.subagents.ensure_spawn_allowed(
+        parent_id,
+        &parent_caller.role,
+        worker_limit_for(ctx, &parent_caller),
+    )?;
+    // A cross-project worker must be handed a narrowed child grant up front;
+    // the parent grant has to still be active.
+    let parent_grant_id = param_string(params, "grant_id");
+    if let Some(grant_id) = &parent_grant_id {
+        let parent_grant = ctx
+            .grants
+            .get(grant_id)
+            .ok_or_else(|| format!("E_SCOPE_DENIED: grant {grant_id} does not exist"))?;
+        if !parent_grant.is_active() {
+            return Err(format!(
+                "E_SCOPE_DENIED: grant {grant_id} is {}",
+                parent_grant.status
+            ));
+        }
+        if parent_caller.project_id.as_deref() != Some(parent_grant.from_project_id.as_str()) {
+            return Err("E_SCOPE_DENIED: that grant does not belong to this project".into());
+        }
+    }
     let cwd = param_string(params, "cwd")
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
+        .or_else(|| {
+            parent_caller
+                .root
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|path| path.is_dir())
+        })
         .or_else(|| {
             parent_meta
                 .cwd
@@ -1264,7 +1719,12 @@ fn spawn_child_inner(
     let launch = PiLaunch::resolve()?;
     let extensions = ensure_extensions()?;
     let session_token = ctx.control.issue_token();
-    let mut options = base_options(ctx, None, &session_token);
+    let env = AgentEnv {
+        role: spec.role.to_string(),
+        project_id: spec.project_id.map(str::to_string),
+        worker_function: spec.worker_function.map(str::to_string),
+    };
+    let mut options = base_options(ctx, None, &env, &session_token);
     options.extensions = extensions;
     options.env.push((
         "COPIE_PARENT_SESSION_ID".into(),
@@ -1279,7 +1739,6 @@ fn spawn_child_inner(
             .env
             .push(("COPIE_SWARM_TASK_ID".into(), task_id.to_string()));
     }
-    options.append_system_prompt = Some(CHILD_SYSTEM_PROMPT.to_string());
     options.model = param_string(params, "model");
     options.thinking = param_string(params, "thinking");
     let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
@@ -1336,6 +1795,11 @@ fn spawn_child_inner(
     if let Err(error) = rpc.request_default(json!({"type": "set_session_name", "name": label})) {
         eprintln!("copie: could not name subagent {child_id}: {error}");
     }
+    let profile = match spec.role {
+        "project" => prompts::PromptProfile::project_lead(),
+        "worker" => worker_profile(spec.worker_function.unwrap_or("general")),
+        _ => prompts::PromptProfile::worker(prompts::WorkerFunction::General),
+    };
     let record = SubagentRecord {
         session_id: child_id.clone(),
         parent_session_id: parent_id.to_string(),
@@ -1348,7 +1812,36 @@ fn spawn_child_inner(
         updated_at_ms: now_ms(),
         swarm_id: swarm_link.map(|(swarm_id, _)| swarm_id.to_string()),
         task_id: swarm_link.map(|(_, task_id)| task_id.to_string()),
+        role: Some(spec.role.to_string()),
+        project_id: spec.project_id.map(str::to_string),
+        worker_function: spec.worker_function.map(str::to_string),
+        needs_user: None,
+        question_id: None,
+        prompt_version: Some(prompts::prompt_version(&profile)),
+        prompt_hash: Some(prompts::prompt_hash(&profile)),
+        task_brief: spec.task_brief.clone(),
     };
+    // A cross-project worker gets its own narrowed grant bound to its session;
+    // revoking the parent cascades to it.
+    if let Some(grant_id) = &parent_grant_id {
+        let Some(parent_grant) = ctx.grants.get(grant_id) else {
+            let _ = terminate_child(ctx, &child_id, "parent grant vanished");
+            return Err(format!("E_SCOPE_DENIED: grant {grant_id} does not exist"));
+        };
+        let child_grant = grants::CrossProjectGrant {
+            parent_grant_id: Some(grant_id.clone()),
+            session_id: Some(child_id.clone()),
+            task_id: parent_grant.task_id.clone(),
+            granted_by: parent_grant.granted_by.clone(),
+            evidence: parent_grant.evidence.clone(),
+            memory_access: parent_grant.memory_access.clone(),
+            ..parent_grant.clone()
+        };
+        if let Err(error) = ctx.grants.create(child_grant, now_ms()) {
+            let _ = terminate_child(ctx, &child_id, "child grant rejected");
+            return Err(error);
+        }
+    }
     ctx.subagents.put(record.clone());
     let (tx, rx) = channel();
     let binding = SubagentBinding {
@@ -1358,6 +1851,7 @@ fn spawn_child_inner(
         workers: ctx.workers.clone(),
         updates: ctx.updates.clone(),
         store: ctx.subagents.clone(),
+        ctx: ctx.clone(),
     };
     let worker_id = child_id.clone();
     let worker_ctx = ctx.clone();
@@ -1383,7 +1877,8 @@ fn spawn_child_inner(
         return Err(format!("could not start subagent worker: {error}"));
     }
     lock_workers(&ctx.workers).insert(child_id.clone(), tx.clone());
-    let prompt = format!("Task from the parent session:\n\n{task}");
+    let task_text = record.task_brief.clone().unwrap_or_else(|| task.clone());
+    let prompt = format!("Task from the parent session:\n\n{task_text}");
     let (reply_tx, reply_rx) = channel();
     if tx
         .send(PiSessionCommand::Inject {
@@ -1437,7 +1932,9 @@ pub(super) fn start_resume(ctx: &BridgeContext, session_id: &str) -> Result<(), 
     let binding = binding_for_meta(ctx, &meta);
     let session_token = ctx.control.issue_token();
     ctx.control.bind_token(&session_token, session_id);
-    let mut options = base_options(ctx, binding.as_ref(), &session_token);
+    let caller = resolve_caller(ctx, session_id);
+    let env = AgentEnv::for_caller(&caller);
+    let mut options = base_options(ctx, binding.as_ref(), &env, &session_token);
     if let Some(record) = ctx.subagents.get(session_id) {
         if let Some(swarm_id) = record.swarm_id {
             options
@@ -1474,7 +1971,7 @@ pub(super) fn start_resume(ctx: &BridgeContext, session_id: &str) -> Result<(), 
     Ok(())
 }
 
-fn inject_to_worker(
+pub(super) fn inject_to_worker(
     ctx: &BridgeContext,
     session_id: &str,
     content: String,
@@ -1610,9 +2107,9 @@ fn terminate_child(
         .unwrap_or_else(|| record.clone());
     ctx.subagents.refresh_sessions(ctx.updates.clone());
     deliver_to_parent(
-        &ctx.workers,
-        &ctx.subagents,
+        ctx,
         &record.parent_session_id,
+        messages::KIND_RESULT,
         tr_fmt(
             "[subagent \"{}\" stopped]\n{}",
             &[&record.label, &truncate_report(reason)],
@@ -1637,8 +2134,9 @@ fn report_to_parent(
 ) -> Result<Value, String> {
     let child_id = require_caller(caller_session_id)?.to_string();
     require_session_param_matches(&child_id, params)?;
-    let message =
-        param_string(params, "message").ok_or_else(|| "message is required".to_string())?;
+    let message = param_string(params, "message")
+        .or_else(|| param_string(params, "summary"))
+        .ok_or_else(|| "message is required".to_string())?;
     let record = ctx
         .subagents
         .get(&child_id)
@@ -1648,24 +2146,158 @@ fn report_to_parent(
     {
         return Err("parent_session_id does not match this subagent's parent".into());
     }
+    let caller = resolve_caller(ctx, &child_id);
     let parent_id = record.parent_session_id.clone();
     let label = if record.label.trim().is_empty() {
         "subagent".to_string()
     } else {
         record.label.clone()
     };
-    let kind = param_string(params, "kind").unwrap_or_else(|| "progress".into());
-    let next_status = if matches!(kind.as_str(), "question" | "blocked") {
-        "blocked"
-    } else {
-        record.status.as_str()
+    let kind = param_string(params, "kind").unwrap_or_else(|| messages::KIND_PROGRESS.into());
+    if !messages::is_known_kind(&kind) {
+        return Err(format!("E_LIMIT: unknown report kind {kind}"));
+    }
+    let now = now_ms();
+    let audit = |decision: &str, extra: Value| {
+        let mut entry = json!({
+            "ts": now,
+            "decision": decision,
+            "session_id": child_id,
+            "role": caller.role,
+            "worker_function": caller.worker_function,
+            "project_id": caller.project_id,
+            "kind": kind,
+        });
+        if let (Some(target), Some(extra)) = (entry.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        messages::audit_test_integrity_in(&ctx.audit_dir, &entry);
     };
+    // A code-writing worker's result must carry real test evidence and a
+    // no-gaming declaration; rejections are audited.
+    if kind == messages::KIND_RESULT {
+        match messages::validate_result_evidence(
+            &caller.role,
+            caller.worker_function.as_deref(),
+            params,
+        ) {
+            Ok(evidence) => {
+                let changes = params
+                    .get("test_changes")
+                    .and_then(Value::as_array)
+                    .filter(|changes| !changes.is_empty());
+                if let Some(changes) = changes {
+                    audit("test_changes", json!({"test_changes": changes}));
+                }
+                if evidence.verification_level.as_deref() == Some("high") {
+                    audit(
+                        "high_risk",
+                        json!({
+                            "acceptance_evidence": evidence.acceptance_evidence,
+                            "independent_verification": evidence.independent_verification,
+                        }),
+                    );
+                }
+            }
+            Err(error) => {
+                let code = error.split(':').next().unwrap_or_default().to_string();
+                audit("reject", json!({"code": code, "reason": error}));
+                return Err(error);
+            }
+        }
+    }
+    let needs_user = params.get("needs_user").and_then(Value::as_bool);
+    let options = questions::parse_options(params)?;
+    let mut question_id = param_string(params, "question_id");
+    let mut next_status = record.status.clone();
+    let mut project_name = String::new();
+    if caller.role == "project" {
+        // A Project Lead's question or block waits on Personal, never directly
+        // on the person: `needs_user` is a hint, and only ask_user reaches
+        // waiting_user.
+        if let Some(project_id) = caller.project_id.clone() {
+            let project = ctx.projects.get(&project_id);
+            project_name = project
+                .as_ref()
+                .map(|project| project.name.clone())
+                .unwrap_or_else(|| label.clone());
+            match kind.as_str() {
+                messages::KIND_QUESTION | messages::KIND_BLOCKED => {
+                    next_status = projects::STATUS_WAITING_AGENT.to_string();
+                    let record = ctx.questions.record_question(
+                        &project_id,
+                        &child_id,
+                        &message,
+                        "",
+                        options.clone(),
+                        &param_string(params, "recommendation").unwrap_or_default(),
+                        needs_user.unwrap_or(false),
+                        now,
+                    );
+                    question_id = Some(record.question_id.clone());
+                    ctx.projects.update(&project_id, |project| {
+                        project.status = projects::STATUS_WAITING_AGENT.into();
+                        project.last_summary = messages::bound_summary(&kind, &message);
+                    });
+                }
+                messages::KIND_RESULT => {
+                    let status = if matches!(record.status.as_str(), "error" | "failed" | "crashed") {
+                        projects::STATUS_FAILED
+                    } else {
+                        projects::STATUS_DONE
+                    };
+                    next_status = status.to_string();
+                    ctx.projects.update(&project_id, |project| {
+                        project.status = status.to_string();
+                        project.last_summary = messages::bound_summary(&kind, &message);
+                    });
+                    // A finished task ends its task-bound grants.
+                    ctx.grants
+                        .invalidate_session(&child_id, grants::REASON_TASK_END, now);
+                }
+                _ => {
+                    ctx.projects.update(&project_id, |project| {
+                        project.last_summary = messages::bound_summary(&kind, &message);
+                    });
+                }
+            }
+        }
+    } else if matches!(kind.as_str(), messages::KIND_QUESTION | messages::KIND_BLOCKED) {
+        next_status = "blocked".into();
+    }
+    let mut updated = record.clone();
+    if kind == messages::KIND_RESULT {
+        ctx.explicit_results
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(child_id.clone(), now);
+    }
     ctx.subagents
-        .update_child_status(&child_id, next_status, Some(message.clone()));
+        .update_child_status(&child_id, &next_status, Some(message.clone()));
+    updated = ctx.subagents.get(&child_id).unwrap_or(updated);
+    if updated.question_id != question_id || updated.needs_user != needs_user {
+        updated.question_id = question_id.clone();
+        updated.needs_user = needs_user;
+        ctx.subagents.put(updated);
+    }
     ctx.subagents.refresh_sessions(ctx.updates.clone());
-    let content = format!("[subagent \"{label}\" {kind}]\n{}", truncate_report(&message));
-    deliver_to_parent(&ctx.workers, &ctx.subagents, &parent_id, content);
-    Ok(json!({"delivered": true, "parent_session_id": parent_id}))
+    let content = if caller.role == "project" {
+        format!(
+            "[project \"{project_name}\" {kind}]\n{}",
+            truncate_report(&message)
+        )
+    } else {
+        format!("[subagent \"{label}\" {kind}]\n{}", truncate_report(&message))
+    };
+    deliver_to_parent(ctx, &parent_id, &kind, content);
+    Ok(json!({
+        "delivered": true,
+        "parent_session_id": parent_id,
+        "question_id": question_id,
+        "kind": kind,
+    }))
 }
 
 fn child_status(
@@ -1685,6 +2317,679 @@ fn child_status(
     let children = ctx.subagents.children_of(parent_id);
     let boards = ctx.subagents.swarms_for(parent_id);
     Ok(json!({"children": children, "boards": boards}))
+}
+
+fn require_personal(caller: &Caller, method: &str) -> Result<(), String> {
+    if caller.role == "personal" {
+        Ok(())
+    } else {
+        Err(format!(
+            "E_ROLE_TOOL_DENIED: {method} is only available to the Personal Agent"
+        ))
+    }
+}
+
+/// Where new projects are created: the Personal Agent's current directory.
+fn personal_cwd(ctx: &BridgeContext) -> PathBuf {
+    projects::load_personal_at(&ctx.personal_dir)
+        .map(|record| PathBuf::from(record.cwd))
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(sessions::home_dir)
+}
+
+fn string_list(params: &Value, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn project_list(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    _params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "project_list")?;
+    let projects: Vec<Value> = ctx
+        .projects
+        .list()
+        .iter()
+        .filter(|project| !project.archived)
+        .map(|project| project.summary())
+        .collect();
+    Ok(json!({"projects": projects}))
+}
+
+fn project_create(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    if !matches!(caller.role.as_str(), "personal" | "project") {
+        return Err(
+            "E_ROLE_TOOL_DENIED: only the Personal Agent or a project lead can create projects"
+                .into(),
+        );
+    }
+    let name = param_string(params, "name").ok_or_else(|| "E_LIMIT: name is required".to_string())?;
+    let goal = param_string(params, "goal").unwrap_or_default();
+    let (root_path, created_dir) = projects::resolve_project_root(
+        &personal_cwd(ctx),
+        &name,
+        param_string(params, "root").as_deref(),
+    )?;
+    let root = projects::canonical_root(&root_path);
+    if let Some(existing) = ctx.projects.find_by_root(&root) {
+        return Ok(json!({
+            "project_id": existing.project_id,
+            "agent_session_id": existing.agent_session_id,
+            "status": existing.status,
+            "created_dir": existing.created_dir,
+            "existing": true,
+        }));
+    }
+    let project_id = projects::new_id("proj");
+    let now = now_ms();
+    let record = projects::ProjectRecord {
+        project_id: project_id.clone(),
+        name: name.clone(),
+        goal: goal.clone(),
+        root: root.clone(),
+        // A project registered by Personal (or a project lead) is agent-created;
+        // user projects are registered elsewhere.
+        origin: projects::ORIGIN_AGENT.into(),
+        created_dir,
+        created_by_session_id: Some(caller.session_id.clone()),
+        status: projects::STATUS_STARTING.into(),
+        created_at_ms: now,
+        updated_at_ms: now,
+        ..Default::default()
+    };
+    ctx.projects.put(record)?;
+    let mut spawn_params = json!({
+        "task": if goal.trim().is_empty() { name.clone() } else { goal.clone() },
+        "label": name,
+        "cwd": root_path.to_string_lossy(),
+    });
+    if let Some(model) = param_string(params, "model") {
+        spawn_params["model"] = json!(model);
+    }
+    let spec = SpawnSpec {
+        role: "project",
+        project_id: Some(&project_id),
+        worker_function: None,
+        task_brief: None,
+    };
+    match spawn_child_inner(ctx, &caller.session_id, &spawn_params, None, &spec) {
+        Ok(child) => {
+            ctx.projects.update(&project_id, |project| {
+                project.agent_session_id = child.session_id.clone();
+                project.agent_session_file = child.session_file.clone();
+                project.status = projects::STATUS_IDLE.into();
+            });
+            Ok(json!({
+                "project_id": project_id,
+                "agent_session_id": child.session_id,
+                "status": projects::STATUS_IDLE,
+                "created_dir": created_dir,
+            }))
+        }
+        Err(error) => {
+            // A project whose lead could not start must not stay registered.
+            ctx.projects.remove(&project_id);
+            Err(error)
+        }
+    }
+}
+
+/// Deliver a task, answer or clarify to a project lead.
+fn deliver_to_project(
+    ctx: &BridgeContext,
+    project: &projects::ProjectRecord,
+    content: String,
+    mode: InjectMode,
+) -> Result<&'static str, String> {
+    let delivery = match mode {
+        InjectMode::Auto => "auto",
+        InjectMode::Steer => "steer",
+        InjectMode::FollowUp => "followUp",
+    };
+    inject_to_worker(
+        ctx,
+        &project.agent_session_id,
+        content,
+        mode,
+        true,
+    )?;
+    Ok(delivery)
+}
+
+fn project_send(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "project_send")?;
+    let project_id = param_string(params, "project_id")
+        .ok_or_else(|| "E_LIMIT: project_id is required".to_string())?;
+    let project = ctx
+        .projects
+        .get(&project_id)
+        .ok_or_else(|| format!("E_LIMIT: unknown project {project_id}"))?;
+    if project.agent_session_id.trim().is_empty() {
+        return Err(format!("E_LIMIT: project {project_id} has no project lead"));
+    }
+    let mode = match param_string(params, "mode").as_deref() {
+        Some("steer") => InjectMode::Steer,
+        Some("followUp" | "followup" | "follow_up") => InjectMode::FollowUp,
+        Some("auto") | None => InjectMode::Auto,
+        Some(other) => return Err(format!("E_LIMIT: unknown delivery mode {other}")),
+    };
+    let kind = param_string(params, "kind").unwrap_or_else(|| "dispatch".into());
+    let now = now_ms();
+    match kind.as_str() {
+        "dispatch" => {
+            let task = param_string(params, "task")
+                .ok_or_else(|| "E_LIMIT: task is required".to_string())?;
+            let intent = params
+                .get("intent")
+                .or_else(|| params.get("intent_brief"))
+                .filter(|value| value.is_object());
+            let segment = match intent {
+                Some(fields) => prompts::render_task(prompts::TaskTemplate::ProjectDispatch, fields)
+                    .map_err(|error| error.to_string())?,
+                None => task.clone(),
+            };
+            // Cross-project declaration: Personal's dispatch authorizes the
+            // target projects/directories for this task only.
+            let ops = grants::parse_ops(params)?;
+            let memory_topics = string_list(params, "memory_topics");
+            let expiry_mode = param_string(params, "expiry_mode");
+            let stale_ttl_ms = params.get("stale_ttl").and_then(Value::as_i64);
+            let max_lifetime_ms = params.get("max_lifetime").and_then(Value::as_i64);
+            let task_id = projects::new_id("task");
+            let message_id = projects::new_id("msg");
+            let mut targets: Vec<(Option<String>, String)> = Vec::new();
+            for involved in string_list(params, "involved_projects") {
+                let target = ctx
+                    .projects
+                    .get(&involved)
+                    .ok_or_else(|| format!("E_LIMIT: unknown involved project {involved}"))?;
+                targets.push((Some(target.project_id.clone()), target.root.clone()));
+            }
+            for root in string_list(params, "allowed_roots") {
+                let normalized = projects::canonical_root(Path::new(&root));
+                if !targets.iter().any(|(_, existing)| existing == &normalized) {
+                    targets.push((None, normalized));
+                }
+            }
+            let mut grant_ids = Vec::new();
+            for (target_project_id, target_root) in targets {
+                let allowed_paths = if target_project_id.as_deref() == Some(project_id.as_str()) {
+                    Vec::new()
+                } else {
+                    Vec::new()
+                };
+                let grant = grants::dispatch_grant(
+                    &project_id,
+                    target_project_id.clone(),
+                    target_root,
+                    allowed_paths,
+                    ops.clone(),
+                    memory_topics.clone(),
+                    Some(task_id.clone()),
+                    Some(project.agent_session_id.clone()),
+                    Some(message_id.clone()),
+                    expiry_mode.clone(),
+                    stale_ttl_ms,
+                    max_lifetime_ms,
+                );
+                let created = ctx.grants.create(grant, now)?;
+                grant_ids.push(created.grant_id);
+            }
+            let content = format!("[Message from Personal Agent]\n{segment}");
+            let delivery = deliver_to_project(ctx, &project, content, mode)?;
+            ctx.projects.update(&project_id, |project| {
+                project.status = projects::STATUS_WORKING.into();
+            });
+            let mut result = json!({"accepted": true, "delivery": delivery});
+            if !grant_ids.is_empty() {
+                result["grant_ids"] = json!(grant_ids);
+            }
+            Ok(result)
+        }
+        "answer" => {
+            let answer = param_string(params, "answer")
+                .ok_or_else(|| "E_LIMIT: answer is required".to_string())?;
+            let basis = param_string(params, "basis");
+            let question_id = param_string(params, "question_id");
+            let source = param_string(params, "source").unwrap_or_else(|| "personal".into());
+            if let Some(question_id) = &question_id {
+                ctx.questions
+                    .answer(question_id, &answer, &source, basis.as_deref(), now)?;
+                ctx.questions.close(question_id, now);
+            }
+            let header = match &question_id {
+                Some(question_id) => format!("[Message from Personal Agent] (answer to {question_id})"),
+                None => "[Message from Personal Agent]".to_string(),
+            };
+            let content = format!("{header}\n{answer}");
+            let delivery = deliver_to_project(ctx, &project, content, mode)?;
+            ctx.projects.update(&project_id, |project| {
+                project.status = projects::STATUS_WORKING.into();
+            });
+            Ok(json!({
+                "accepted": true,
+                "delivery": delivery,
+                "question_id": question_id,
+            }))
+        }
+        other => Err(format!("E_LIMIT: unknown project_send kind {other}")),
+    }
+}
+
+fn project_clarify(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "project_clarify")?;
+    let project_id = param_string(params, "project_id")
+        .ok_or_else(|| "E_LIMIT: project_id is required".to_string())?;
+    let question_id = param_string(params, "question_id")
+        .ok_or_else(|| "E_LIMIT: question_id is required".to_string())?;
+    let project = ctx
+        .projects
+        .get(&project_id)
+        .ok_or_else(|| format!("E_LIMIT: unknown project {project_id}"))?;
+    let asked = questions::parse_clarify_questions(params)?;
+    let record = ctx
+        .questions
+        .get(&question_id)
+        .ok_or_else(|| format!("E_LIMIT: unknown question {question_id}"))?;
+    if record.project_id != project_id {
+        return Err("E_SCOPE_DENIED: that question belongs to another project".into());
+    }
+    let now = now_ms();
+    let (_, round) = ctx.questions.begin_clarify(&question_id, now)?;
+    let mut lines = vec![format!("[Message from Personal Agent] (clarify round {round})")];
+    for (index, question) in asked.iter().enumerate() {
+        lines.push(format!(
+            "{}. {} (why: {}; impact: {})",
+            index + 1,
+            question.q,
+            question.why,
+            question.impact
+        ));
+    }
+    let delivery = deliver_to_project(ctx, &project, lines.join("\n"), InjectMode::FollowUp)?;
+    ctx.projects.update(&project_id, |project| {
+        project.status = projects::STATUS_WAITING_AGENT.into();
+    });
+    Ok(json!({
+        "accepted": true,
+        "delivery": delivery,
+        "clarify_round": round,
+    }))
+}
+
+fn project_status(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    if !matches!(caller.role.as_str(), "personal" | "project") {
+        return Err("E_ROLE_TOOL_DENIED: project_status is not available to workers".into());
+    }
+    let detail = param_string(params, "detail").unwrap_or_else(|| "summary".into());
+    let filter = param_string(params, "project_id");
+    let mut projects: Vec<projects::ProjectRecord> = ctx
+        .projects
+        .list()
+        .into_iter()
+        .filter(|project| !project.archived)
+        .filter(|project| filter.as_deref().is_none_or(|id| project.project_id == id))
+        .filter(|project| {
+            caller.role == "personal"
+                || caller.project_id.as_deref() == Some(project.project_id.as_str())
+        })
+        .collect();
+    if let Some(project_id) = &filter
+        && projects.is_empty()
+    {
+        return Err(format!("E_LIMIT: unknown project {project_id}"));
+    }
+    match detail.as_str() {
+        "summary" => Ok(json!({
+            "projects": projects.iter().map(|project| project.summary()).collect::<Vec<_>>()
+        })),
+        "full" => {
+            let items: Vec<Value> = projects
+                .iter_mut()
+                .map(|project| {
+                    let lead = ctx.subagents.get(&project.agent_session_id);
+                    let workers: Vec<Value> = ctx
+                        .subagents
+                        .children_of(&project.agent_session_id)
+                        .into_iter()
+                        .map(|worker| {
+                            json!({
+                                "session_id": worker.session_id,
+                                "label": worker.label,
+                                "status": worker.status,
+                                "worker_function": worker.worker_function,
+                                "last_output": truncate_output(&worker.last_output),
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "summary": project.summary(),
+                        "lead_status": lead.as_ref().map(|record| record.status.clone()),
+                        "last_output": lead
+                            .as_ref()
+                            .map(|record| truncate_output(&record.last_output))
+                            .unwrap_or_default(),
+                        "workers": workers,
+                    })
+                })
+                .collect();
+            Ok(json!({"projects": items}))
+        }
+        "grants" => {
+            let grants: Vec<grants::CrossProjectGrant> = ctx
+                .grants
+                .list()
+                .into_iter()
+                .filter(|grant| {
+                    projects.iter().any(|project| {
+                        grant.from_project_id == project.project_id
+                            || grant.target_project_id.as_deref()
+                                == Some(project.project_id.as_str())
+                    })
+                })
+                .collect();
+            Ok(json!({"grants": grants}))
+        }
+        other => Err(format!("E_LIMIT: unknown project_status detail {other}")),
+    }
+}
+
+fn ask_user(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "ask_user")?;
+    let background = param_string(params, "background").unwrap_or_default();
+    let question = param_string(params, "question")
+        .ok_or_else(|| "E_LIMIT: question is required".to_string())?;
+    let recommendation = param_string(params, "recommendation").unwrap_or_default();
+    let options = questions::parse_options(params)?;
+    questions::validate_card(&background, &question, &recommendation, &options)?;
+    let now = now_ms();
+    let project_id = param_string(params, "project_id");
+    let mut record = match param_string(params, "question_id") {
+        Some(question_id) => ctx
+            .questions
+            .get(&question_id)
+            .ok_or_else(|| format!("E_LIMIT: unknown question {question_id}"))?,
+        None => {
+            let existing = project_id.as_deref().and_then(|project_id| {
+                ctx.questions
+                    .find_mergeable(project_id, &question, now)
+                    .or_else(|| {
+                        ctx.questions
+                            .list()
+                            .into_iter()
+                            .find(|record| {
+                                record.project_id == project_id && record.needs_personal()
+                            })
+                    })
+            });
+            match existing {
+                Some(record) => record,
+                None => ctx.questions.record_question(
+                    project_id.as_deref().unwrap_or_default(),
+                    "ask_user",
+                    &question,
+                    &background,
+                    options.clone(),
+                    &recommendation,
+                    true,
+                    now,
+                ),
+            }
+        }
+    };
+    record = ctx.questions.mark_awaiting_user(
+        &record.question_id,
+        &background,
+        &question,
+        options,
+        &recommendation,
+        now,
+    )?;
+    if let Some(project_id) = &project_id {
+        ctx.projects.update(project_id, |project| {
+            project.status = projects::STATUS_WAITING_USER.into();
+            project.last_summary = messages::bound_summary(messages::KIND_QUESTION, &question);
+        });
+    }
+    Ok(json!({
+        "question_id": record.question_id,
+        "state": record.state,
+        "project_id": project_id,
+    }))
+}
+
+fn question_answer(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "question_answer")?;
+    let question_id = param_string(params, "question_id")
+        .ok_or_else(|| "E_LIMIT: question_id is required".to_string())?;
+    let answer = param_string(params, "answer")
+        .ok_or_else(|| "E_LIMIT: answer is required".to_string())?;
+    let source = param_string(params, "source").unwrap_or_else(|| "user".into());
+    let now = now_ms();
+    let record = ctx
+        .questions
+        .get(&question_id)
+        .ok_or_else(|| format!("E_LIMIT: unknown question {question_id}"))?;
+    ctx.questions
+        .answer(&question_id, &answer, &source, None, now)?;
+    ctx.questions.close(&question_id, now);
+    let mut delivery = "none";
+    if !record.project_id.is_empty()
+        && let Some(project) = ctx.projects.get(&record.project_id)
+        && !project.agent_session_id.trim().is_empty()
+    {
+        let content = format!(
+            "[Message from Personal Agent] (answer to {question_id})\n{answer}"
+        );
+        delivery = deliver_to_project(ctx, &project, content, InjectMode::FollowUp)?;
+        ctx.projects.update(&record.project_id, |project| {
+            project.status = projects::STATUS_WORKING.into();
+        });
+    }
+    Ok(json!({
+        "ok": true,
+        "project_id": record.project_id,
+        "question_id": question_id,
+        "delivery": delivery,
+    }))
+}
+
+fn request_cross_project_access(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    if caller.role != "project" {
+        return Err(
+            "E_ROLE_TOOL_DENIED: only a project lead can request cross-project access".into(),
+        );
+    }
+    let from_project_id = caller
+        .project_id
+        .clone()
+        .ok_or_else(|| "E_LIMIT: this session has no project".to_string())?;
+    let reason = param_string(params, "reason")
+        .ok_or_else(|| "E_LIMIT: reason is required".to_string())?;
+    let ops = grants::parse_ops(params)?;
+    let paths = string_list(params, "paths");
+    for path in &paths {
+        grants::normalize_relative_path(path)?;
+    }
+    let topics = string_list(params, "topics");
+    let target_project_id = param_string(params, "target_project_id");
+    let target_root = match (&target_project_id, param_string(params, "target_root")) {
+        (Some(id), _) => ctx
+            .projects
+            .get(id)
+            .ok_or_else(|| format!("E_LIMIT: unknown project {id}"))?
+            .root,
+        (None, Some(root)) => projects::canonical_root(Path::new(&root)),
+        (None, None) => {
+            return Err("E_LIMIT: target_project_id or target_root is required".into());
+        }
+    };
+    let now = now_ms();
+    // Already covered by an active grant? Approve without bothering anyone.
+    let covered = ops.iter().all(|op| {
+        let probe = paths.first().map(String::as_str).unwrap_or("");
+        ctx.grants
+            .authorize(
+                &from_project_id,
+                target_project_id.as_deref(),
+                &target_root,
+                op,
+                probe,
+                now,
+            )
+            .is_some()
+    });
+    if covered {
+        let existing = ctx
+            .grants
+            .authorize(
+                &from_project_id,
+                target_project_id.as_deref(),
+                &target_root,
+                ops.first().map(String::as_str).unwrap_or("read"),
+                paths.first().map(String::as_str).unwrap_or(""),
+                now,
+            )
+            .map(|grant| grant.grant_id);
+        return Ok(json!({"grant_id": existing, "status": grants::STATUS_ACTIVE}));
+    }
+    let expiry_mode = param_string(params, "expiry_mode").unwrap_or_else(|| grants::EXPIRY_TASK.into());
+    let request = ctx.grants.request_access(
+        grants::PendingAccessRequest {
+            from_project_id: from_project_id.clone(),
+            target_project_id: target_project_id.clone(),
+            target_root: target_root.clone(),
+            ops: ops.clone(),
+            paths,
+            topics,
+            reason: reason.clone(),
+            expiry_mode,
+            session_id: Some(caller.session_id.clone()),
+            ..Default::default()
+        },
+        now,
+    );
+    // Tell the Personal Agent a request is waiting.
+    if let Some(parent) = ctx
+        .subagents
+        .get(&caller.session_id)
+        .map(|record| record.parent_session_id)
+        .filter(|parent| !parent.trim().is_empty())
+    {
+        deliver_to_parent(
+            ctx,
+            &parent,
+            messages::KIND_NOTICE,
+            format!(
+                "[cross-project request {}] {from_project_id} asks for {} on {target_root}: {reason}",
+                request.pending_id,
+                ops.join(",")
+            ),
+        );
+    }
+    Ok(json!({"pending_id": request.pending_id, "status": "pending"}))
+}
+
+fn cross_project_grants(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    if !matches!(caller.role.as_str(), "personal" | "project") {
+        return Err("E_ROLE_TOOL_DENIED: grants are not visible to workers".into());
+    }
+    let filter_project = param_string(params, "project_id");
+    let filter_grant = param_string(params, "grant_id");
+    let grants: Vec<grants::CrossProjectGrant> = ctx
+        .grants
+        .list()
+        .into_iter()
+        .filter(|grant| {
+            caller.role == "personal"
+                || caller.project_id.as_deref().is_some_and(|own| {
+                    grant.from_project_id == own
+                        || grant.target_project_id.as_deref() == Some(own)
+                })
+        })
+        .filter(|grant| {
+            filter_project.as_deref().is_none_or(|project_id| {
+                grant.from_project_id == project_id
+                    || grant.target_project_id.as_deref() == Some(project_id)
+            })
+        })
+        .filter(|grant| {
+            filter_grant
+                .as_deref()
+                .is_none_or(|grant_id| grant.grant_id == grant_id)
+        })
+        .collect();
+    Ok(json!({"grants": grants}))
+}
+
+fn cross_project_revoke(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "cross_project_revoke")?;
+    let grant_id = param_string(params, "grant_id")
+        .ok_or_else(|| "E_LIMIT: grant_id is required".to_string())?;
+    let revoked = ctx.grants.revoke(&grant_id, &caller.session_id, now_ms());
+    if revoked.is_empty() {
+        return Err(format!("E_LIMIT: no active grant {grant_id}"));
+    }
+    Ok(json!({"revoked": revoked}))
 }
 
 #[derive(Debug)]
@@ -1765,6 +3070,30 @@ fn swarm_spawn(
 ) -> Result<Value, String> {
     let parent_id = require_parent_caller(caller_session_id, params)?;
     ensure_root_parent(ctx, parent_id)?;
+    let caller = resolve_caller(ctx, parent_id);
+    if caller.role == "personal" {
+        return Err(
+            "E_ROLE_TOOL_DENIED: the Personal Agent dispatches to project leads, not workers"
+                .into(),
+        );
+    }
+    let worker_function = param_string(params, "worker_function")
+        .unwrap_or_else(|| "general".to_string());
+    if prompts::WorkerFunction::parse(&worker_function).is_none() {
+        return Err(format!(
+            "E_LIMIT: unknown worker_function {worker_function}"
+        ));
+    }
+    let task_brief = match params.get("task_brief").filter(|value| value.is_object()) {
+        Some(brief) => Some(render_worker_brief(&worker_function, brief)?),
+        None => None,
+    };
+    let spec = SpawnSpec {
+        role: "worker",
+        project_id: caller.project_id.as_deref(),
+        worker_function: Some(&worker_function),
+        task_brief,
+    };
     let inputs = parse_swarm_tasks(params)?;
     let swarm_id = new_swarm_id();
     let now = now_ms();
@@ -1796,7 +3125,7 @@ fn swarm_spawn(
         let mut task_params = params.clone();
         task_params["task"] = json!(input.task);
         task_params["label"] = json!(input.label);
-        match spawn_child_inner(ctx, parent_id, &task_params, Some((&swarm_id, &task_id))) {
+        match spawn_child_inner(ctx, parent_id, &task_params, Some((&swarm_id, &task_id)), &spec) {
             Ok(child) => {
                 ctx.subagents.update_swarm(&swarm_id, |board| {
                     if let Some(task) = board.tasks.iter_mut().find(|task| task.id == task_id) {
@@ -1908,12 +3237,88 @@ fn post_to_swarm(
     }))
 }
 
+/// A Project Lead's turn ended without an explicit report: keep the registry's
+/// status/summary current and end the task's grants.
+pub(super) fn on_project_settled(
+    ctx: &BridgeContext,
+    session_id: &str,
+    status: &str,
+    detail: &str,
+) {
+    let caller = resolve_caller(ctx, session_id);
+    if caller.role != "project" {
+        return;
+    }
+    let Some(project_id) = caller.project_id else {
+        return;
+    };
+    let project_status = match status {
+        "done" => projects::STATUS_DONE,
+        "error" | "failed" | "crashed" => projects::STATUS_FAILED,
+        "aborted" => projects::STATUS_BLOCKED,
+        _ => projects::STATUS_IDLE,
+    };
+    let summary = messages::bound_summary(messages::KIND_RESULT, detail);
+    ctx.projects.update(&project_id, |project| {
+        project.status = project_status.to_string();
+        project.last_summary = summary;
+    });
+    ctx.grants
+        .invalidate_session(session_id, grants::REASON_TASK_END, now_ms());
+}
+
+/// A Personal turn ended: remind once about questions still waiting on
+/// Personal. Never loops: each question is reminded only once.
+pub(super) fn remind_personal_questions(ctx: &BridgeContext, session_id: &str) {
+    let caller = resolve_caller(ctx, session_id);
+    if caller.role != "personal" {
+        return;
+    }
+    let waiting = ctx.questions.take_unreminded();
+    if waiting.is_empty() {
+        return;
+    }
+    let lines: Vec<String> = waiting
+        .iter()
+        .map(|record| {
+            format!(
+                "[question {} waiting] {}",
+                record.question_id, record.question
+            )
+        })
+        .collect();
+    deliver_to_parent(
+        ctx,
+        session_id,
+        messages::KIND_NOTICE,
+        lines.join("\n"),
+    );
+}
+
+/// Queue a report for a parent session, or wake it when the delivery policy
+/// allows. A live worker takes the message directly; an idle parent is woken
+/// for terminal/question kinds (self-wake) or queued in pending.
 pub(super) fn deliver_to_parent(
-    workers: &SharedWorkers,
-    store: &Arc<SubagentStore>,
+    ctx: &BridgeContext,
     parent_session_id: &str,
+    kind: &str,
     content: String,
 ) {
+    let now = now_ms();
+    let message = messages::Message {
+        kind: kind.to_string(),
+        to_session_id: parent_session_id.to_string(),
+        summary: content.clone(),
+        ..Default::default()
+    };
+    let decision = ctx
+        .policy
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .accept(message, now);
+    if decision.duplicate {
+        return;
+    }
     let command = PiSessionCommand::Inject {
         content: content.clone(),
         mode: InjectMode::FollowUp,
@@ -1921,10 +3326,50 @@ pub(super) fn deliver_to_parent(
         reply: None,
         trigger: RunTrigger::ParentMessage,
     };
-    if route(workers, parent_session_id, command) {
+    if route(&ctx.workers, parent_session_id, command) {
+        ctx.policy
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .note_delivered(parent_session_id, now);
         return;
     }
-    store.push_pending(parent_session_id, content);
+    if decision.wake
+        && inject_to_worker(
+            ctx,
+            parent_session_id,
+            content.clone(),
+            InjectMode::FollowUp,
+            true,
+        )
+        .is_ok()
+    {
+        return;
+    }
+    ctx.subagents.push_pending(parent_session_id, content);
+}
+
+#[cfg(test)]
+/// A context wired to temporary stores so no test touches real state.
+pub(super) fn test_context_with(directory: &Path) -> BridgeContext {
+    let updates = crate::harness::test_update_sender();
+    let mut ctx = BridgeContext::new(
+        Arc::new(Mutex::new(HashMap::new())),
+        Arc::new(Mutex::new(HashSet::new())),
+        updates,
+        Arc::new(SubagentStore::with_directory(directory.join("subagents"))),
+        ControlInfo::disabled(),
+        Arc::new(Mutex::new(HashSet::new())),
+    );
+    ctx.projects = Arc::new(projects::ProjectStore::with_directory(
+        directory.join("projects"),
+    ));
+    ctx.questions = Arc::new(questions::QuestionStore::with_directory(
+        directory.join("questions"),
+    ));
+    ctx.grants = Arc::new(grants::GrantStore::with_directory(directory.join("grants")));
+    ctx.personal_dir = directory.to_path_buf();
+    ctx.audit_dir = directory.join("audit");
+    ctx
 }
 
 #[cfg(test)]
@@ -1932,15 +3377,7 @@ mod tests {
     use super::*;
 
     fn test_context(directory: &Path) -> BridgeContext {
-        let updates = crate::harness::test_update_sender();
-        BridgeContext {
-            workers: Arc::new(Mutex::new(HashMap::new())),
-            watched: Arc::new(Mutex::new(HashSet::new())),
-            updates,
-            subagents: Arc::new(SubagentStore::with_directory(directory.to_path_buf())),
-            control: ControlInfo::disabled(),
-            starting: Arc::new(Mutex::new(HashSet::new())),
-        }
+        test_context_with(directory)
     }
 
     fn record(id: &str, parent: &str, status: &str) -> SubagentRecord {
@@ -1956,6 +3393,17 @@ mod tests {
             updated_at_ms: 1,
             swarm_id: None,
             task_id: None,
+            ..Default::default()
+        }
+    }
+
+    /// A record for a Project Lead session inside project `project_id`.
+    fn project_record(id: &str, parent: &str, project_id: &str) -> SubagentRecord {
+        SubagentRecord {
+            role: Some("project".into()),
+            project_id: Some(project_id.into()),
+            label: format!("project-{project_id}"),
+            ..record(id, parent, "idle")
         }
     }
 
@@ -1963,7 +3411,7 @@ mod tests {
     fn spawn_options_pin_the_desktop_agent_and_session_dirs() {
         let directory = tempfile::tempdir().unwrap();
         let ctx = test_context(directory.path());
-        let options = base_options(&ctx, None, "token");
+        let options = base_options(&ctx, None, &AgentEnv::default(), "token");
         let value = |key: &str| {
             options
                 .env
@@ -1992,7 +3440,8 @@ mod tests {
             config_at(&path),
             AgentsConfig {
                 subagents: true,
-                swarm: false
+                swarm: false,
+                ..AgentsConfig::default()
             }
         );
         fs::write(
@@ -2004,7 +3453,8 @@ mod tests {
             config_at(&path),
             AgentsConfig {
                 subagents: false,
-                swarm: true
+                swarm: true,
+                ..AgentsConfig::default()
             }
         );
         fs::write(&path, "not toml = [").unwrap();
@@ -2026,6 +3476,7 @@ mod tests {
             updated_at_ms: 10,
             swarm_id: None,
             task_id: None,
+            ..Default::default()
         };
         write_meta_to(directory.path(), &record).unwrap();
         let read = read_meta_from(directory.path(), "child-1").unwrap();
@@ -2143,32 +3594,98 @@ mod tests {
         let mut child = root.clone();
         child.id = "child".into();
         child.parent_session_id = Some("root".into());
-        assert!(validate_root_parent(&root, None).is_ok());
-        assert!(validate_root_parent(&child, None).is_err());
-        assert!(validate_root_parent(&root, Some(&record("root", "other", "done"))).is_err());
+        assert!(validate_spawn_parent(&root, None).is_ok());
+        assert!(validate_spawn_parent(&child, None).is_err());
+        assert!(validate_spawn_parent(&root, Some(&record("root", "other", "done"))).is_err());
+
+        // A Project Lead may spawn workers; a worker and the Personal Agent
+        // may not spawn anything.
+        let lead = project_record("lead", "personal", "proj-1");
+        assert!(validate_spawn_parent(&child, Some(&lead)).is_ok());
+        let worker = record("worker", "lead", "running");
+        assert!(validate_spawn_parent(&child, Some(&worker)).is_err());
+        let personal = SubagentRecord {
+            role: Some("personal".into()),
+            ..record("personal", "", "idle")
+        };
+        let error = validate_spawn_parent(&root, Some(&personal)).unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
     }
 
     #[test]
-    fn enforces_per_parent_and_global_concurrency_limits() {
+    fn enforces_role_limits_and_counts_only_running_children() {
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
-        for index in 0..4 {
-            store.put(record(&format!("a{index}"), "parent-a", "running"));
+        // A Project Lead runs at most 3 active workers by default.
+        for index in 0..3 {
+            store.put(record(&format!("w{index}"), "lead-a", "running"));
         }
-        let error = store.ensure_spawn_allowed("parent-a").unwrap_err();
-        assert!(error.contains("max 4"), "{error}");
-        assert!(store.ensure_spawn_allowed("parent-b").is_ok());
-        store.put(record("b0", "parent-b", "running"));
-        store.put(record("b1", "parent-b", "running"));
-        let error = store.ensure_spawn_allowed("parent-c").unwrap_err();
-        assert!(error.contains("global") && error.contains("max 6"), "{error}");
+        let error = store.ensure_spawn_allowed("lead-a", "project", 3).unwrap_err();
+        assert!(error.contains("max 3"), "{error}");
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+        // Idle and blocked workers do not take a slot.
+        store.put(record("idle-w", "lead-b", "idle"));
+        store.put(record("blocked-w", "lead-b", "blocked"));
+        assert!(store.ensure_spawn_allowed("lead-b", "project", 3).is_ok());
+        // A configured limit of 4 allows one more; the hard cap stays 4.
+        assert!(store.ensure_spawn_allowed("lead-a", "project", 4).is_ok());
+        store.put(record("w3", "lead-a", "running"));
+        assert!(store.ensure_spawn_allowed("lead-a", "project", 99).is_err());
 
+        // Personal may run up to 8 active project leads.
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        for index in 0..8 {
+            store.put(SubagentRecord {
+                role: Some("project".into()),
+                ..record(&format!("lead{index}"), "personal", "running")
+            });
+        }
+        let error = store.ensure_spawn_allowed("personal", "personal", 3).unwrap_err();
+        assert!(error.contains("max 8"), "{error}");
+        // Idle project leads do not count.
+        store.put(SubagentRecord {
+            role: Some("project".into()),
+            ..record("idle-lead", "personal", "idle")
+        });
+        assert!(store.ensure_spawn_allowed("personal", "personal", 3).is_err());
+        store.put(SubagentRecord {
+            role: Some("project".into()),
+            ..record("done-lead", "personal", "done")
+        });
+
+        // Global worker cap: 12 active workers across projects.
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        for index in 0..12 {
+            store.put(record(&format!("g{index}"), &format!("lead-{index}"), "running"));
+        }
+        let error = store.ensure_spawn_allowed("fresh-lead", "project", 3).unwrap_err();
+        assert!(error.contains("global worker limit") && error.contains("max 12"), "{error}");
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
         for index in 0..4 {
             store.put(record(&format!("done{index}"), "parent-a", "done"));
         }
-        assert!(store.ensure_spawn_allowed("parent-a").is_ok());
+        assert!(store.ensure_spawn_allowed("parent-a", "root", 3).is_ok());
+    }
+
+    #[test]
+    fn reparenting_and_pending_move_follow_a_personal_fork() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        store.put(project_record("lead-1", "personal-old", "proj-1"));
+        store.put(record("other", "someone-else", "running"));
+        store.push_pending("personal-old", "queued report".into());
+        assert_eq!(store.reparent_children("personal-old", "personal-new"), 1);
+        assert_eq!(
+            store.get("lead-1").unwrap().parent_session_id,
+            "personal-new"
+        );
+        assert_eq!(store.get("other").unwrap().parent_session_id, "someone-else");
+        assert_eq!(store.move_pending("personal-old", "personal-new"), 1);
+        assert!(store.take_pending("personal-old").is_empty());
+        assert_eq!(store.take_pending("personal-new"), vec!["queued report"]);
     }
 
     #[test]
@@ -2314,6 +3831,7 @@ mod tests {
             workers: ctx.workers.clone(),
             updates: ctx.updates.clone(),
             store: ctx.subagents.clone(),
+            ctx: ctx.clone(),
         };
         binding.set_status("crashed", Some("process exited".into()));
         binding.deliver_report("crashed", "process exited");
@@ -2372,7 +3890,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ctx.subagents.get("child").unwrap().status, "blocked");
-        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        let store = SubagentStore::with_directory(directory.path().join("subagents"));
         let board = store.get_swarm("swarm-1").unwrap();
         assert_eq!(board.tasks[0].status, "blocked");
         assert_eq!(board.tasks[0].messages.len(), 2);
@@ -2397,7 +3915,9 @@ mod tests {
         assert!(EXTENSION_SOURCE.contains("const SWARM_MAX_TASKS = 4;"));
         assert!(EXTENSION_SOURCE.contains("COPIE_SESSION_TOKEN"));
         assert!(!EXTENSION_SOURCE.contains("COPIE_CONTROL_TOKEN"));
-        assert!(EXTENSION_SOURCE.contains("if (PARENT_SESSION_ID)"));
+        // The extension picks its role tool matrix from the frozen env var.
+        assert!(EXTENSION_SOURCE.contains("COPIE_AGENT_ROLE"));
+        assert!(EXTENSION_SOURCE.contains("PARENT_SESSION_ID"));
         assert!(EXTENSION_SOURCE.contains("\"swarm_post\""));
     }
 
@@ -2426,5 +3946,736 @@ mod tests {
         assert_eq!(record.session_id, "child");
         assert_eq!(record.swarm_id, None);
         assert_eq!(record.task_id, None);
+        // Legacy records read as workers with no project or function.
+        assert_eq!(record.role, None);
+        assert_eq!(record.project_id, None);
+        assert_eq!(record.worker_function, None);
+        assert_eq!(record.needs_user, None);
+        assert_eq!(record.question_id, None);
+        assert_eq!(record.prompt_version, None);
+        assert_eq!(record.prompt_hash, None);
+        assert_eq!(record.task_brief, None);
+    }
+
+    /// A world with a Personal session, one project and its Project Lead.
+    fn personal_and_project(directory: &Path) -> (BridgeContext, projects::ProjectRecord) {
+        let ctx = test_context(directory);
+        let personal = projects::PersonalRecord {
+            session_id: "personal-1".into(),
+            cwd: directory.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        projects::save_personal_at(&ctx.personal_dir, &personal).unwrap();
+        let now = now_ms();
+        let project = projects::ProjectRecord {
+            project_id: "proj-1".into(),
+            name: "Payments".into(),
+            goal: "refactor".into(),
+            root: projects::canonical_root(directory),
+            origin: projects::ORIGIN_AGENT.into(),
+            agent_session_id: "lead-1".into(),
+            status: projects::STATUS_IDLE.into(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            ..Default::default()
+        };
+        ctx.projects.put(project.clone()).unwrap();
+        ctx.subagents
+            .put(project_record("lead-1", "personal-1", "proj-1"));
+        (ctx, project)
+    }
+
+    #[test]
+    fn project_rpcs_require_the_personal_role_and_hide_workers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        // A worker cannot list or dispatch projects.
+        ctx.subagents.put(record("w1", "lead-1", "running"));
+        let error = handle_rpc(&ctx, "w1", "project_list", &json!({})).unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+        let error = handle_rpc(
+            &ctx,
+            "w1",
+            "project_send",
+            &json!({"project_id": "proj-1", "kind": "dispatch", "task": "x"}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+
+        let listed = handle_rpc(&ctx, "personal-1", "project_list", &json!({})).unwrap();
+        assert_eq!(listed["projects"][0]["project_id"], "proj-1");
+        assert_eq!(listed["projects"][0]["origin"], "agent");
+
+        // `summary` never lists workers; `full` does, with bounded output.
+        ctx.subagents.put(SubagentRecord {
+            worker_function: Some("dev".into()),
+            last_output: "working".into(),
+            ..record("w1", "lead-1", "running")
+        });
+        let summary = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_status",
+            &json!({"project_id": "proj-1"}),
+        )
+        .unwrap();
+        assert!(summary["projects"][0].get("workers").is_none());
+        assert!(!summary.to_string().contains("w1"));
+        let full = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_status",
+            &json!({"project_id": "proj-1", "detail": "full"}),
+        )
+        .unwrap();
+        assert_eq!(full["projects"][0]["workers"][0]["session_id"], "w1");
+        assert_eq!(full["projects"][0]["workers"][0]["worker_function"], "dev");
+    }
+
+    #[test]
+    fn project_create_rejects_bad_roots_and_rolls_back_a_failed_lead() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let error = handle_rpc(&ctx, "personal-1", "project_create", &json!({"name": "X", "root": "../escape"}))
+            .unwrap_err();
+        assert!(error.contains("..") || error.contains("escapes"), "{error}");
+        assert!(handle_rpc(&ctx, "personal-1", "project_create", &json!({})).is_err());
+
+        // The Personal session has no pi session file here, so spawning the
+        // lead fails and the registry entry must be rolled back.
+        let error = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_create",
+            &json!({"name": "New Idea"}),
+        )
+        .unwrap_err();
+        assert!(error.contains("parent session") || error.contains("session"), "{error}");
+        assert_eq!(ctx.projects.list().len(), 1);
+        assert!(ctx
+            .projects
+            .list()
+            .iter()
+            .all(|project| project.name != "New Idea"));
+    }
+
+    #[test]
+    fn project_question_waits_on_personal_and_never_on_the_user() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+
+        let result = handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({
+                "kind": "question",
+                "message": "Should the old token stay supported?",
+                "needs_user": true,
+                "options": [{"label": "A", "meaning": "keep"}, {"label": "B", "meaning": "drop"}],
+                "recommendation": "B"
+            }),
+        )
+        .unwrap();
+        let question_id = result["question_id"].as_str().unwrap().to_string();
+        // `needs_user` is a hint: the project waits on Personal, not the user.
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WAITING_AGENT
+        );
+        let record = ctx.questions.get(&question_id).unwrap();
+        assert_eq!(record.state, questions::STATE_OPEN);
+        assert!(record.needs_user);
+        assert_eq!(record.options.len(), 2);
+        assert_eq!(
+            ctx.subagents.get("lead-1").unwrap().question_id.as_deref(),
+            Some(question_id.as_str())
+        );
+        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
+            panic!("expected a report to Personal");
+        };
+        assert!(content.contains("[project \"Payments\" question]"), "{content}");
+
+        // A repeated question in the same project merges into the same record.
+        let again = handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "blocked", "message": "Should the old token stay supported?"}),
+        )
+        .unwrap();
+        assert_eq!(again["question_id"].as_str(), Some(question_id.as_str()));
+        assert_eq!(ctx.questions.list().len(), 1);
+    }
+
+    /// A stand-in worker that acknowledges injected messages and forwards
+    /// their content to the test.
+    fn fake_worker(ctx: &BridgeContext, id: &str) -> std::sync::mpsc::Receiver<String> {
+        let (tx, rx) = channel();
+        let (content_tx, content_rx) = channel();
+        lock_workers(&ctx.workers).insert(id.to_string(), tx);
+        std::thread::spawn(move || {
+            while let Ok(command) = rx.recv() {
+                if let PiSessionCommand::Inject { content, reply, .. } = command {
+                    let _ = content_tx.send(content);
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Ok(()));
+                    }
+                }
+            }
+        });
+        content_rx
+    }
+
+    #[test]
+    fn clarify_is_capped_and_bound_to_its_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let lead_rx = fake_worker(&ctx, "lead-1");
+        let reported = handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "question", "message": "Which database?"}),
+        )
+        .unwrap();
+        let question_id = reported["question_id"].as_str().unwrap().to_string();
+
+        let clarify = json!({
+            "project_id": "proj-1",
+            "question_id": question_id,
+            "questions": [{"q": "which db?", "why": "schema", "impact": "migrations"}]
+        });
+        for round in 1..=3 {
+            let result = handle_rpc(&ctx, "personal-1", "project_clarify", &clarify).unwrap();
+            assert_eq!(result["clarify_round"], round);
+        }
+        let error = handle_rpc(&ctx, "personal-1", "project_clarify", &clarify).unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+        // The project stays waiting_agent while clarifying.
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WAITING_AGENT
+        );
+        let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(content.contains("clarify round 1"), "{content}");
+
+        // Too many questions or a missing why is refused before anything is sent.
+        let too_many = json!({
+            "project_id": "proj-1", "question_id": question_id,
+            "questions": [
+                {"q": "a", "why": "b", "impact": "c"}, {"q": "a", "why": "b", "impact": "c"},
+                {"q": "a", "why": "b", "impact": "c"}, {"q": "a", "why": "b", "impact": "c"},
+                {"q": "a", "why": "b", "impact": "c"}
+            ]
+        });
+        assert!(handle_rpc(&ctx, "personal-1", "project_clarify", &too_many).is_err());
+
+        // A question from another project is refused.
+        ctx.projects
+            .put(projects::ProjectRecord {
+                project_id: "proj-2".into(),
+                name: "Other".into(),
+                agent_session_id: "lead-2".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let wrong = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_clarify",
+            &json!({
+                "project_id": "proj-2",
+                "question_id": question_id,
+                "questions": [{"q": "a", "why": "b", "impact": "c"}]
+            }),
+        )
+        .unwrap_err();
+        assert!(wrong.starts_with("E_SCOPE_DENIED:"), "{wrong}");
+    }
+
+    #[test]
+    fn ask_user_moves_to_waiting_user_and_answers_close_the_question() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let lead_rx = fake_worker(&ctx, "lead-1");
+        let reported = handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "question", "message": "Keep the old token?"}),
+        )
+        .unwrap();
+        let question_id = reported["question_id"].as_str().unwrap().to_string();
+
+        // An oversized card is refused.
+        let too_long = handle_rpc(
+            &ctx,
+            "personal-1",
+            "ask_user",
+            &json!({
+                "background": "b".repeat(500),
+                "question": "q".repeat(200),
+                "project_id": "proj-1",
+                "question_id": question_id
+            }),
+        )
+        .unwrap_err();
+        assert!(too_long.starts_with("E_LIMIT:"), "{too_long}");
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WAITING_AGENT
+        );
+
+        let card = handle_rpc(
+            &ctx,
+            "personal-1",
+            "ask_user",
+            &json!({
+                "background": "Payment refactor blocks the release.",
+                "question": "Keep the old token?",
+                "project_id": "proj-1",
+                "question_id": question_id,
+                "options": [{"label": "A", "meaning": "keep"}, {"label": "B", "meaning": "drop"}],
+                "recommendation": "B"
+            }),
+        )
+        .unwrap();
+        assert_eq!(card["state"], "awaiting_user");
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WAITING_USER
+        );
+
+        let answered = handle_rpc(
+            &ctx,
+            "personal-1",
+            "question_answer",
+            &json!({"question_id": question_id, "answer": "B", "source": "user"}),
+        )
+        .unwrap();
+        assert_eq!(answered["ok"], true);
+        assert_eq!(answered["project_id"], "proj-1");
+        let record = ctx.questions.get(&question_id).unwrap();
+        assert_eq!(record.state, questions::STATE_CLOSED);
+        assert_eq!(record.answer, "B");
+        assert_eq!(record.source, "user");
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WORKING
+        );
+        let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(content.contains("answer to"), "{content}");
+        assert!(content.contains('B'));
+    }
+
+    #[test]
+    fn project_answer_closes_the_question_and_answers_with_basis() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let lead_rx = fake_worker(&ctx, "lead-1");
+        let reported = handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "question", "message": "Which migration tool?"}),
+        )
+        .unwrap();
+        let question_id = reported["question_id"].as_str().unwrap().to_string();
+        let answer = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({
+                "project_id": "proj-1",
+                "kind": "answer",
+                "answer": "Use the existing migration runner.",
+                "question_id": question_id,
+                "basis": "project_decision"
+            }),
+        )
+        .unwrap();
+        assert_eq!(answer["accepted"], true);
+        assert_eq!(answer["question_id"], question_id);
+        let record = ctx.questions.get(&question_id).unwrap();
+        assert_eq!(record.state, questions::STATE_CLOSED);
+        assert_eq!(record.source, "personal");
+        assert_eq!(record.basis, "project_decision");
+        let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(content.contains("[Message from Personal Agent]"), "{content}");
+        assert!(content.contains("migration runner"));
+        assert_eq!(
+            ctx.projects.get("proj-1").unwrap().status,
+            projects::STATUS_WORKING
+        );
+        // A dispatch with an unknown project is refused.
+        let error = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({"project_id": "proj-nope", "kind": "dispatch", "task": "x"}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+    }
+
+    #[test]
+    fn dispatch_declares_cross_project_grants_and_revoke_cascades() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let lead_rx = fake_worker(&ctx, "lead-1");
+        let target = tempfile::tempdir().unwrap();
+        let target_root = projects::canonical_root(target.path());
+        let result = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({
+                "project_id": "proj-1",
+                "kind": "dispatch",
+                "task": "Update the backend contract",
+                "allowed_roots": [target.path().to_string_lossy()],
+                "ops": ["read", "write"],
+                "memory_topics": ["interfaces"]
+            }),
+        )
+        .unwrap();
+        let grant_ids = result["grant_ids"].as_array().unwrap();
+        assert_eq!(grant_ids.len(), 1);
+        let grant_id = grant_ids[0].as_str().unwrap().to_string();
+        let grant = ctx.grants.get(&grant_id).unwrap();
+        assert_eq!(grant.expiry_mode, grants::EXPIRY_TASK);
+        assert_eq!(grant.target_root, target_root);
+        assert_eq!(grant.evidence.message_id.is_some(), true);
+        // A root-only target has no project memory scope to read.
+        assert!(grant.memory_access.is_none());
+        let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(content.contains("[Message from Personal Agent]"), "{content}");
+
+        // A dispatch that names another project creates a grant with read-only
+        // memory access limited to the declared topics.
+        let other_root = tempfile::tempdir().unwrap();
+        ctx.projects
+            .put(projects::ProjectRecord {
+                project_id: "proj-2".into(),
+                name: "Backend".into(),
+                root: projects::canonical_root(other_root.path()),
+                agent_session_id: "lead-2".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let named = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({
+                "project_id": "proj-1",
+                "kind": "dispatch",
+                "task": "Change the contract",
+                "involved_projects": ["proj-2"],
+                "ops": ["read"],
+                "memory_topics": ["interfaces"]
+            }),
+        )
+        .unwrap();
+        let named_id = named["grant_ids"][0].as_str().unwrap().to_string();
+        let named_grant = ctx.grants.get(&named_id).unwrap();
+        let access = named_grant.memory_access.unwrap();
+        assert_eq!(access.mode, "read_only");
+        assert_eq!(access.scope, "project:proj-2");
+        assert_eq!(access.topics, vec!["interfaces".to_string()]);
+        // An unknown involved project is refused.
+        let error = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({
+                "project_id": "proj-1",
+                "kind": "dispatch",
+                "task": "x",
+                "involved_projects": ["proj-nope"]
+            }),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+
+        // Personal sees every grant; the project lead sees only its own.
+        let all = handle_rpc(&ctx, "personal-1", "cross_project_grants", &json!({})).unwrap();
+        assert_eq!(all["grants"].as_array().unwrap().len(), 2);
+        let own = handle_rpc(&ctx, "lead-1", "cross_project_grants", &json!({})).unwrap();
+        assert_eq!(own["grants"].as_array().unwrap().len(), 2);
+        let worker_error = handle_rpc(&ctx, "w1", "cross_project_grants", &json!({})).unwrap_err();
+        assert!(worker_error.starts_with("E_ROLE_TOOL_DENIED:"), "{worker_error}");
+
+        let revoked = handle_rpc(
+            &ctx,
+            "personal-1",
+            "cross_project_revoke",
+            &json!({"grant_id": grant_id}),
+        )
+        .unwrap();
+        assert_eq!(revoked["revoked"][0], grant_id);
+        assert_eq!(ctx.grants.get(&grant_id).unwrap().status, grants::STATUS_REVOKED);
+        let error = handle_rpc(
+            &ctx,
+            "personal-1",
+            "cross_project_revoke",
+            &json!({"grant_id": grant_id}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+        // A project lead cannot revoke grants.
+        let error = handle_rpc(
+            &ctx,
+            "lead-1",
+            "cross_project_revoke",
+            &json!({"grant_id": grant_id}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+    }
+
+    #[test]
+    fn cross_project_requests_queue_and_notify_personal() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+        let target = tempfile::tempdir().unwrap();
+        let result = handle_rpc(
+            &ctx,
+            "lead-1",
+            "request_cross_project_access",
+            &json!({
+                "target_root": target.path().to_string_lossy(),
+                "ops": ["read"],
+                "reason": "need the API contract"
+            }),
+        )
+        .unwrap();
+        assert_eq!(result["status"], "pending");
+        assert!(result["pending_id"].as_str().unwrap().starts_with("req-"));
+        assert_eq!(ctx.grants.pending_requests().len(), 1);
+        // Personal is told a request is waiting; a worker cannot ask.
+        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
+            panic!("expected a notice to Personal");
+        };
+        assert!(content.contains("cross-project request"), "{content}");
+        ctx.subagents.put(record("w1", "lead-1", "running"));
+        let error = handle_rpc(
+            &ctx,
+            "w1",
+            "request_cross_project_access",
+            &json!({"target_root": target.path().to_string_lossy(), "ops": ["read"], "reason": "x"}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+    }
+
+    #[test]
+    fn worker_results_must_carry_test_evidence_and_are_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        ctx.subagents.put(SubagentRecord {
+            role: Some("worker".into()),
+            worker_function: Some("dev".into()),
+            project_id: Some("proj-1".into()),
+            ..record("w1", "lead-1", "running")
+        });
+        let (lead_tx, lead_rx) = channel();
+        lock_workers(&ctx.workers).insert("lead-1".into(), lead_tx);
+
+        let error = handle_rpc(
+            &ctx,
+            "w1",
+            "report",
+            &json!({"kind": "result", "message": "all tests pass"}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{error}");
+        // Nothing reached the Project Lead and the rejection was audited.
+        assert!(lead_rx.try_recv().is_err());
+        let audit = std::fs::read_to_string(ctx.audit_dir.join("test_integrity.jsonl")).unwrap();
+        let entry: Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
+        assert_eq!(entry["decision"], "reject");
+        assert_eq!(entry["code"], "E_TEST_EVIDENCE_REQUIRED");
+
+        // Weakening tests without a reason is refused as an integrity issue.
+        let error = handle_rpc(
+            &ctx,
+            "w1",
+            "report",
+            &json!({
+                "kind": "result",
+                "message": "done",
+                "test_evidence": [{"command": "cargo test", "exit_code": 0}],
+                "test_integrity": {"no_gaming": true},
+                "test_changes": [{"files": ["tests/a.rs"], "assertions_changed": false}]
+            }),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_TEST_INTEGRITY:"), "{error}");
+
+        let ok = handle_rpc(
+            &ctx,
+            "w1",
+            "report",
+            &json!({
+                "kind": "result",
+                "message": "done",
+                "test_evidence": [{"command": "cargo test", "exit_code": 0, "passed": 12}],
+                "test_integrity": {"no_gaming": true, "unverified_items": ["manual ui check"]}
+            }),
+        )
+        .unwrap();
+        assert_eq!(ok["kind"], "result");
+        let PiSessionCommand::Inject { content, .. } = lead_rx.try_recv().unwrap() else {
+            panic!("expected the result report to reach the Project Lead");
+        };
+        assert!(content.contains("[subagent \"label-w1\" result]"), "{content}");
+        let audit = std::fs::read_to_string(ctx.audit_dir.join("test_integrity.jsonl")).unwrap();
+        assert!(audit.lines().count() >= 2);
+    }
+
+    #[test]
+    fn a_project_result_report_updates_the_registry_and_ends_task_grants() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+        let grant = ctx
+            .grants
+            .create(
+                grants::dispatch_grant(
+                    "proj-1",
+                    None,
+                    "/repo/b".into(),
+                    vec![],
+                    vec!["read".into()],
+                    vec![],
+                    Some("task-1".into()),
+                    Some("lead-1".into()),
+                    Some("msg-1".into()),
+                    None,
+                    None,
+                    None,
+                ),
+                1_000,
+            )
+            .unwrap();
+        handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "result", "message": "Integrated and verified."}),
+        )
+        .unwrap();
+        let project = ctx.projects.get("proj-1").unwrap();
+        assert_eq!(project.status, projects::STATUS_DONE);
+        assert_eq!(project.last_summary, "Integrated and verified.");
+        assert_eq!(
+            ctx.grants.get(&grant.grant_id).unwrap().status,
+            grants::STATUS_EXPIRED
+        );
+        assert_eq!(
+            ctx.grants.get(&grant.grant_id).unwrap().expired_reason.as_deref(),
+            Some(grants::REASON_TASK_END)
+        );
+        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
+            panic!("expected the result to reach Personal");
+        };
+        assert!(content.contains("[project \"Payments\" result]"), "{content}");
+    }
+
+    #[test]
+    fn base_options_bind_the_role_environment_and_static_prompt() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        let env = AgentEnv {
+            role: "project".into(),
+            project_id: Some("proj-1".into()),
+            worker_function: None,
+        };
+        let options = base_options(&ctx, None, &env, "token");
+        let value = |key: &str| {
+            options
+                .env
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(value("COPIE_AGENT_ROLE"), Some("project".into()));
+        assert_eq!(value("COPIE_PROJECT_ID"), Some("proj-1".into()));
+        assert_eq!(value("COPIE_WORKER_FUNCTION"), None);
+        let prompt = options.append_system_prompt.unwrap();
+        let expected = prompts::static_system(&prompts::PromptProfile::project_lead())
+            .unwrap()
+            .0;
+        assert_eq!(prompt, expected);
+
+        let worker = AgentEnv {
+            role: "worker".into(),
+            project_id: Some("proj-1".into()),
+            worker_function: Some("verify".into()),
+        };
+        let options = base_options(&ctx, None, &worker, "token");
+        let value = |key: &str| {
+            options
+                .env
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(value("COPIE_AGENT_ROLE"), Some("worker".into()));
+        assert_eq!(value("COPIE_WORKER_FUNCTION"), Some("verify".into()));
+        let prompt = options.append_system_prompt.unwrap();
+        let expected = prompts::static_system(&prompts::PromptProfile::worker(
+            prompts::WorkerFunction::Verify,
+        ))
+        .unwrap()
+        .0;
+        assert_eq!(prompt, expected);
+    }
+
+    #[test]
+    fn worker_function_and_task_brief_are_validated_and_stored() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        // An unknown worker function is refused before any process starts.
+        let error = handle_rpc(
+            &ctx,
+            "parent-a",
+            "spawn",
+            &json!({"task": "x", "worker_function": "boss"}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+        // A task brief with missing required fields is refused too.
+        let error = handle_rpc(
+            &ctx,
+            "parent-a",
+            "spawn",
+            &json!({"task": "x", "worker_function": "dev", "task_brief": {}}),
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn a_forked_personal_session_moves_project_ownership_and_queue() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        ctx.subagents.push_pending("personal-1", "queued".into());
+        assert_eq!(ctx.subagents.reparent_children("personal-1", "personal-2"), 1);
+        assert_eq!(ctx.subagents.move_pending("personal-1", "personal-2"), 1);
+        assert_eq!(
+            ctx.subagents.get("lead-1").unwrap().parent_session_id,
+            "personal-2"
+        );
+        // The project group itself never changes: same project, same lead.
+        assert_eq!(ctx.projects.get("proj-1").unwrap().agent_session_id, "lead-1");
+        assert_eq!(ctx.subagents.take_pending("personal-2"), vec!["queued"]);
     }
 }

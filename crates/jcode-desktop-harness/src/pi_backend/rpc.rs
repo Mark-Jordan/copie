@@ -31,6 +31,9 @@ pub struct PiSpawnOptions {
     pub thinking: Option<String>,
     /// Extra environment variables for the child pi process.
     pub env: Vec<(String, String)>,
+    /// Fork an existing session into a new one in this process's cwd
+    /// (`pi --fork <session file>`). Used to move the Personal Agent.
+    pub fork: Option<std::path::PathBuf>,
 }
 
 /// Keep pi's console window hidden when the desktop runs on Windows.
@@ -75,7 +78,9 @@ impl PiRpc {
         let mut command = ProcessCommand::new(&launch.program);
         command.args(&launch.prefix_args);
         command.arg("--mode").arg("rpc");
-        if let Some(session) = session_file {
+        if let Some(fork) = &options.fork {
+            command.arg("--fork").arg(fork);
+        } else if let Some(session) = session_file {
             command.arg("--session").arg(session);
         }
         for extension in &options.extensions {

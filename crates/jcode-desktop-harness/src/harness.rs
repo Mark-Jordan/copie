@@ -122,6 +122,12 @@ pub enum Update {
     SessionForked {
         session: SessionInfo,
     },
+    /// The Personal Agent moved to a new directory and now has a new session.
+    /// The old session stays in history; the UI swaps its panel for `session`.
+    PersonalRelocated {
+        session: SessionInfo,
+        previous_session_id: String,
+    },
     /// History fetched for a session after attach.
     History {
         session_id: String,
@@ -228,6 +234,12 @@ pub enum Command {
     },
     CreateSession {
         working_dir: Option<String>,
+        request_id: Option<String>,
+    },
+    /// Fork the Personal Agent into `working_dir` and move its control
+    /// ownership there. Answered with `Update::PersonalRelocated`.
+    RelocatePersonal {
+        working_dir: String,
         request_id: Option<String>,
     },
     /// Create a native session on an SSH host. Paths are sent in SDK JSON,
@@ -956,6 +968,15 @@ fn run_with_transports(
             Command::Shutdown => break,
             Command::RefreshSessions => {
                 refresh_sessions(updates.clone(), None, session_refresh_in_flight.clone())
+            }
+            Command::RelocatePersonal {
+                working_dir,
+                request_id,
+            } => {
+                let _ = updates.send(Update::CommandFailed {
+                    session_id: request_id.unwrap_or_else(|| working_dir.clone()),
+                    reason: tr("the Personal Agent is not available on this bridge").into(),
+                });
             }
             Command::CreateSession {
                 working_dir,
