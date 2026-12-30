@@ -630,6 +630,76 @@ mod tests {
         host.terminal_release(id);
     }
 
+    /// The whole chain with no fakes: the Settings writer stores the choice in
+    /// config.toml, the resolver reads that file back, and the host starts the
+    /// chosen shell in a real PTY.
+    #[test]
+    fn saved_setting_drives_the_next_terminal() {
+        let _shell_env = lock_shell_env();
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[appearance]\ntheme = \"Pure Black\"\n").unwrap();
+        // SAFETY: this test holds the shell-env lock, so no other test reads PI_GUI_CONFIG concurrently.
+        unsafe { std::env::set_var("PI_GUI_CONFIG", &config) };
+
+        let saved = jcode_desktop_ui_core::config::set_terminal_shell("powershell").unwrap();
+        assert_eq!(saved, "powershell");
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.contains("theme = \"Pure Black\""), "other settings survive: {text}");
+        assert_eq!(
+            jcode_desktop_model::terminal_shell::configured_spec(),
+            "powershell"
+        );
+
+        let state = HostState::default();
+        let api = state.api();
+        // SAFETY: the table is a live, fully initialised HostApi of the current ABI whose context outlives the handle in this test.
+        let host = unsafe { HostHandle::new(&api) }.unwrap();
+        let id = host.terminal_create(None, None).expect("create PTY");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut cursor = 0;
+        let mut parser = handterm_common::terminal::Terminal::new(COLS, ROWS);
+        while Instant::now() < deadline {
+            let mut buffer = [0; 4096];
+            let read = host.terminal_read(id, cursor, &mut buffer);
+            cursor = read.next_cursor;
+            parser.process(&buffer[..read.copied]);
+            if let Some(responses) = parser.drain_responses() {
+                host.terminal_write(id, &responses);
+            }
+            if !parser.grid.get_all_text().trim().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(host.terminal_write(id, identity_command()));
+        let command_deadline = Instant::now() + Duration::from_secs(3);
+        let mut ran = false;
+        while Instant::now() < command_deadline {
+            let mut buffer = [0; 4096];
+            let read = host.terminal_read(id, cursor, &mut buffer);
+            cursor = read.next_cursor;
+            parser.process(&buffer[..read.copied]);
+            if let Some(responses) = parser.drain_responses() {
+                host.terminal_write(id, &responses);
+            }
+            // Only PowerShell expands $env: variables in this command.
+            if parser
+                .grid
+                .get_all_text()
+                .contains("jcode-terminal-ready jcode-desktop|truecolor")
+            {
+                ran = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        host.terminal_release(id);
+        // SAFETY: restores the name this test set.
+        unsafe { std::env::remove_var("PI_GUI_CONFIG") };
+        assert!(ran, "the saved PowerShell choice did not reach the spawned terminal");
+    }
+
     #[test]
     fn configured_shell_is_what_a_new_terminal_starts() {
         let _shell_env = lock_shell_env();
