@@ -193,6 +193,58 @@ fn tool_text_drag_copies_summary_output_and_error(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn bash_row_click_shows_the_command_and_hides_running_output(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::input::bind_keys);
+    let input = r#"{"command":"make build","intent":"compile"}"#;
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        let mut panel = Panel::new(
+            "bash-row".into(),
+            None,
+            None,
+            crate::harness::spawn_inert(),
+            cx,
+        );
+        *panel.items = vec![Item::Tool {
+            call_id: "call".into(),
+            name: "bash".into(),
+            input: input.into(),
+            output: "partial result".into(),
+            done: false,
+            error: None,
+        }];
+        panel
+    });
+    vcx.run_until_parked();
+    let summary = vcx.debug_bounds("tool-summary").unwrap();
+    vcx.simulate_click(summary.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    let running = drag_copy(vcx, "selectable-text-tool-detail-0");
+    assert!(running.contains("Tool call\nbash"));
+    assert!(running.contains("make build"));
+    assert!(!running.contains("partial result"));
+    assert!(!running.contains("Output"));
+
+    panel.update(vcx, |panel, cx| {
+        if let Item::Tool {
+            output,
+            done,
+            ..
+        } = &mut panel.items[0]
+        {
+            *output = "final result".into();
+            *done = true;
+        }
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let finished = drag_copy(vcx, "selectable-text-tool-detail-0");
+    assert!(finished.contains("make build"));
+    assert!(finished.contains("Output\nfinal result"));
+}
+
+#[gpui::test]
 fn pinned_task_selection_copies_without_collapsing_card(cx: &mut gpui::TestAppContext) {
     cx.update(crate::input::bind_keys);
     let (panel, vcx) = cx.add_window_view(|_, cx| {

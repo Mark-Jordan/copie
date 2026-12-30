@@ -68,11 +68,11 @@ def verify(output, env, root, run):
     y = running_center(before)
     checked = same_surface(before, y - 50, y + 50)
     crop = (280, 60, 1420, 1490)  # omit prompt caret and changing build metadata
-    # Clicking the row must no longer expand it.
+    # Non-bash rows (this fixture's running read call) remain token-only.
     click(y)
     row_clicked = capture("-row-clicked")
     assert changed_pixels(ImageChops.difference(
-        before.crop(crop), row_clicked.crop(crop))) == 0, "tool row is still clickable"
+        before.crop(crop), row_clicked.crop(crop))) == 0, "non-bash tool row is still clickable"
     click(y, token_center(before, y))
     expanded = capture("-expanded")
     expanded_y = running_center(expanded)

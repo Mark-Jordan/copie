@@ -630,6 +630,9 @@ pub struct Panel {
     expanded_tools: HashSet<String>,
     /// Retain closing cards until their fade finishes, and allow smooth reversal.
     tool_detail_motion: HashMap<String, crate::transition::AnimatedValue>,
+    /// Bash row press origin and drag state. Selectable leaves stop mouse-down
+    /// propagation, so the row detects clicks from captured down/up events.
+    tool_header_press: Option<(String, gpui::Point<gpui::Pixels>, bool)>,
     prompt_queue: queue::PromptQueue,
     pending_users: VecDeque<usize>,
     accepted_users: HashMap<usize, Instant>,
@@ -1191,6 +1194,7 @@ impl Panel {
             awaiting_persisted: false,
             expanded_tools: HashSet::new(),
             tool_detail_motion: HashMap::new(),
+            tool_header_press: None,
             prompt_queue: queue::PromptQueue::default(),
             pending_users: VecDeque::new(),
             accepted_users: HashMap::new(),
@@ -3977,6 +3981,32 @@ impl Panel {
         }
     }
 
+    /// Expand or collapse an inline tool card, animating the change when motion is allowed.
+    fn toggle_tool_detail(&mut self, call_id: String, cx: &mut Context<Self>) {
+        let was_expanded = self.expanded_tools.contains(&call_id);
+        if was_expanded {
+            self.expanded_tools.remove(&call_id);
+        } else {
+            self.expanded_tools.insert(call_id.clone());
+        }
+        let duration = crate::transition::policy(crate::transition::Transition::Overlay).duration;
+        if cx.reduce_motion() || duration.is_zero() {
+            self.tool_detail_motion.remove(&call_id);
+        } else {
+            self.tool_detail_motion
+                .entry(call_id.clone())
+                .or_insert_with(|| {
+                    crate::transition::AnimatedValue::new(
+                        if was_expanded { 1.0 } else { 0.0 },
+                        duration,
+                    )
+                })
+                .set(if was_expanded { 0.0 } else { 1.0 }, Instant::now());
+        }
+        self.transcript_measurements.dirty = true;
+        cx.notify();
+    }
+
     fn render_item(
         &self,
         index: usize,
@@ -4442,11 +4472,14 @@ impl Panel {
                 // done for every collapsed row on every frame. The detail
                 // always has a header line, so only build it while it shows.
                 let has_detail = true;
-                let detail = (detail_visible && !display.screenshot_mode)
-                    .then(|| tool_detail(name, input, output));
+                let running = !*done && error.is_none();
+                let detail = (detail_visible && !display.screenshot_mode).then(|| {
+                    tool_detail(name, input, if running { "" } else { output })
+                });
                 let (token_label, token_color) = tool_output_token_badge(output);
                 let call_id = call_id.clone();
-                let running_veil = (!*done && error.is_none()).then(|| {
+                let header_call_id = call_id.clone();
+                let running_veil = running.then(|| {
                     gpui::AnyView::from(self.running_tool_tickers.borrow_mut().get(
                         &format!("pulse:{call_id}"),
                         crate::tool_icon::running_veil(
@@ -4479,6 +4512,67 @@ impl Panel {
                             .text_size(markdown::scaled_px(14.0))
                             // Match the token pill's 14px line plus 2px padding per side.
                             .line_height(markdown::scaled_px(18.0))
+                            .when(name == "bash", |el| {
+                                let press_id = header_call_id.clone();
+                                let out_id = header_call_id.clone();
+                                let move_id = header_call_id.clone();
+                                let exit_id = header_call_id.clone();
+                                el.cursor_pointer()
+                                    .capture_any_mouse_down(cx.listener(
+                                        move |this, event: &gpui::MouseDownEvent, _, _| {
+                                            if event.button == gpui::MouseButton::Left {
+                                                this.tool_header_press = Some((
+                                                    press_id.clone(),
+                                                    event.position,
+                                                    false,
+                                                ));
+                                            }
+                                        },
+                                    ))
+                                    .on_mouse_down_out(cx.listener(move |this, _, _, _| {
+                                        if this
+                                            .tool_header_press
+                                            .as_ref()
+                                            .is_some_and(|(id, _, _)| *id == out_id)
+                                        {
+                                            this.tool_header_press = None;
+                                        }
+                                    }))
+                                    .on_mouse_move(cx.listener(
+                                        move |this, event: &gpui::MouseMoveEvent, _, _| {
+                                            if let Some((id, origin, dragged)) =
+                                                &mut this.tool_header_press
+                                                && *id == move_id
+                                            {
+                                                *dragged |= (event.position - *origin).magnitude()
+                                                    > 4.0;
+                                            }
+                                        },
+                                    ))
+                                    .on_mouse_exit(cx.listener(move |this, _, _, _| {
+                                        if let Some((id, _, dragged)) = &mut this.tool_header_press
+                                            && *id == exit_id
+                                        {
+                                            *dragged = true;
+                                        }
+                                    }))
+                                    .on_mouse_up(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(
+                                            move |this, event: &gpui::MouseUpEvent, _, cx| {
+                                                if let Some((pressed, origin, dragged)) =
+                                                    this.tool_header_press.take()
+                                                    && pressed == header_call_id
+                                                    && !dragged
+                                                    && (event.position - origin).magnitude() <= 4.0
+                                                {
+                                                    this.toggle_tool_detail(pressed, cx);
+                                                    cx.stop_propagation();
+                                                }
+                                            },
+                                        ),
+                                    )
+                            })
                             .child(crate::tool_icon::render_badge_with_label(
                                 name,
                                 *done,
@@ -4516,7 +4610,7 @@ impl Panel {
                                 *done || error.is_some(),
                                 cx,
                             ))
-                            .when(!*done && error.is_none() && self.has_running_tool(), |el| {
+                            .when(running && self.has_running_tool(), |el| {
                                 el.child(
                                     div()
                                         .id(("tool-background", index))
@@ -4558,32 +4652,7 @@ impl Panel {
                                         .text_color(token_color)
                                         .on_click(cx.listener(move |this, _event, _window, cx| {
                                             cx.stop_propagation();
-                                            let was_expanded = expanded;
-                                            if !this.expanded_tools.remove(&call_id) {
-                                                this.expanded_tools.insert(call_id.clone());
-                                            }
-                                            let duration = crate::transition::policy(
-                                                crate::transition::Transition::Overlay,
-                                            )
-                                            .duration;
-                                            if cx.reduce_motion() || duration.is_zero() {
-                                                this.tool_detail_motion.remove(&call_id);
-                                            } else {
-                                                this.tool_detail_motion
-                                                    .entry(call_id.clone())
-                                                    .or_insert_with(|| {
-                                                        crate::transition::AnimatedValue::new(
-                                                            if was_expanded { 1.0 } else { 0.0 },
-                                                            duration,
-                                                        )
-                                                    })
-                                                    .set(
-                                                        if was_expanded { 0.0 } else { 1.0 },
-                                                        Instant::now(),
-                                                    );
-                                            }
-                                            this.transcript_measurements.dirty = true;
-                                            cx.notify();
+                                            this.toggle_tool_detail(call_id.clone(), cx);
                                         }))
                                         .child(token_label),
                                 )
@@ -8636,10 +8705,16 @@ mod tests {
             assert!((f32::from(glyph.center().y - name.center().y)).abs() < 1.0);
             vcx.simulate_click(pill.center(), gpui::Modifiers::default());
             vcx.run_until_parked();
+            settle_tool_details(&panel, vcx);
             assert!(
-                vcx.debug_bounds("tool-detail").is_none(),
-                "identity pill is not an expansion control"
+                vcx.debug_bounds("tool-detail").is_some(),
+                "clicking the bash row expands its detail"
             );
+            let button = vcx.debug_bounds("tool-output-size").unwrap();
+            vcx.simulate_click(button.center(), gpui::Modifiers::default());
+            vcx.run_until_parked();
+            settle_tool_details(&panel, vcx);
+            assert!(vcx.debug_bounds("tool-detail").is_none());
             let status_selector = if failed {
                 "tool-icon-failed"
             } else if done {
@@ -8668,7 +8743,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn only_the_token_button_toggles_the_tool_output_card(cx: &mut gpui::TestAppContext) {
+    fn bash_header_and_token_button_toggle_the_tool_output_card(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| crate::bind_workspace_keys(cx));
         let (workspace, vcx) = cx.add_window_view(|_, cx| {
             let mut workspace =
@@ -8714,19 +8789,15 @@ mod tests {
             "detail stays hidden until expanded"
         );
 
-        // The row itself is no longer an expansion target.
-        // The compact header's center may land on the token button.
-        // Click the intent to exercise the non-interactive part of the row.
+        // Clicking the bash row itself expands the card, including on the
+        // selectable intent text.
         let name = vcx.debug_bounds("tool-summary").unwrap();
         vcx.simulate_click(name.center(), gpui::Modifiers::default());
-        vcx.run_until_parked();
-        assert!(vcx.debug_bounds("tool-detail").is_none());
-        vcx.simulate_click(hint.center(), gpui::Modifiers::default());
         vcx.run_until_parked();
         settle_tool_details(&panel, vcx);
         let detail = vcx
             .debug_bounds("tool-detail")
-            .expect("clicking the token button expands the output card");
+            .expect("clicking the bash row expands the output card");
         assert!(detail.size.height > px(0.));
         let header = vcx.debug_bounds("tool-header").unwrap();
         assert_eq!(detail.left(), header.left() + px(24.));
@@ -8753,18 +8824,23 @@ mod tests {
         assert!(rendered.contains("line 0") && rendered.contains("line 59"));
         assert!(rendered.contains("lines hidden"));
 
-        // Clicking the header or output card leaves it open.
-        // The compact header's center may land on the token button.
-        // Click the intent to exercise the non-interactive part of the row.
-        let name = vcx.debug_bounds("tool-summary").unwrap();
-        vcx.simulate_click(name.center(), gpui::Modifiers::default());
-        vcx.run_until_parked();
-        assert!(vcx.debug_bounds("tool-detail").is_some());
+        // Clicking the output card leaves it open; a second header click
+        // collapses it again.
         vcx.simulate_click(detail.center(), gpui::Modifiers::default());
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("tool-detail").is_some());
+        let name = vcx.debug_bounds("tool-summary").unwrap();
+        vcx.simulate_click(name.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        settle_tool_details(&panel, vcx);
+        assert!(vcx.debug_bounds("tool-detail").is_none());
 
-        // Only a second click on the token button collapses it again.
+        // The token button still toggles the card with its closing animation.
+        let button = vcx.debug_bounds("tool-output-size").unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        settle_tool_details(&panel, vcx);
+        assert!(vcx.debug_bounds("tool-detail").is_some());
         let button = vcx.debug_bounds("tool-output-size").unwrap();
         vcx.simulate_click(button.center(), gpui::Modifiers::default());
         vcx.run_until_parked();
@@ -10391,6 +10467,28 @@ fn demo_items(fixture: Option<&str>) -> Vec<Item> {
     }
     if crate::harness::screenshot_mode() && fixture.as_deref() == Some("tool-streaming") {
         return tool_streaming::fixture_items();
+    }
+    if crate::harness::screenshot_mode() && fixture.as_deref() == Some("bash-row") {
+        return vec![
+            Item::User("Show a bash command and its result when I click the row.".into()),
+            Item::Assistant("I'll run a build and the tests.".into()),
+            Item::Tool {
+                call_id: "bash-running".into(),
+                name: "bash".into(),
+                input: r#"{"command":"cargo build --release","intent":"Build release"}"#.into(),
+                output: "RUNNING-OUTPUT-MUST-BE-HIDDEN".into(),
+                done: false,
+                error: None,
+            },
+            Item::Tool {
+                call_id: "bash-finished".into(),
+                name: "bash".into(),
+                input: r#"{"command":"cargo test --offline","intent":"Run tests"}"#.into(),
+                output: "test result: ok. 61 passed".into(),
+                done: true,
+                error: None,
+            },
+        ];
     }
     if crate::harness::screenshot_mode() && fixture.as_deref() == Some("empty") {
         return Vec::new();

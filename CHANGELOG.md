@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Clicking a bash tool row in a conversation now expands it downward to show the command and its result. While the command is still running, the expanded row shows only the command and hides any partial output.
 - The background opacity slider now really sets how much of the desktop shows through the window. Windows blends each painted layer's alpha on top of the last, so the window root, panel, sidebar and header each used to stack their own translucent fill until the window saturated back to opaque and the desktop was baked into the panel colour; now the window root stays clear, those surfaces carry the slider's value once each, and code blocks, inputs and cards stay opaque. Text keeps its full contrast at every opacity instead of fading with the background.
 - The inline form for naming a new worktree now has a close button in its top right corner, so it can be dismissed with the mouse as well as Escape.
 - On Windows, opening copie no longer pops up a console window: the local speech engine warmed at startup, its archive extractor, and an interactive rebuild all start hidden.

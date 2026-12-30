@@ -224,6 +224,7 @@ pub fn resolve_custom(path: &Path) -> Option<ResolvedShell> {
         let normalized = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
         if normalized.is_file() { normalized } else { path.to_path_buf() }
     };
+    #[cfg(windows)]
     let path = path.as_path();
     if !path.is_file() {
         return None;

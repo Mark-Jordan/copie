@@ -1,5 +1,19 @@
 # Inline tool-call acceptance
 
+## Bash row disclosure, 2026-12-30
+
+Clicking a bash tool row expands its detail card downward to show the command
+and, once finished, its output. While the command is still running the detail
+shows only the command and hides any partial result. Text selection drags still
+copy the row instead of toggling it, and the token pill remains an expansion
+control. Other tool rows keep the token-only disclosure from 2026-09-12.
+
+`scripts/accept-bash-row.py` verifies this on the private X11 fixture with native
+clicks: the running row expands and collapses, the finished row expands and
+collapses, and the running detail card stays shorter because its result is not
+rendered. GPUI tests also copy the rendered running detail and assert it has no
+`Output` section, then verify the finished detail includes the result.
+
 ## Current interaction contract, 2026-09-12
 
 Collapsed tool headers remain inline. The token count is now a rounded button
