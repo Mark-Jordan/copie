@@ -1,6 +1,6 @@
-//! Built-in pi-gui subagents.
+//! Built-in copie subagents.
 //!
-//! The extension in `assets/pi-gui-subagents.js` talks to this module over a
+//! The extension in `assets/copie-subagents.js` talks to this module over a
 //! loopback HTTP control channel. Child sessions are real pi sessions whose
 //! header points at their parent (`parentSession`), so they appear in the
 //! sidebar and can be opened, resumed, and messaged like any other session.
@@ -19,11 +19,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(super) const EXTENSION_SOURCE: &str = include_str!("../../assets/pi-gui-subagents.js");
-const BASH_EXTENSION_SOURCE: &str = include_str!("../../assets/pi-gui-bash.js");
+pub(super) const EXTENSION_SOURCE: &str = include_str!("../../assets/copie-subagents.js");
+const BASH_EXTENSION_SOURCE: &str = include_str!("../../assets/copie-bash.js");
 static EXTENSION_LOCK: Mutex<()> = Mutex::new(());
 
-const CHILD_SYSTEM_PROMPT: &str = "You are a subagent launched by another pi session in pi-gui. \
+const CHILD_SYSTEM_PROMPT: &str = "You are a subagent launched by another pi session in copie. \
 Work on the task you were given. Your session is visible under the parent session in the sidebar. \
 Use the subagent_report tool to send progress updates or questions to the parent session at any time. \
 When you finish, reply with a concise final result; it will be delivered to the parent automatically. \
@@ -47,7 +47,7 @@ pub struct AgentsConfig {
 }
 
 pub(super) fn config_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("PI_GUI_CONFIG")
+    if let Some(path) = std::env::var_os("COPIE_CONFIG")
         .or_else(|| std::env::var_os("JCODE_DESKTOP_CONFIG"))
     {
         return PathBuf::from(path);
@@ -92,7 +92,7 @@ fn config_at(path: &Path) -> AgentsConfig {
 
 pub(super) fn state_dir() -> PathBuf {
     jcode_desktop_model::platform_dirs::state_dir()
-        .unwrap_or_else(|| std::env::temp_dir().join("pi-gui"))
+        .unwrap_or_else(|| std::env::temp_dir().join("copie"))
 }
 
 /// Materialize the embedded extensions and return their paths for `--extension`.
@@ -107,8 +107,8 @@ pub(super) fn ensure_extensions() -> Result<Vec<PathBuf>, String> {
         .map_err(|error| format!("could not create extension directory: {error}"))?;
     let mut paths = Vec::new();
     for (name, source) in [
-        ("pi-gui-subagents.js", EXTENSION_SOURCE),
-        ("pi-gui-bash.js", BASH_EXTENSION_SOURCE),
+        ("copie-subagents.js", EXTENSION_SOURCE),
+        ("copie-bash.js", BASH_EXTENSION_SOURCE),
     ] {
         let path = directory.join(name);
         let current = fs::read_to_string(&path).ok();
@@ -521,7 +521,7 @@ impl SubagentStore {
             RefreshPlan::Later => {
                 let store = self.clone();
                 let _ = std::thread::Builder::new()
-                    .name("pi-gui-sessions-refresh".into())
+                    .name("copie-sessions-refresh".into())
                     .spawn(move || {
                         loop {
                             match store.refresh_gate.take_scheduled(Instant::now()) {
@@ -927,7 +927,7 @@ pub(super) fn base_options(
     session_token: &str,
 ) -> PiSpawnOptions {
     let mut options = PiSpawnOptions::default();
-    // pi must read and write only pi-gui's own agent directory, never the
+    // pi must read and write only copie's own agent directory, never the
     // stock `~/.pi/agent`. Setting the variables also overrides any inherited
     // values from the shell that launched the desktop.
     options.env.push((
@@ -944,26 +944,26 @@ pub(super) fn base_options(
     ));
     match ensure_extensions() {
         Ok(paths) => options.extensions = paths,
-        Err(error) => eprintln!("pi-gui: {error}"),
+        Err(error) => eprintln!("copie: {error}"),
     }
     if ctx.control.port != 0 {
         options.env.push((
-            "PI_GUI_CONTROL_PORT".into(),
+            "COPIE_CONTROL_PORT".into(),
             ctx.control.port.to_string(),
         ));
         options.env.push((
-            "PI_GUI_SESSION_TOKEN".into(),
+            "COPIE_SESSION_TOKEN".into(),
             session_token.to_string(),
         ));
     }
     if let Some(binding) = binding {
         options.env.push((
-            "PI_GUI_PARENT_SESSION_ID".into(),
+            "COPIE_PARENT_SESSION_ID".into(),
             binding.parent_session_id.clone(),
         ));
         options
             .env
-            .push(("PI_GUI_AGENT_LABEL".into(), binding.label.clone()));
+            .push(("COPIE_AGENT_LABEL".into(), binding.label.clone()));
         options.append_system_prompt = Some(CHILD_SYSTEM_PROMPT.to_string());
     }
     options
@@ -1008,7 +1008,7 @@ pub(super) fn serve_control(listener: TcpListener, ctx: BridgeContext) -> Contro
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let handle = std::thread::Builder::new()
-        .name("pi-gui-subagents".into())
+        .name("copie-subagents".into())
         .spawn(move || {
             let _ = listener.set_nonblocking(true);
             while !thread_stop.load(Ordering::SeqCst) {
@@ -1016,7 +1016,7 @@ pub(super) fn serve_control(listener: TcpListener, ctx: BridgeContext) -> Contro
                     Ok((stream, _)) => {
                         let ctx = ctx.clone();
                         let _ = std::thread::Builder::new()
-                            .name("pi-gui-subagent-rpc".into())
+                            .name("copie-subagent-rpc".into())
                             .spawn(move || {
                                 let _ = handle_http(stream, &ctx);
                             });
@@ -1071,7 +1071,7 @@ fn handle_http(mut stream: TcpStream, ctx: &BridgeContext) -> Result<(), String>
         let value = value.trim();
         if name == "content-length" {
             content_length = value.parse().unwrap_or(0);
-        } else if name == "x-pi-gui-token" {
+        } else if name == "x-copie-token" {
             token = Some(value.to_string());
         }
     }
@@ -1267,17 +1267,17 @@ fn spawn_child_inner(
     let mut options = base_options(ctx, None, &session_token);
     options.extensions = extensions;
     options.env.push((
-        "PI_GUI_PARENT_SESSION_ID".into(),
+        "COPIE_PARENT_SESSION_ID".into(),
         parent_id.to_string(),
     ));
-    options.env.push(("PI_GUI_AGENT_LABEL".into(), label.clone()));
+    options.env.push(("COPIE_AGENT_LABEL".into(), label.clone()));
     if let Some((swarm_id, task_id)) = swarm_link {
         options
             .env
-            .push(("PI_GUI_SWARM_ID".into(), swarm_id.to_string()));
+            .push(("COPIE_SWARM_ID".into(), swarm_id.to_string()));
         options
             .env
-            .push(("PI_GUI_SWARM_TASK_ID".into(), task_id.to_string()));
+            .push(("COPIE_SWARM_TASK_ID".into(), task_id.to_string()));
     }
     options.append_system_prompt = Some(CHILD_SYSTEM_PROMPT.to_string());
     options.model = param_string(params, "model");
@@ -1334,7 +1334,7 @@ fn spawn_child_inner(
         .and_then(Value::as_str)
         .map(str::to_string);
     if let Err(error) = rpc.request_default(json!({"type": "set_session_name", "name": label})) {
-        eprintln!("pi-gui: could not name subagent {child_id}: {error}");
+        eprintln!("copie: could not name subagent {child_id}: {error}");
     }
     let record = SubagentRecord {
         session_id: child_id.clone(),
@@ -1442,12 +1442,12 @@ pub(super) fn start_resume(ctx: &BridgeContext, session_id: &str) -> Result<(), 
         if let Some(swarm_id) = record.swarm_id {
             options
                 .env
-                .push(("PI_GUI_SWARM_ID".into(), swarm_id));
+                .push(("COPIE_SWARM_ID".into(), swarm_id));
         }
         if let Some(task_id) = record.task_id {
             options
                 .env
-                .push(("PI_GUI_SWARM_TASK_ID".into(), task_id));
+                .push(("COPIE_SWARM_TASK_ID".into(), task_id));
         }
     }
     let rpc = match PiRpc::spawn_with(&launch, &cwd, Some(&meta.path), &options) {
@@ -2395,8 +2395,8 @@ mod tests {
     #[test]
     fn extension_declares_root_only_matrix_and_limits() {
         assert!(EXTENSION_SOURCE.contains("const SWARM_MAX_TASKS = 4;"));
-        assert!(EXTENSION_SOURCE.contains("PI_GUI_SESSION_TOKEN"));
-        assert!(!EXTENSION_SOURCE.contains("PI_GUI_CONTROL_TOKEN"));
+        assert!(EXTENSION_SOURCE.contains("COPIE_SESSION_TOKEN"));
+        assert!(!EXTENSION_SOURCE.contains("COPIE_CONTROL_TOKEN"));
         assert!(EXTENSION_SOURCE.contains("if (PARENT_SESSION_ID)"));
         assert!(EXTENSION_SOURCE.contains("\"swarm_post\""));
     }

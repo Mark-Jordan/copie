@@ -1,9 +1,28 @@
 # copie
 
-A Windows desktop UI for the `pi` coding agent, with a `pi --mode rpc`
-backend.
+A desktop workspace built on the `pi` coding agent: it keeps pi's own agent loop
+over `pi --mode rpc` and adds the parts a terminal cannot give you.
 
-`pi-gui` is a distinct application from the installed `jcode-desktop`: it uses
+- **Panels instead of scrollback** — every session is a panel you place and size
+  side by side, with a file/diff sidebar and a Review panel for the edits pi's
+  `edit` and `write` tools make.
+- **Subagents and swarms** — an opt-in `swarm` tool starts several real child
+  pi sessions in parallel under the parent. Each one is a nested sidebar row you
+  can message, resume or stop, with bounded reports, a shared task board and a
+  cap on concurrent workers.
+- **A terminal per project** — selectable shell (Auto, PowerShell, Git Bash,
+  Command Prompt), the working directory and Git branch above the prompt.
+- **A prompt queue** — prompts sent during a turn are queued, reorderable and
+  recallable, and a long bash command moves to the background so the reply is
+  not held.
+- **Settings that reach pi** — provider catalog, API keys and custom
+  OpenAI-compatible providers written in the format pi reads, skills discovered
+  and enabled, disabled or deleted in place, voice input, interface language
+  (English / 中文), fonts and shortcuts.
+- **Rich transcripts** — images, voice input, Mermaid diagrams you can click
+  through, HTML previews and PDF pages, all offline.
+
+`copie` is a distinct application from the installed `jcode-desktop`: it uses
 its own instance socket/mutex, app id, state directory and config file, so both
 can run at the same time.
 
@@ -22,7 +41,7 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 - `pi_backend/sessions.rs` reads `<agent-dir>/sessions/--<cwd>--/*.jsonl`
   into the sidebar catalog and converts pi `AgentMessage` values into desktop
   history rows (`user`, `assistant`, `tool` cards, images). `<agent-dir>` is
-  pi-gui's own `<state-dir>/agent` (honors `PI_GUI_AGENT_DIR`), and the harness
+  copie's own `<state-dir>/agent` (honors `COPIE_AGENT_DIR`), and the harness
   passes it to pi as `PI_CODING_AGENT_DIR`, so the stock `~/.pi/agent` is never
   read or written.
 - `pi_backend/mod.rs` bridges commands and events:
@@ -42,13 +61,13 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
   `role = "tool"` rows into tool cards (previously only live events showed
   tools).
 
-## pi-gui identity
+## copie identity
 
-- Package/binary: `pi-gui` (`target\debug\pi-gui.exe`), window title `pi-gui`.
-- Instance socket/pipe/mutex: `pi-gui*` (no forwarding to `jcode-desktop`).
-- App id: `pi-gui`; state dir `%LOCALAPPDATA%\pi-gui` (or `$XDG_STATE_HOME/pi-gui`);
-  log file `pi-gui.log`.
-- Config: `PI_GUI_CONFIG` (fallback `JCODE_DESKTOP_CONFIG`) else
+- Package/binary: `copie` (`target\debug\copie.exe`), window title `copie`.
+- Instance socket/pipe/mutex: `copie*` (no forwarding to `jcode-desktop`).
+- App id: `copie`; state dir `%LOCALAPPDATA%\copie` (or `$XDG_STATE_HOME/copie`);
+  log file `copie.log`.
+- Config: `COPIE_CONFIG` (fallback `JCODE_DESKTOP_CONFIG`) else
   `<state dir>/config.toml`, written in standalone `[section]` format.
 - jcode self-update, install redirect, release check and telemetry are disabled
   (`update_entry::updates_enabled() == false`); `/update` reports unavailable.
@@ -61,13 +80,13 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 
 Templates only live in the repository:
 
-- `config.example.toml` - copy to `%LOCALAPPDATA%\pi-gui\config.toml` and edit
+- `config.example.toml` - copy to `%LOCALAPPDATA%\copie\config.toml` and edit
   there.
 - `models.example.json` - template for the pi provider/model file
   (`<state-dir>\agent\models.json`), with placeholder credentials.
-- On first launch pi-gui seeds its `<state-dir>\agent` directory once from
+- On first launch copie seeds its `<state-dir>\agent` directory once from
   `~/.pi/agent` (`auth.json`, `models.json`, `settings.json` without
-  `sessionDir`, `mcp.json`, `trust.json`, `pi-gui-providers.json`, and
+  `sessionDir`, `mcp.json`, `trust.json`, `copie-providers.json`, and
   `extensions/`). Sessions are never copied and existing files are never
   overwritten; after that the two agent directories are fully independent.
   Global `~/.agents/skills` is still discovered by pi because it is keyed off
@@ -92,7 +111,7 @@ is accepted as a custom shell there.
 - A choice that is not installed on this machine falls back to Auto, so the
   terminal always opens.
 - The row shows which shell the next terminal will start.
-- `PI_GUI_SHELL` / `JCODE_DESKTOP_SHELL` still override the setting for one
+- `COPIE_SHELL` / `JCODE_DESKTOP_SHELL` still override the setting for one
   process.
 - `crates/jcode-desktop-model/src/terminal_shell.rs` owns detection and the
   arguments each shell needs; the terminal host reads it for every new panel,
@@ -121,7 +140,7 @@ repository root, and explicit project settings paths.
 - **Delete** asks for a second confirmation, then removes the skill's folder or
   file from disk and drops settings entries that pointed at it. It refuses
   paths outside the discovered root and protected application or home folders.
-- Changing a skill reloads idle sessions through `/pi-gui-reload-runtime`;
+- Changing a skill reloads idle sessions through `/copie-reload-runtime`;
   running turns pick the change up on the next session or reload.
 - Skills bundled inside Pi packages are not listed here.
 
@@ -130,10 +149,10 @@ repository root, and explicit project settings paths.
 Rust 1.101, MSVC toolchain:
 
 ```powershell
-cargo build -p pi-gui -p jcode-desktop-ui
-.\target\debug\pi-gui.exe
+cargo build -p copie -p jcode-desktop-ui
+.\target\debug\copie.exe
 # open a specific pi session directly:
-.\target\debug\pi-gui.exe --session=<pi session id>
+.\target\debug\copie.exe --session=<pi session id>
 ```
 
 The `.cargo/config.toml` disables the POSIX `rustc-parallel-frontend` wrapper so
@@ -187,7 +206,7 @@ on, the composer shows the microphone and Settings lists the open-source
 models. Each model has a Download button that pulls the engine
 (`sherpa-onnx-v1.12.14-win-x64-shared`) and the model archive from the
 official `k2-fsa/sherpa-onnx` GitHub release URLs into
-`%LOCALAPPDATA%\pi-gui\voice`; the model is usable as soon as the download
+`%LOCALAPPDATA%\copie\voice`; the model is usable as soon as the download
 finishes.
 
 | Model | Languages | Size |
@@ -198,7 +217,7 @@ finishes.
 | Whisper Tiny | Chinese, English and more | 111 MB |
 
 Audio never leaves the computer: recording uses the local microphone and the
-model runs through the local `sherpa-onnx` streaming engine, which pi-gui keeps
+model runs through the local `sherpa-onnx` streaming engine, which copie keeps
 warm as a helper process (stopped on quit or when voice input is turned off).
 For the default streaming model the words stream into the composer itself while
 you speak (`Listening…` then `Transcribing…`); the other models transcribe the

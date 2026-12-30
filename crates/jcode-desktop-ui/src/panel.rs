@@ -2268,7 +2268,7 @@ impl Panel {
                     crate::updates::note_user_check();
                     crate::updates::check_release_now();
                     self.items.push(Item::Assistant(
-                        crate::i18n::tr("Checking for pi-gui updates…").into(),
+                        crate::i18n::tr("Checking for copie updates…").into(),
                     ));
                     cx.spawn(async move |this, cx| {
                         loop {
@@ -9641,7 +9641,7 @@ mod tests {
             assert!(matches!(
                 panel.items.last(),
                 Some(Item::Assistant(message))
-                    if message == "Checking for pi-gui updates…"
+                    if message == "Checking for copie updates…"
             ));
         });
         let bounds = vcx

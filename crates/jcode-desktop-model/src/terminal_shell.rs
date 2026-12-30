@@ -289,7 +289,7 @@ pub fn spec_id(spec: &str) -> &'static str {
 
 /// `config.toml` location, shared by the UI and the terminal host.
 pub fn config_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("PI_GUI_CONFIG")
+    if let Some(path) = std::env::var_os("COPIE_CONFIG")
         .or_else(|| std::env::var_os("JCODE_DESKTOP_CONFIG"))
     {
         return Some(PathBuf::from(path));
@@ -317,7 +317,7 @@ pub fn shell_spec_from_toml(text: &str) -> Option<String> {
 /// Environment variables that force a shell ahead of the saved setting.
 fn override_path() -> Option<String> {
     std::env::var_os("JCODE_DESKTOP_SHELL")
-        .or_else(|| std::env::var_os("PI_GUI_SHELL"))
+        .or_else(|| std::env::var_os("COPIE_SHELL"))
         .filter(|value| !value.is_empty())
         .map(|value| value.to_string_lossy().into_owned())
 }

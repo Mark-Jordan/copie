@@ -41,7 +41,7 @@ impl SkillState {
 #[cfg(test)]
 fn isolated_test_roots() -> skills::SkillRoots {
     skills::SkillRoots {
-        agent_dir: PathBuf::from("__pi_gui_test_no_skills__"),
+        agent_dir: PathBuf::from("__copie_test_no_skills__"),
         home_dir: None,
         working_dir: None,
     }

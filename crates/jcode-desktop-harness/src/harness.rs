@@ -317,6 +317,8 @@ pub enum Command {
 pub enum SessionOperation {
     Clear,
     Compact,
+    /// Session-only context window override in tokens. `None` follows the model.
+    SetContextWindow(Option<u64>),
     SetEffort(String),
     Rename(Option<String>),
     /// Bookmark (`true`) or unbookmark. A label also becomes the title.
@@ -2663,6 +2665,9 @@ fn session_worker_loop(
                         let result = match operation {
                             SessionOperation::Clear => client.clear(real_id),
                             SessionOperation::Compact => client.compact(real_id).map(|_| ()),
+                            SessionOperation::SetContextWindow(window) => client
+                                .set_context_cap(real_id, window.map(|value| value as usize))
+                                .map(|_| ()),
                             SessionOperation::SetEffort(_) | SessionOperation::SetSaved(..) => {
                                 Ok(())
                             }

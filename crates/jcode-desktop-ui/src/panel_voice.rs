@@ -441,7 +441,7 @@ impl Panel {
         // handshake runs in the background while PCM buffers. The press is
         // the start of recording, so the UI shows Listening immediately.
         let attempt = self.voice.canceled.clone();
-        // pi-gui has no Jcode account: capture locally and transcribe
+        // copie has no Jcode account: capture locally and transcribe
         // with the open-source model selected in Settings.
         let result = LocalRecording::start_cancellable(attempt.clone());
         self.finish_voice_startup(&attempt, result, cx);
@@ -731,7 +731,7 @@ impl Panel {
         }
     }
 
-    /// pi-gui dictation lands in the composer as one undoable edit, so the user
+    /// copie dictation lands in the composer as one undoable edit, so the user
     /// can adjust the wording before pressing Enter. It is never auto-sent.
     fn insert_voice_dictation(&mut self, text: String, cx: &mut Context<Self>) {
         self.voice.phase = Phase::Idle;

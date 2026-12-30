@@ -7,6 +7,7 @@
 #![deny(unsafe_code)]
 
 pub mod command_workflows;
+pub mod context_settings;
 pub mod diff;
 pub mod diff_model;
 pub mod friendly_error;

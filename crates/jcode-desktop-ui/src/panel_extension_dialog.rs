@@ -30,7 +30,7 @@ impl ExtensionDialogNotice {
 
     /// Heading naming the dialog pi asked for.
     pub(super) fn heading(&self) -> String {
-        crate::i18n::tr_fmt("pi-gui cancelled pi's {} dialog", &[self.method.as_str()])
+        crate::i18n::tr_fmt("copie cancelled pi's {} dialog", &[self.method.as_str()])
     }
 
     /// The dialog's own title, when pi supplied one.

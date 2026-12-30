@@ -79,7 +79,7 @@ impl Panel {
         }
         match command {
             "/version" if args.is_empty() => self.items.push(Item::Assistant(crate::i18n::tr_fmt(
-                "pi-gui {}\n\nRevision: `{}`\n\n{}\n\nPlatform: `{}/{}`",
+                "copie {}\n\nRevision: `{}`\n\n{}\n\nPlatform: `{}/{}`",
                 &[
                     &crate::build_info::version(),
                     &crate::build_info::revision(),

@@ -22,7 +22,7 @@ const HEAD_WINDOW: u64 = 256 * 1024;
 const TAIL_WINDOW: u64 = 64 * 1024;
 const MAX_TITLE_CHARS: usize = 110;
 
-/// pi-gui's own session storage: `<desktop agent dir>/sessions`. The agent
+/// copie's own session storage: `<desktop agent dir>/sessions`. The agent
 /// directory is the desktop's; pi's `~/.pi/agent` is never used.
 pub fn sessions_dir() -> PathBuf {
     jcode_desktop_model::providers::agent_dir().join("sessions")

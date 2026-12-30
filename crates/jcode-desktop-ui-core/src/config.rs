@@ -71,7 +71,7 @@ pub struct VoiceConfig {
     /// Local speech-to-text dictation. Off until the user enables it in
     /// Settings; the composer microphone stays hidden while it is off.
     pub enabled: bool,
-    /// Selected local transcription model id from the pi-gui voice catalog.
+    /// Selected local transcription model id from the copie voice catalog.
     pub model: String,
 }
 
@@ -716,13 +716,13 @@ pub fn persist_account_sign_in_handled() -> std::io::Result<()> {
 }
 
 pub fn path() -> PathBuf {
-    if let Some(path) = std::env::var_os("PI_GUI_CONFIG")
+    if let Some(path) = std::env::var_os("COPIE_CONFIG")
         .or_else(|| std::env::var_os("JCODE_DESKTOP_CONFIG"))
     {
         return PathBuf::from(path);
     }
     jcode_desktop_model::platform_dirs::state_dir()
-        .unwrap_or_else(|| PathBuf::from(".pi-gui"))
+        .unwrap_or_else(|| PathBuf::from(".copie"))
         .join("config.toml")
 }
 

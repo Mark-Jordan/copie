@@ -8160,7 +8160,7 @@ impl Workspace {
     /// active strip.
     /// Local speech-to-text settings: an opt-in toggle plus the open-source
     /// model catalog. Every model downloads from the official sherpa-onnx
-    /// release page into the pi-gui state directory; nothing is fetched until
+    /// release page into the copie state directory; nothing is fetched until
     /// the user clicks Download.
     fn render_voice_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let voice = crate::config::voice();
@@ -13008,7 +13008,7 @@ mod tests {
         assert!(vcx.debug_bounds("accounts-empty").is_none());
         assert!(
             vcx.debug_bounds("sidebar-accounts-tab").is_none(),
-            "pi-gui has no Jcode accounts tab"
+            "copie has no Jcode accounts tab"
         );
         workspace.update(vcx, |w, cx| {
             w.sidebar_view = SidebarView::Accounts;
@@ -13658,7 +13658,7 @@ mod tests {
         vcx.run_until_parked();
 
         workspace.update(vcx, |workspace, cx| {
-            workspace.open_searched_folder(r"C:\definitely-missing-pi-gui-folder\child", cx);
+            workspace.open_searched_folder(r"C:\definitely-missing-copie-folder\child", cx);
         });
         vcx.run_until_parked();
         workspace.read_with(vcx, |workspace, _| {

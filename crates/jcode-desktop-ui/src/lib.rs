@@ -58,8 +58,8 @@ pub(crate) use jcode_desktop_harness::{
 // GPUI-free models (diff previews, learning coach, Todoist, PDF rendering).
 pub use jcode_desktop_model::todoist;
 pub(crate) use jcode_desktop_model::{
-    diff, diff_model, friendly_error, learning, pdf_render, platform_dirs, providers, skills,
-    terminal_shell,
+    context_settings, diff, diff_model, friendly_error, learning, pdf_render, platform_dirs,
+    providers, skills, terminal_shell,
 };
 // The shared UI foundation every view uses, in its own crate so feature view
 // crates can depend on it without the whole UI.
@@ -81,7 +81,7 @@ pub(crate) fn init_harness() {
     jcode_desktop_harness::set_client_version(build_info::VERSION);
 }
 
-pub const APP_ID: &str = "pi-gui";
+pub const APP_ID: &str = "copie";
 
 /// `jcode-desktop --restart-all-worker`: the detached process behind
 /// `/restart-all`. Returns `None` for every other launch.

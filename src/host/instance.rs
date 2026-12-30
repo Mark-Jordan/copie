@@ -113,8 +113,8 @@ mod platform {
 
     fn socket_path(name: Option<&str>) -> PathBuf {
         let socket = match name {
-            Some(name) => format!("pi-gui-{name}.sock"),
-            None => "pi-gui.sock".to_owned(),
+            Some(name) => format!("copie-{name}.sock"),
+            None => "copie.sock".to_owned(),
         };
         if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
             return PathBuf::from(runtime).join(socket);
@@ -148,7 +148,7 @@ mod platform {
 
         let (commands, receiver) = mpsc::channel();
         thread::Builder::new()
-            .name("pi-gui-instance".into())
+            .name("copie-instance".into())
             .spawn(move || serve(listener, commands))?;
         Ok(Instance::Primary {
             commands: receiver,
@@ -325,8 +325,8 @@ mod platform {
             ]
             .into_iter()
             .map(|(mode, pid)| match mode.instance_name(pid) {
-            Some(name) => format!("pi-gui-{name}.sock"),
-            None => "pi-gui.sock".into(),
+            Some(name) => format!("copie-{name}.sock"),
+            None => "copie.sock".into(),
             })
             .collect();
             let hosts: Vec<_> = names
@@ -654,7 +654,7 @@ mod platform {
             Some(name) => format!("-{name}"),
             None => String::new(),
         };
-        format!(r"\\.\pipe\pi-gui-{user}{suffix}")
+        format!(r"\\.\pipe\copie-{user}{suffix}")
     }
 
     fn wide(value: &str) -> Vec<u16> {
@@ -719,7 +719,7 @@ mod platform {
         let serve_name = name.clone();
         let serve_stopped = stopped.clone();
         thread::Builder::new()
-            .name("pi-gui-instance".into())
+            .name("copie-instance".into())
             .spawn(move || serve(serve_name, first, commands, serve_stopped))?;
         Ok(Instance::Primary {
             commands: receiver,
@@ -874,7 +874,7 @@ mod platform {
         fn primary() -> (String, Instance) {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let name = format!(
-            r"\\.\pipe\pi-gui-test-{}-{}",
+            r"\\.\pipe\copie-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             );

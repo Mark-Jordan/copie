@@ -35,13 +35,13 @@ fn show_about(cx: &mut App) {
     let revision = crate::build_info::revision();
     let age = crate::build_info::age();
     let detail = crate::i18n::tr_fmt(
-        "pi-gui {}\nRevision {}\n{}",
+        "copie {}\nRevision {}\n{}",
         &[version.as_str(), revision.as_str(), age.as_str()],
     );
     let _ = window.update(cx, |_, window, cx| {
         let _response = window.prompt(
             gpui::PromptLevel::Info,
-            crate::i18n::tr("About pi-gui"),
+            crate::i18n::tr("About copie"),
             Some(&detail),
             &[crate::i18n::tr("OK")],
             cx,
@@ -108,7 +108,7 @@ pub fn init(cx: &mut App) {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Jcode").items([
-            MenuItem::action(crate::i18n::tr("About pi-gui"), About),
+            MenuItem::action(crate::i18n::tr("About copie"), About),
             MenuItem::separator(),
             MenuItem::action(crate::i18n::tr("New Session"), workspace::NewPanel),
             MenuItem::action(crate::i18n::tr("Settings…"), OpenSettings),
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "About pi-gui",
+                "About copie",
                 "New Session",
                 "Settings…",
                 "Check for Updates…",

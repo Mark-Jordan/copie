@@ -1,7 +1,7 @@
-//! Public pi-gui release status, plus the legacy jcode updater state that
+//! Public copie release status, plus the legacy jcode updater state that
 //! macOS registers Sparkle callbacks into.
 //!
-//! pi-gui checks for updates by reading the latest public GitHub release of
+//! copie checks for updates by reading the latest public GitHub release of
 //! `Mark-Jordan/copie`. That check is read-only: it never downloads, installs,
 //! or relaunches anything, and `update_entry::updates_enabled()` keeps the old
 //! jcode installer (which would install jcode-desktop) switched off.
@@ -39,7 +39,7 @@ pub enum ReleaseStatus {
     },
     Newer {
         version: String,
-        /// The GitHub release page to open in the user's browser. pi-gui has
+        /// The GitHub release page to open in the user's browser. copie has
         /// no in-place installer, so this link is the only action.
         url: String,
     },
@@ -167,8 +167,8 @@ fn source_build() -> bool {
                             Some(
                                 "jcode-desktop"
                                     | "jcode-desktop.exe"
-                                    | "pi-gui"
-                                    | "pi-gui.exe"
+                                    | "copie"
+                                    | "copie.exe"
                             )
                         )
                 }
@@ -177,18 +177,18 @@ fn source_build() -> bool {
     }
 }
 
-/// pi-gui publishes releases from its own GitHub repository. The check reads
+/// copie publishes releases from its own GitHub repository. The check reads
 /// that public metadata and nothing else: no assets, no installer, no writes.
 pub const RELEASES_API: &str = "https://api.github.com/repos/Mark-Jordan/copie/releases/latest";
 /// Where a release is downloaded, used when the payload omits `html_url`.
 pub const RELEASES_PAGE: &str = "https://github.com/Mark-Jordan/copie/releases/latest";
 const FEED_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FEED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const FEED_USER_AGENT: &str = "pi-gui-release-check";
+const FEED_USER_AGENT: &str = "copie-release-check";
 /// The release payload is a few kilobytes. Refuse anything absurd.
 const FEED_LIMIT: u64 = 512 * 1024;
 
-/// The newest public pi-gui release.
+/// The newest public copie release.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LatestRelease {
     pub version: semver::Version,
@@ -324,7 +324,7 @@ pub fn release_outcome_message(status: &ReleaseStatus) -> Option<String> {
         ),
         ReleaseStatus::Error { message } => message.clone(),
         ReleaseStatus::Source => {
-            crate::i18n::tr("Could not determine the latest pi-gui release.").into()
+            crate::i18n::tr("Could not determine the latest copie release.").into()
         }
     })
 }
@@ -447,12 +447,12 @@ pub fn check_release_now() {
     spawn_release_check();
 }
 
-/// Read the latest pi-gui release on a worker thread, so a slow or unreachable
+/// Read the latest copie release on a worker thread, so a slow or unreachable
 /// GitHub never blocks rendering. The result lands in the shared state the
 /// pill and `/update` read.
 fn spawn_release_check() {
     if let Err(error) = std::thread::Builder::new()
-        .name("pi-gui-release-check".into())
+        .name("copie-release-check".into())
         .spawn(|| {
             let result = std::panic::catch_unwind(fetch_latest_release).unwrap_or_else(|_| {
                 Err(FeedError::Unexpected)

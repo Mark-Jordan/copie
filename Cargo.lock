@@ -1755,6 +1755,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "copie"
+version = "0.9.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "embed-resource",
+ "global-hotkey",
+ "gpui",
+ "gpui_platform",
+ "handterm-common",
+ "jcode-desktop-api",
+ "jcode-desktop-harness",
+ "jcode-desktop-model",
+ "jcode-desktop-sys",
+ "jcode-desktop-ui",
+ "jcode-desktop-ui-core",
+ "libc",
+ "libloading",
+ "log",
+ "portable-pty",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6414,30 +6439,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
-]
-
-[[package]]
-name = "pi-gui"
-version = "0.9.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "embed-resource",
- "global-hotkey",
- "gpui",
- "gpui_platform",
- "handterm-common",
- "jcode-desktop-api",
- "jcode-desktop-harness",
- "jcode-desktop-model",
- "jcode-desktop-sys",
- "jcode-desktop-ui",
- "libc",
- "libloading",
- "log",
- "portable-pty",
- "tempfile",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

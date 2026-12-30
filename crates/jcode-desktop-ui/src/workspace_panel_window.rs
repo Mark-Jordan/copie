@@ -63,7 +63,7 @@ pub(crate) fn open_panel_window_at(
             ..Default::default()
         },
         move |window, cx| {
-            window.set_window_title(&format!("{} · pi-gui", panel.read(cx).title));
+            window.set_window_title(&format!("{} · copie", panel.read(cx).title));
             if activate {
                 window.activate_window();
             }

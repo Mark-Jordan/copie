@@ -1,9 +1,9 @@
-# pi-gui desktop configuration template.
+# copie desktop configuration template.
 #
 # Copy this file to the real config location and edit it there:
-#   Windows: %LOCALAPPDATA%\pi-gui\config.toml
-#   Other:   $XDG_STATE_HOME/pi-gui/config.toml
-#   Override the path with the PI_GUI_CONFIG environment variable.
+#   Windows: %LOCALAPPDATA%\copie\config.toml
+#   Other:   $XDG_STATE_HOME/copie/config.toml
+#   Override the path with the COPIE_CONFIG environment variable.
 #
 # Never commit the real config.toml: it can contain machine-specific paths and
 # personal settings.

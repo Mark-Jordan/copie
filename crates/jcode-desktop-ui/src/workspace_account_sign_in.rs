@@ -149,7 +149,7 @@ fn code_digits(text: &str) -> String {
     text.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// pi-gui has no Jcode account, so the first-run email sign-in guide (and its
+/// copie has no Jcode account, so the first-run email sign-in guide (and its
 /// simulated model demo) is never offered. Screenshot fixtures can still opt in
 /// through `JCODE_DESKTOP_SCREENSHOT_ACCOUNT_SIGN_IN`.
 const OFFER_ONBOARDING: bool = false;

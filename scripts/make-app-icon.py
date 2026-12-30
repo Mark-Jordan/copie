@@ -59,11 +59,11 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     for size in PNG_SIZES:
-        path = OUT_DIR / f"pi-gui-{size}.png"
+        path = OUT_DIR / f"copie-{size}.png"
         render(master, size).save(path, format="PNG", optimize=True)
         print(f"wrote {path.relative_to(ROOT)} ({size}x{size})")
 
-    ico = OUT_DIR / "pi-gui.ico"
+    ico = OUT_DIR / "copie.ico"
     render(master, 256).save(
         ico,
         format="ICO",
@@ -72,8 +72,8 @@ def main() -> None:
     print(f"wrote {ico.relative_to(ROOT)} ({ICO_SIZES})")
 
     packaging = OUT_DIR / PACKAGING_PNG
-    packaging.write_bytes((OUT_DIR / "pi-gui-1024.png").read_bytes())
-    print(f"wrote {packaging.relative_to(ROOT)} (copy of pi-gui-1024.png)")
+    packaging.write_bytes((OUT_DIR / "copie-1024.png").read_bytes())
+    print(f"wrote {packaging.relative_to(ROOT)} (copy of copie-1024.png)")
 
 
 if __name__ == "__main__":

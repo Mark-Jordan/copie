@@ -104,7 +104,7 @@ impl JcodeAccount {
 
 impl Workspace {
     pub(super) fn render_sidebar_account(&self, _cx: &mut Context<Self>) -> gpui::AnyElement {
-        // pi-gui has no Jcode account: provider credentials live in pi itself
+        // copie has no Jcode account: provider credentials live in pi itself
         // and are not managed from the sidebar.
         div()
             .id("sidebar-account-area")

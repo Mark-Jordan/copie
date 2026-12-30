@@ -604,11 +604,11 @@ fn scenario_env(port: u16, subagents_enabled: bool, swarm_enabled: bool) -> Scen
     .unwrap();
     let guard = EnvGuard::set(&[
         (
-            "PI_GUI_AGENT_DIR",
+            "COPIE_AGENT_DIR",
             agent_dir.to_string_lossy().into_owned(),
         ),
         ("XDG_STATE_HOME", state_home.to_string_lossy().into_owned()),
-        ("PI_GUI_CONFIG", config.to_string_lossy().into_owned()),
+        ("COPIE_CONFIG", config.to_string_lossy().into_owned()),
         ("PI_OFFLINE", "1".into()),
     ]);
     ScenarioEnv {
@@ -1398,7 +1398,7 @@ fn scenario_security_boundaries() -> Result<(), String> {
         let last = request.last_text();
         let role = request.last_role();
         if role == "user" && last.contains("E2E_SECURITY_ROOT") {
-            let command = r#"echo ROOT_SPOOF:$(curl -s -X POST "http://127.0.0.1:$PI_GUI_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-pi-gui-token: $PI_GUI_SESSION_TOKEN" --data-binary '{"method":"status","params":{"parent_session_id":"spoofed-session"}}')"#;
+            let command = r#"echo ROOT_SPOOF:$(curl -s -X POST "http://127.0.0.1:$COPIE_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-copie-token: $COPIE_SESSION_TOKEN" --data-binary '{"method":"status","params":{"parent_session_id":"spoofed-session"}}')"#;
             return MockReply::ToolCalls {
                 calls: vec![MockToolCall {
                     name: "bash".into(),
@@ -1423,7 +1423,7 @@ fn scenario_security_boundaries() -> Result<(), String> {
             return MockReply::Text("PARENT_SECURITY_SPAWNED".into());
         }
         if role == "user" && last.contains("E2E_SECURITY_CHILD") {
-            let command = r#"echo CHILD_SPAWN:$(curl -s -X POST "http://127.0.0.1:$PI_GUI_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-pi-gui-token: $PI_GUI_SESSION_TOKEN" --data-binary '{"method":"spawn","params":{"task":"nested"}}'); echo CHILD_FORGED:$(curl -s -X POST "http://127.0.0.1:$PI_GUI_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-pi-gui-token: forged-token" --data-binary '{"method":"report","params":{"message":"FORGED_SHOULD_NOT_DELIVER"}}'); echo CHILD_SPOOF:$(curl -s -X POST "http://127.0.0.1:$PI_GUI_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-pi-gui-token: $PI_GUI_SESSION_TOKEN" --data-binary '{"method":"report","params":{"parent_session_id":"spoofed-parent","message":"SPOOFED_SHOULD_NOT_DELIVER"}}')"#;
+            let command = r#"echo CHILD_SPAWN:$(curl -s -X POST "http://127.0.0.1:$COPIE_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-copie-token: $COPIE_SESSION_TOKEN" --data-binary '{"method":"spawn","params":{"task":"nested"}}'); echo CHILD_FORGED:$(curl -s -X POST "http://127.0.0.1:$COPIE_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-copie-token: forged-token" --data-binary '{"method":"report","params":{"message":"FORGED_SHOULD_NOT_DELIVER"}}'); echo CHILD_SPOOF:$(curl -s -X POST "http://127.0.0.1:$COPIE_CONTROL_PORT/rpc" -H "content-type: application/json" -H "x-copie-token: $COPIE_SESSION_TOKEN" --data-binary '{"method":"report","params":{"parent_session_id":"spoofed-parent","message":"SPOOFED_SHOULD_NOT_DELIVER"}}')"#;
             return MockReply::ToolCalls {
                 calls: vec![MockToolCall {
                     name: "bash".into(),
@@ -1729,7 +1729,7 @@ fn scenario_timeout_reap() -> Result<(), String> {
     };
     let server = MockServer::start(behavior);
     let env = scenario_env(server.port(), true, false);
-    let _timeout_guard = EnvGuard::set(&[("PI_GUI_WORKER_INACTIVITY_MS", "2000".into())]);
+    let _timeout_guard = EnvGuard::set(&[("COPIE_WORKER_INACTIVITY_MS", "2000".into())]);
     let bridge = spawn_bridge();
     let mut updates = Vec::new();
     let parent = create_parent_session(&bridge, &env.workdir, &mut updates);
@@ -1960,7 +1960,7 @@ fn scenario_swarm_board() -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 fn handoff_marker(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("pi-gui-e2e-{name}-{}.txt", std::process::id()))
+    std::env::temp_dir().join(format!("copie-e2e-{name}-{}.txt", std::process::id()))
 }
 
 fn bash_handoff_behavior(marker: PathBuf) -> impl Fn(&MockRequest) -> MockReply + Send + Sync {
@@ -2245,7 +2245,7 @@ fn scenario_pending_restart() -> Result<(), String> {
 
     let pending_path = env
         .state_home
-        .join("pi-gui")
+        .join("copie")
         .join("subagents")
         .join("pending")
         .join(format!("{parent}.json"));
@@ -2459,7 +2459,7 @@ fn scenario_idle_worker_resumes_on_send() -> Result<(), String> {
     };
     let server = MockServer::start(behavior);
     let env = scenario_env(server.port(), false, false);
-    let _timeout_guard = EnvGuard::set(&[("PI_GUI_WORKER_INACTIVITY_MS", "2000".into())]);
+    let _timeout_guard = EnvGuard::set(&[("COPIE_WORKER_INACTIVITY_MS", "2000".into())]);
     let bridge = spawn_bridge();
     let mut updates = Vec::new();
     let session = create_parent_session(&bridge, &env.workdir, &mut updates);
@@ -2517,7 +2517,7 @@ fn scenario_watched_worker_survives_idle() -> Result<(), String> {
     };
     let server = MockServer::start(behavior);
     let env = scenario_env(server.port(), false, false);
-    let _timeout_guard = EnvGuard::set(&[("PI_GUI_WORKER_INACTIVITY_MS", "2000".into())]);
+    let _timeout_guard = EnvGuard::set(&[("COPIE_WORKER_INACTIVITY_MS", "2000".into())]);
     let bridge = spawn_bridge();
     let mut updates = Vec::new();
     let session = create_parent_session(&bridge, &env.workdir, &mut updates);
@@ -2593,7 +2593,7 @@ fn live_subagent_safety_e2e() {
         ("watched_worker_survives_idle", scenario_watched_worker_survives_idle),
     ];
     let mut failures = Vec::new();
-    let filter = std::env::var("PI_GUI_E2E_SCENARIO").ok();
+    let filter = std::env::var("COPIE_E2E_SCENARIO").ok();
     for (name, scenario) in scenarios {
         if let Some(filter) = filter.as_deref()
             && !name.contains(filter)

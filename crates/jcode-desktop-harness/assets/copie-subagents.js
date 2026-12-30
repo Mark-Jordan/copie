@@ -1,14 +1,14 @@
-// Built-in pi-gui subagent bridge extension.
+// Built-in copie subagent bridge extension.
 //
-// Loaded into every pi process started by pi-gui. Tools stay inactive until
+// Loaded into every pi process started by copie. Tools stay inactive until
 // the user enables Subagents or Swarm in Settings; child sessions additionally
 // receive subagent_report so they can talk back to their parent at any time.
 
-const CONTROL_PORT = process.env.PI_GUI_CONTROL_PORT || "";
-const SESSION_TOKEN = process.env.PI_GUI_SESSION_TOKEN || "";
-const PARENT_SESSION_ID = process.env.PI_GUI_PARENT_SESSION_ID || "";
-const AGENT_LABEL = process.env.PI_GUI_AGENT_LABEL || "";
-const SWARM_TASK_ID = process.env.PI_GUI_SWARM_TASK_ID || "";
+const CONTROL_PORT = process.env.COPIE_CONTROL_PORT || "";
+const SESSION_TOKEN = process.env.COPIE_SESSION_TOKEN || "";
+const PARENT_SESSION_ID = process.env.COPIE_PARENT_SESSION_ID || "";
+const AGENT_LABEL = process.env.COPIE_AGENT_LABEL || "";
+const SWARM_TASK_ID = process.env.COPIE_SWARM_TASK_ID || "";
 const SWARM_MAX_TASKS = 4;
 
 const TOOL_NAMES = [
@@ -23,7 +23,7 @@ const TOOL_NAMES = [
 
 async function control(method, params = {}, signal) {
   if (!CONTROL_PORT) {
-    throw new Error("pi-gui subagent control channel is not available");
+    throw new Error("copie subagent control channel is not available");
   }
   const timeout = AbortSignal.timeout(60000);
   const combined =
@@ -36,13 +36,13 @@ async function control(method, params = {}, signal) {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-pi-gui-token": SESSION_TOKEN,
+        "x-copie-token": SESSION_TOKEN,
       },
       body: JSON.stringify({ method, params }),
       signal: combined,
     });
   } catch (error) {
-    throw new Error(`pi-gui control request failed: ${error?.message || error}`);
+    throw new Error(`copie control request failed: ${error?.message || error}`);
   }
   const text = await response.text();
   let payload = {};
@@ -52,7 +52,7 @@ async function control(method, params = {}, signal) {
     payload = {};
   }
   if (!response.ok || payload.error) {
-    throw new Error(payload.error || `pi-gui control ${method} failed (${response.status})`);
+    throw new Error(payload.error || `copie control ${method} failed (${response.status})`);
   }
   return payload.result;
 }
@@ -77,7 +77,7 @@ function compact(text, limit = 4000) {
   return `${value.slice(0, limit)}\n… (${value.length - limit} more characters)`;
 }
 
-export default function piGuiSubagents(pi) {
+export default function copieSubagents(pi) {
   async function syncTools() {
     let config = { subagents: false, swarm: false };
     try {
@@ -122,7 +122,7 @@ export default function piGuiSubagents(pi) {
     await syncTools();
   });
 
-  pi.registerCommand("pi-gui-reload-runtime", {
+  pi.registerCommand("copie-reload-runtime", {
     description: "Reload Pi model, provider and skill configuration",
     handler: async (_args, ctx) => {
       try {
@@ -150,7 +150,7 @@ export default function piGuiSubagents(pi) {
   // Used by the desktop "resend" / "edit and send" actions: navigating to a
   // user message moves the leaf to its parent, so that prompt and everything
   // after it leave the context while the session file stays the same.
-  pi.registerCommand("pi-gui-rewind", {
+  pi.registerCommand("copie-rewind", {
     description: "Drop the conversation from a user message onwards",
     handler: async (args, ctx) => {
       const entryId = String(args || "").trim();
@@ -167,7 +167,7 @@ export default function piGuiSubagents(pi) {
     name: "subagent",
     label: "Subagent",
     description:
-      "Start a background subagent in its own pi session. The child appears under this session in the pi-gui sidebar. It reports back automatically when it finishes, and you can message it at any time with subagent_send.",
+      "Start a background subagent in its own pi session. The child appears under this session in the copie sidebar. It reports back automatically when it finishes, and you can message it at any time with subagent_send.",
     promptSnippet:
       "Start a background subagent session to work on a task in parallel; returns immediately with its session id",
     promptGuidelines: [
@@ -270,7 +270,7 @@ export default function piGuiSubagents(pi) {
     name: "swarm",
     label: "Swarm",
     description:
-      "Start up to 4 background subagent sessions at once under this session. Each task runs in its own pi session, appears under this session in the pi-gui sidebar, joins a shared task board, and reports back when it finishes. Use subagent_send, subagent_status, and subagent_abort with the returned session ids to coordinate them.",
+      "Start up to 4 background subagent sessions at once under this session. Each task runs in its own pi session, appears under this session in the copie sidebar, joins a shared task board, and reports back when it finishes. Use subagent_send, subagent_status, and subagent_abort with the returned session ids to coordinate them.",
     promptSnippet:
       "Start multiple parallel subagent sessions at once; returns their session ids",
     promptGuidelines: [

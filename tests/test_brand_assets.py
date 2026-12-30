@@ -4,7 +4,7 @@ Two marks live here and must not be confused:
 
 * ``assets/icons/jcode.svg`` is the Jcode provider logo drawn inside the UI.
 * ``assets/app-icon/`` is the application icon itself, rendered from the
-  pi-gui artwork by ``scripts/make-app-icon.py``.
+  copie artwork by ``scripts/make-app-icon.py``.
 """
 from pathlib import Path
 import struct
@@ -47,12 +47,12 @@ class BrandAssetsTests(unittest.TestCase):
 
     def test_app_icon_png_set_covers_every_size(self):
         for size in PNG_SIZES:
-            path = ICON_DIR / f"pi-gui-{size}.png"
+            path = ICON_DIR / f"copie-{size}.png"
             self.assertTrue(path.is_file(), f"missing {path.name}")
             self.assertEqual(png_dimensions(path.read_bytes()), (size, size), path.name)
 
     def test_app_icon_ico_carries_every_windows_frame(self):
-        sizes = ico_dimensions((ICON_DIR / "pi-gui.ico").read_bytes())
+        sizes = ico_dimensions((ICON_DIR / "copie.ico").read_bytes())
         self.assertEqual(sorted(sizes), [(size, size) for size in ICO_SIZES])
 
     def test_packaging_png_dimensions(self):
@@ -61,8 +61,8 @@ class BrandAssetsTests(unittest.TestCase):
     def test_packaging_png_matches_the_app_icon_master(self):
         self.assertEqual(
             PACKAGING_PNG.read_bytes(),
-            (ICON_DIR / "pi-gui-1024.png").read_bytes(),
-            "icon-1024.png is the packaging copy of pi-gui-1024.png",
+            (ICON_DIR / "copie-1024.png").read_bytes(),
+            "icon-1024.png is the packaging copy of copie-1024.png",
         )
 
 

@@ -64,7 +64,7 @@ pub(crate) const REGISTERED_COMMANDS: &[RegisteredCommand] = &[
     RegisteredCommand::public("/keys", "List Desktop keybindings and contexts"),
     RegisteredCommand::hidden("/keybindings", "Alias for /keys"),
     RegisteredCommand::public("/diff", "Cycle or set diff display mode (off/inline/full/pinned/file)"),
-    RegisteredCommand::public("/update", "Check for pi-gui updates"),
+    RegisteredCommand::public("/update", "Check for copie updates"),
     RegisteredCommand::public("/restart", "Restart with current binary"),
     RegisteredCommand::public("/resume", "Open session picker"),
     RegisteredCommand::public("/sessions", "Alias for /resume"),
@@ -74,7 +74,7 @@ pub(crate) const REGISTERED_COMMANDS: &[RegisteredCommand] = &[
     RegisteredCommand::public("/rename", "Rename current session"),
     RegisteredCommand::public("/fork", "Fork session into a new window (optional prompt)"),
     RegisteredCommand::hidden("/split", "Alias for /fork"),
-    RegisteredCommand::public("/quit", "Exit pi-gui"),
+    RegisteredCommand::public("/quit", "Exit copie"),
 ];
 
 /// Every non-hidden slash command with its one-line description, in

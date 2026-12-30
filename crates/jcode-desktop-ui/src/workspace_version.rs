@@ -30,7 +30,7 @@ fn status_label(release: &ReleaseStatus, update: &UpdateState) -> (String, Optio
                 ),
                 None,
             ),
-            // pi-gui has no in-place installer, so the action always opens the
+            // copie has no in-place installer, so the action always opens the
             // release page, in source checkouts too.
             ReleaseStatus::Newer { version, .. } => (
                 crate::i18n::tr_fmt("New version v{} available", &[&version]),
@@ -106,7 +106,7 @@ pub(super) fn pill_width() -> f32 {
 
 impl Workspace {
     /// Clicking the version pill or picking "Check for Updates…": ask for the
-    /// latest public pi-gui release. The read happens on a worker thread and
+    /// latest public copie release. The read happens on a worker thread and
     /// the pill shows its progress and result. Nothing is downloaded or
     /// installed; a newer release offers its download page instead.
     pub(crate) fn check_for_updates() {
@@ -166,7 +166,7 @@ impl Workspace {
                 )
                 .into(),
                 ReleaseStatus::Current { .. } => crate::i18n::tr_fmt(
-                    "You are on the latest pi-gui release, v{}.",
+                    "You are on the latest copie release, v{}.",
                     &[crate::update_entry::RELEASE_VERSION],
                 ),
                 ReleaseStatus::Newer { version, .. } => crate::i18n::tr_fmt(
@@ -176,7 +176,7 @@ impl Workspace {
                 _ => label.clone(),
             },
         };
-        // The action is a link: pi-gui never installs a release in place.
+        // The action is a link: copie never installs a release in place.
         let download = match &release {
             ReleaseStatus::Newer { url, .. } => Some(url.clone()),
             _ => None,
@@ -453,7 +453,7 @@ mod tests {
             "workspace footer must not duplicate version"
         );
         assert!(vcx.debug_bounds("workspace-update-button").is_none());
-        // A newer release offers its download page. pi-gui never installs a
+        // A newer release offers its download page. copie never installs a
         // release in place, so the jcode installer must stay untouched.
         let release_url = "https://github.com/Mark-Jordan/copie/releases/tag/v1.1.0";
         updates::set_release_status(ReleaseStatus::Newer {

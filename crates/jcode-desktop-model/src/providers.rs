@@ -1,9 +1,9 @@
-//! Pi provider and model settings stored in pi-gui's own agent directory.
+//! Pi provider and model settings stored in copie's own agent directory.
 //!
 //! The desktop reads and writes the same file names Pi itself uses, but inside
 //! `<state-dir>/agent` so the stock pi CLI's files are never shared:
 //! `models.json` defines custom providers and model overrides, `auth.json`
-//! stores API keys and OAuth credentials, and `pi-gui-providers.json` keeps the
+//! stores API keys and OAuth credentials, and `copie-providers.json` keeps the
 //! desktop's enable/disable choices. No secret is ever returned to the UI;
 //! views expose only whether a credential exists and where it came from.
 
@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const CATALOG_JSON: &str = include_str!("../assets/provider-catalog.json");
-const PREFERENCES_FILE: &str = "pi-gui-providers.json";
+const PREFERENCES_FILE: &str = "copie-providers.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ERROR_BODY: usize = 300;
 
@@ -143,13 +143,13 @@ pub fn catalog_provider(id: &str) -> Option<&'static CatalogProvider> {
     catalog().iter().find(|provider| provider.id == id)
 }
 
-/// pi-gui's own pi agent directory (`<state-dir>/agent`), honoring
-/// `PI_GUI_AGENT_DIR` for isolated runs. The harness passes it to pi as
+/// copie's own pi agent directory (`<state-dir>/agent`), honoring
+/// `COPIE_AGENT_DIR` for isolated runs. The harness passes it to pi as
 /// `PI_CODING_AGENT_DIR` when spawning, so the stock `~/.pi/agent` is never
 /// read or written.
 pub fn agent_dir() -> PathBuf {
     agent_dir_from(
-        std::env::var_os("PI_GUI_AGENT_DIR"),
+        std::env::var_os("COPIE_AGENT_DIR"),
         crate::platform_dirs::state_dir(),
     )
 }
@@ -162,11 +162,11 @@ fn agent_dir_from(
         return PathBuf::from(dir);
     }
     state_dir
-        .unwrap_or_else(|| PathBuf::from(".pi-gui"))
+        .unwrap_or_else(|| PathBuf::from(".copie"))
         .join("agent")
 }
 
-/// The stock pi CLI agent directory, read only to seed pi-gui's own copy once.
+/// The stock pi CLI agent directory, read only to seed copie's own copy once.
 fn legacy_pi_agent_dir() -> Option<PathBuf> {
     crate::platform_dirs::home_dir().map(|home| home.join(".pi").join("agent"))
 }
@@ -180,7 +180,7 @@ const SEED_FILES: &[&str] = &[
     PREFERENCES_FILE,
 ];
 
-/// Create pi-gui's agent directory, copying the stock pi config once when the
+/// Create copie's agent directory, copying the stock pi config once when the
 /// directory does not exist yet. Sessions are never copied, and `sessionDir`
 /// is dropped from the copied settings so sessions cannot point back at pi's
 /// directory. Existing files are never overwritten.
@@ -1708,7 +1708,7 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
     let trimmed = base_url.trim().trim_end_matches('/');
     let client = reqwest::blocking::Client::builder()
         .timeout(REQUEST_TIMEOUT)
-        .user_agent("pi-gui")
+        .user_agent("copie")
         .build()
         .map_err(|error| tr_fmt("Could not fetch models: {}", &[&error.to_string()]))?;
     let anthropic = api.contains("anthropic");
@@ -2482,12 +2482,12 @@ mod tests {
     #[test]
     fn agent_dir_lives_under_desktop_state_unless_overridden() {
         assert_eq!(
-            agent_dir_from(None, Some(PathBuf::from("/state/pi-gui"))),
-            PathBuf::from("/state/pi-gui").join("agent")
+            agent_dir_from(None, Some(PathBuf::from("/state/copie"))),
+            PathBuf::from("/state/copie").join("agent")
         );
         assert_eq!(
-            agent_dir_from(Some("".into()), Some(PathBuf::from("/state/pi-gui"))),
-            PathBuf::from("/state/pi-gui").join("agent")
+            agent_dir_from(Some("".into()), Some(PathBuf::from("/state/copie"))),
+            PathBuf::from("/state/copie").join("agent")
         );
         assert_eq!(
             agent_dir_from(Some("/custom/agent".into()), Some(PathBuf::from("/state"))),
@@ -2495,7 +2495,7 @@ mod tests {
         );
         assert_eq!(
             agent_dir_from(None, None),
-            PathBuf::from(".pi-gui").join("agent")
+            PathBuf::from(".copie").join("agent")
         );
     }
 
@@ -2520,7 +2520,7 @@ mod tests {
         fs::write(legacy.join("extensions").join("probe.js"), "// ext").unwrap();
         fs::write(legacy.join("sessions").join("old.jsonl"), "{}\n").unwrap();
         fs::write(
-            legacy.join("pi-gui-providers.json"),
+            legacy.join("copie-providers.json"),
             r#"{"providers":{}}"#,
         )
         .unwrap();
@@ -2529,7 +2529,7 @@ mod tests {
 
         assert!(target.join("models.json").is_file());
         assert!(target.join("auth.json").is_file());
-        assert!(target.join("pi-gui-providers.json").is_file());
+        assert!(target.join("copie-providers.json").is_file());
         assert!(target.join("extensions").join("probe.js").is_file());
         assert!(!target.join("sessions").exists());
         let settings: Value =

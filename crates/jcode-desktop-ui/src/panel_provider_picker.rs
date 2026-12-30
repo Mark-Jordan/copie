@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 impl Panel {
     pub(crate) fn toggle_provider_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // pi-gui has no desktop account sign-in. The provider pill opens the
+        // copie has no desktop account sign-in. The provider pill opens the
         // shared model picker, whose routes already cover every configured
         // provider without borrowing the dormant Jcode login dialog.
         self.toggle_model_picker(window, cx);

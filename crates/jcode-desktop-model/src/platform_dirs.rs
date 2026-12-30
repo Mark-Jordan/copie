@@ -7,7 +7,7 @@
 //! state" goes through these helpers instead of reading `HOME` directly.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The user's home directory: `HOME` when set and non-empty (Unix, and
 /// MSYS/Cygwin shells on Windows), otherwise `USERPROFILE` on Windows, and
@@ -53,12 +53,29 @@ pub fn jcode_home() -> Option<PathBuf> {
 /// - `~/Library/Application Support/Jcode` on macOS,
 /// - `~/.local/state/jcode-desktop` elsewhere.
 pub fn state_dir() -> Option<PathBuf> {
-    state_dir_from(
+    let dir = state_dir_from(
         std::env::var_os("XDG_STATE_HOME"),
         std::env::var_os("LOCALAPPDATA"),
         home_dir(),
         Platform::current(),
-    )
+    )?;
+    adopt_pre_rename_state_dir(&dir);
+    Some(dir)
+}
+
+/// Config, sessions and provider overrides live under the state directory, so
+/// move the directory the app used before it was renamed to `copie` instead of
+/// starting empty. A failure here just leaves the old data in place.
+fn adopt_pre_rename_state_dir(dir: &Path) {
+    if dir.exists() {
+        return;
+    }
+    let Some(legacy) = dir.parent().map(|parent| parent.join("pi-gui")) else {
+        return;
+    };
+    if legacy.is_dir() {
+        let _ = std::fs::rename(&legacy, dir);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,15 +104,15 @@ fn state_dir_from(
     platform: Platform,
 ) -> Option<PathBuf> {
     if let Some(base) = xdg_state.filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(base).join("pi-gui"));
+        return Some(PathBuf::from(base).join("copie"));
     }
     match platform {
         Platform::Windows => local_app_data
             .filter(|value| !value.is_empty())
-            .map(|base| PathBuf::from(base).join("pi-gui"))
-            .or_else(|| home.map(|home| home.join("AppData/Local/pi-gui"))),
-        Platform::MacOs => home.map(|home| home.join("Library/Application Support/pi-gui")),
-        Platform::Unix => home.map(|home| home.join(".local/state/pi-gui")),
+            .map(|base| PathBuf::from(base).join("copie"))
+            .or_else(|| home.map(|home| home.join("AppData/Local/copie"))),
+        Platform::MacOs => home.map(|home| home.join("Library/Application Support/copie")),
+        Platform::Unix => home.map(|home| home.join(".local/state/copie")),
     }
 }
 
@@ -152,23 +169,23 @@ mod tests {
         let home = Some(PathBuf::from("/h"));
         assert_eq!(
             state_dir_from(os("/xdg"), None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/xdg/pi-gui"))
+            Some(PathBuf::from("/xdg/copie"))
         );
         assert_eq!(
             state_dir_from(None, os(r"C:\L"), home.clone(), Platform::Windows),
-            Some(PathBuf::from(r"C:\L").join("pi-gui"))
+            Some(PathBuf::from(r"C:\L").join("copie"))
         );
         assert_eq!(
             state_dir_from(None, None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/h/AppData/Local/pi-gui"))
+            Some(PathBuf::from("/h/AppData/Local/copie"))
         );
         assert_eq!(
             state_dir_from(None, os("/ignored"), home.clone(), Platform::Unix),
-            Some(PathBuf::from("/h/.local/state/pi-gui"))
+            Some(PathBuf::from("/h/.local/state/copie"))
         );
         assert_eq!(
             state_dir_from(None, None, home, Platform::MacOs),
-            Some(PathBuf::from("/h/Library/Application Support/pi-gui"))
+            Some(PathBuf::from("/h/Library/Application Support/copie"))
         );
         assert_eq!(state_dir_from(None, None, None, Platform::Unix), None);
     }

@@ -639,8 +639,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
         std::fs::write(&config, "[appearance]\ntheme = \"Pure Black\"\n").unwrap();
-        // SAFETY: this test holds the shell-env lock, so no other test reads PI_GUI_CONFIG concurrently.
-        unsafe { std::env::set_var("PI_GUI_CONFIG", &config) };
+        // SAFETY: this test holds the shell-env lock, so no other test reads COPIE_CONFIG concurrently.
+        unsafe { std::env::set_var("COPIE_CONFIG", &config) };
 
         let saved = jcode_desktop_ui_core::config::set_terminal_shell("powershell").unwrap();
         assert_eq!(saved, "powershell");
@@ -696,7 +696,7 @@ mod tests {
         }
         host.terminal_release(id);
         // SAFETY: restores the name this test set.
-        unsafe { std::env::remove_var("PI_GUI_CONFIG") };
+        unsafe { std::env::remove_var("COPIE_CONFIG") };
         assert!(ran, "the saved PowerShell choice did not reach the spawned terminal");
     }
 
@@ -706,8 +706,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
         std::fs::write(&config, "[terminal]\nshell = \"powershell\"\n").unwrap();
-        // SAFETY: single-threaded env access is not required for `set_var` in this test binary; PI_GUI_CONFIG is only read by the shell resolver below.
-        unsafe { std::env::set_var("PI_GUI_CONFIG", &config) };
+        // SAFETY: single-threaded env access is not required for `set_var` in this test binary; COPIE_CONFIG is only read by the shell resolver below.
+        unsafe { std::env::set_var("COPIE_CONFIG", &config) };
         let shell = jcode_desktop_model::terminal_shell::resolve_configured();
         assert_eq!(
             shell.kind,
@@ -719,7 +719,7 @@ mod tests {
             "powershell"
         );
         // SAFETY: restores the name this test set.
-        unsafe { std::env::remove_var("PI_GUI_CONFIG") };
+        unsafe { std::env::remove_var("COPIE_CONFIG") };
     }
 
     #[test]

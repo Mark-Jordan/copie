@@ -9,7 +9,7 @@ use std::path::Path;
 /// The published release this binary was built as.
 pub const RELEASE_VERSION: &str = env!("JCODE_DESKTOP_VERSION");
 
-/// pi-gui ships from its own repository. It must never install a jcode-desktop
+/// copie ships from its own repository. It must never install a jcode-desktop
 /// release, redirect into an installed jcode-desktop, or report telemetry to
 /// the jcode fleet.
 pub fn updates_enabled() -> bool {
@@ -58,7 +58,7 @@ pub fn run_update_command_if_requested() -> Option<i32> {
         return None;
     }
     if !updates_enabled() {
-        eprintln!("pi-gui does not support self-update");
+        eprintln!("copie does not support self-update");
         return Some(2);
     }
     let Some(running) = release_version() else {

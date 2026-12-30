@@ -32,7 +32,7 @@ use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
 const EVENT_POLL: Duration = Duration::from_millis(15);
 const STATE_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long to wait for a `pi-gui-rewind` command to shrink the context.
+/// How long to wait for a `copie-rewind` command to shrink the context.
 const REWIND_POLL_ATTEMPTS: usize = 60;
 const REWIND_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -105,7 +105,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
     let (control, listener) = match subagents::bind_control() {
         Ok((listener, info)) => (info, Some(listener)),
         Err(error) => {
-            eprintln!("pi-gui: {error}; subagents are unavailable");
+            eprintln!("copie: {error}; subagents are unavailable");
             (subagents::disabled_control(), None)
         }
     };
@@ -855,7 +855,7 @@ impl WorkerState {
             PiSessionCommand::RefreshRuntime => {
                 let _ = rpc.request_default(json!({
                     "type": "prompt",
-                    "message": "/pi-gui-reload-runtime",
+                    "message": "/copie-reload-runtime",
                 }));
                 std::thread::sleep(Duration::from_millis(150));
                 for attempt in 0..5 {
@@ -1025,7 +1025,7 @@ impl WorkerState {
     ///
     /// pi has no RPC for tree navigation, but its extension API does
     /// (`ctx.navigateTree`) and the bundled extension exposes it as the
-    /// `pi-gui-rewind` command. Navigating to a user message moves the leaf to
+    /// `copie-rewind` command. Navigating to a user message moves the leaf to
     /// that message's parent, so the prompt and everything after it leave the
     /// context while the session file and id stay the same.
     fn rewind_before_prompt(&mut self, rpc: &PiRpc, ordinal: usize) -> Result<(), String> {
@@ -1041,7 +1041,7 @@ impl WorkerState {
         rpc.request(
             json!({
                 "type": "prompt",
-                "message": format!("/pi-gui-rewind {entry_id}"),
+                "message": format!("/copie-rewind {entry_id}"),
             }),
             Duration::from_secs(15),
         )?;
@@ -1472,7 +1472,7 @@ const WORKER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const WORKER_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 fn worker_timing() -> (Duration, Duration) {
-    let Ok(value) = std::env::var("PI_GUI_WORKER_INACTIVITY_MS") else {
+    let Ok(value) = std::env::var("COPIE_WORKER_INACTIVITY_MS") else {
         return (WORKER_HEARTBEAT_INTERVAL, WORKER_INACTIVITY_TIMEOUT);
     };
     let Ok(milliseconds) = value.trim().parse::<u64>() else {
@@ -1911,7 +1911,7 @@ mod tests {
         std::fs::write(&config, "[agents]\nsubagents = true\nswarm = false\n").unwrap();
         // SAFETY: this ignored test runs alone against a dedicated temp config.
         unsafe {
-            std::env::set_var("PI_GUI_CONFIG", &config);
+            std::env::set_var("COPIE_CONFIG", &config);
         }
         let workdir = temp.path().join("work");
         std::fs::create_dir_all(&workdir).unwrap();
@@ -2022,7 +2022,7 @@ mod tests {
             session_id: session_id.clone(),
         });
         unsafe {
-            std::env::remove_var("PI_GUI_CONFIG");
+            std::env::remove_var("COPIE_CONFIG");
         }
     }
 
@@ -2039,7 +2039,7 @@ mod tests {
         std::fs::write(&config, "[agents]\nsubagents = false\nswarm = true\n").unwrap();
         // SAFETY: this ignored test runs alone against a dedicated temp config.
         unsafe {
-            std::env::set_var("PI_GUI_CONFIG", &config);
+            std::env::set_var("COPIE_CONFIG", &config);
         }
         let workdir = temp.path().join("work");
         std::fs::create_dir_all(&workdir).unwrap();
@@ -2178,7 +2178,7 @@ mod tests {
             session_id: session_id.clone(),
         });
         unsafe {
-            std::env::remove_var("PI_GUI_CONFIG");
+            std::env::remove_var("COPIE_CONFIG");
         }
     }
 

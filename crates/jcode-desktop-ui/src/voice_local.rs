@@ -1,6 +1,6 @@
-//! On-device speech-to-text for pi-gui.
+//! On-device speech-to-text for copie.
 //!
-//! pi-gui has no Jcode account, so voice input runs entirely on this machine:
+//! copie has no Jcode account, so voice input runs entirely on this machine:
 //! the open-source `sherpa-onnx` CLI plus one small model, both downloaded on
 //! demand into `<state dir>/voice`. Voice input is off until the user enables
 //! it in Settings.
@@ -103,7 +103,7 @@ pub(crate) fn selected_model() -> &'static VoiceModel {
 
 pub(crate) fn root_dir() -> PathBuf {
     crate::platform_dirs::state_dir()
-        .unwrap_or_else(|| PathBuf::from(".pi-gui"))
+        .unwrap_or_else(|| PathBuf::from(".copie"))
         .join("voice")
 }
 
@@ -157,7 +157,7 @@ fn download(url: &str, target: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let response = reqwest::blocking::Client::builder()
-        .user_agent("pi-gui")
+        .user_agent("copie")
         .timeout(Duration::from_secs(1800))
         .build()
         .map_err(|error| error.to_string())?
@@ -390,7 +390,7 @@ fn publish(events: &Mutex<LocalEvents>, event: NariEvent) {
     LocalEvents::lock(events).push(event);
 }
 
-/// One `sherpa-onnx-online-websocket-server` process, kept alive while pi-gui
+/// One `sherpa-onnx-online-websocket-server` process, kept alive while copie
 /// runs so a recording streams partial text without reloading the model.
 struct EngineServer {
     child: std::process::Child,
@@ -408,7 +408,7 @@ fn lock_engine() -> std::sync::MutexGuard<'static, Option<EngineServer>> {
     })
 }
 
-/// Stop the local streaming engine. Called when pi-gui quits and when voice
+/// Stop the local streaming engine. Called when copie quits and when voice
 /// input is turned off, so no helper process outlives the app.
 pub(crate) fn shutdown_engine() {
     let mut slot = lock_engine();

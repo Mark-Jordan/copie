@@ -159,7 +159,7 @@ impl ProviderState {
 
     #[cfg(test)]
     pub(super) fn new_for_test(cx: &mut Context<Workspace>) -> Self {
-        Self::new_at(cx, Path::new("__pi_gui_test_no_agent__"))
+        Self::new_at(cx, Path::new("__copie_test_no_agent__"))
     }
 
     fn new_at(cx: &mut Context<Workspace>, dir: &Path) -> Self {

@@ -62,7 +62,7 @@ pub struct PiRpc {
 }
 
 impl PiRpc {
-    /// Start `pi --mode rpc` with pi-gui's extension, prompt and environment.
+    /// Start `pi --mode rpc` with copie's extension, prompt and environment.
     pub fn spawn_with(
         launch: &PiLaunch,
         cwd: &Path,

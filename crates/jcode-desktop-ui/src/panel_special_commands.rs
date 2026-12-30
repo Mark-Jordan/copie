@@ -14,7 +14,7 @@ enum SpecialCommand {
 }
 
 fn parse_special_command(_content: &str) -> Option<SpecialCommand> {
-    // pi-gui has no Jcode support, subscription, swarm, dictation or Jarvis
+    // copie has no Jcode support, subscription, swarm, dictation or Jarvis
     // commands; every composer command is handled locally.
     None
 }

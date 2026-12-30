@@ -1,4 +1,4 @@
-//! Accounts panel entry points that still exist in pi-gui: the sidebar, utility
+//! Accounts panel entry points that still exist in copie: the sidebar, utility
 //! menu and panel-window `OpenAccounts` action, never a composer slash command.
 use super::*;
 

@@ -54,7 +54,7 @@ fn account_offer_is_optional_and_fixture_safe() {
     assert!(EMAIL_SIGN_IN, "email sign-in is offered");
     assert!(
         !OFFER_ONBOARDING,
-        "pi-gui never gates startup behind the Jcode email sign-in guide"
+        "copie never gates startup behind the Jcode email sign-in guide"
     );
     // This function is deliberately a no-op under cfg(test), not a disk writer.
     assert!(crate::config::persist_account_sign_in_handled().is_ok());
@@ -610,7 +610,7 @@ fn settings_does_not_offer_jcode_account_onboarding(cx: &mut gpui::TestAppContex
     assert!(vcx.debug_bounds("workspace-settings").is_some());
     assert!(
         vcx.debug_bounds("settings-account-sign-in").is_none(),
-        "pi-gui has no Jcode account settings row"
+        "copie has no Jcode account settings row"
     );
     workspace.read_with(vcx, |w, _| {
         assert!(!w.account_sign_in.visible);

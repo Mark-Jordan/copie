@@ -1,4 +1,4 @@
-// Built-in pi-gui shell handoff extension.
+// Built-in copie shell handoff extension.
 //
 // Pi delivers a steering message only after the assistant turn finishes its
 // tool calls, so a long shell command blocked every message the user inserted
@@ -124,8 +124,8 @@ function detachedOperations(kind) {
     exec(command, cwd, { onData, signal, timeout, env }) {
       return new Promise((resolve, reject) => {
         const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        const script = join(tmpdir(), `pi-gui-${kind}-${stamp}.${kind === "bash" ? "sh" : "ps1"}`);
-        const log = join(tmpdir(), `pi-gui-${kind}-${stamp}.log`);
+        const script = join(tmpdir(), `copie-${kind}-${stamp}.${kind === "bash" ? "sh" : "ps1"}`);
+        const log = join(tmpdir(), `copie-${kind}-${stamp}.log`);
         writeFileSync(script, command);
         const scriptPath = process.platform === "win32" ? script.replace(/\\/g, "/") : script;
         const { shell, args } =
@@ -211,7 +211,7 @@ function detachedOperations(kind) {
   };
 }
 
-export default function piGuiBash(pi) {
+export default function copieBash(pi) {
   const tasks = new Map();
   let nextId = 1;
 
@@ -274,7 +274,7 @@ export default function piGuiBash(pi) {
     const content = `[Background command ${task.id} (${task.kind} ${task.command}) finished after ${seconds}s]\n\n${body}`;
     try {
       pi.sendMessage(
-        { customType: "pi-gui-bash", content, display: true },
+        { customType: "copie-bash", content, display: true },
         { deliverAs: "steer", triggerTurn: true },
       );
     } catch {

@@ -1,6 +1,6 @@
 //! Discovery and management of the skills Pi loads on disk.
 //!
-//! Discovery mirrors Pi's own rules for pi-gui's agent directory:
+//! Discovery mirrors Pi's own rules for copie's agent directory:
 //! `<agent-dir>/skills`, `~/.agents/skills`, explicit local skill paths in
 //! user settings, the current project's `.pi/skills`, ancestor
 //! `.agents/skills` folders up to the repository root (when the project is

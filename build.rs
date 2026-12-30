@@ -26,11 +26,11 @@ fn main() {
     // The app icon lives in a Windows resource so Explorer, the taskbar, and
     // GPUI's window class (which loads resource id 1) all show it.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=packaging/windows/pi-gui.rc");
-        println!("cargo:rerun-if-changed=assets/app-icon/pi-gui.ico");
-        embed_resource::compile("packaging/windows/pi-gui.rc", embed_resource::NONE)
+        println!("cargo:rerun-if-changed=packaging/windows/copie.rc");
+        println!("cargo:rerun-if-changed=assets/app-icon/copie.ico");
+        embed_resource::compile("packaging/windows/copie.rc", embed_resource::NONE)
             .manifest_optional()
-            .expect("failed to compile packaging/windows/pi-gui.rc");
+            .expect("failed to compile packaging/windows/copie.rc");
     }
 
     // Windows reserves only 1 MiB for the main thread, which GPUI renders on.
