@@ -9680,7 +9680,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .relative()
-            .bg(Theme::global().panel_background(lone_panel))
+            .bg(Theme::global().window_root_background(lone_panel))
             .when(folders, |el| {
                 el.child(folder_surface::background(self.folder_frame.clone()))
             })

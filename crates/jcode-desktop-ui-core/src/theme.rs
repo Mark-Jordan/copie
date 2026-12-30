@@ -256,24 +256,34 @@ impl Theme {
         theme
     }
 
-    /// Scale every background surface by the whole-app opacity. Text, borders,
-    /// accent fills, prompt cards and popovers keep their palette alpha so
-    /// content stays legible over the desktop.
+    /// Scale the three region surfaces by the whole-app opacity. Text,
+    /// borders, accent fills, prompt cards and popovers keep their palette
+    /// alpha so content stays legible over the desktop.
+    ///
+    /// Windows' DirectX renderer accumulates destination alpha across painted
+    /// layers (`dst_a = src_a + dst_a`), so a pixel can carry only one
+    /// translucent layer before it saturates. Regions (canvas, panels, sidebar,
+    /// header) therefore carry the slider's alpha once each, the window root
+    /// paints nothing while translucent, and content surfaces (code blocks,
+    /// inputs, tool cards) stay opaque so text never sits on a desktop blend.
     fn apply_background_opacity(&mut self, opacity: f32) {
         let opacity = crate::config::normalize_background_opacity(opacity);
         if opacity >= 1.0 {
             return;
         }
-        for color in [
-            &mut self.BG,
-            &mut self.PANEL_BG,
-            &mut self.HEADER_BG,
-            &mut self.TOOL_BG,
-            &mut self.INPUT_BG,
-            &mut self.CODE_BG,
-            &mut self.CODE_HEADER_BG,
-        ] {
+        for color in [&mut self.BG, &mut self.PANEL_BG, &mut self.HEADER_BG] {
             color.a *= opacity;
+        }
+    }
+
+    /// Background for a window's root canvas. Below full opacity the regions
+    /// inside the window already carry the slider's alpha, so the root stays
+    /// clear instead of stacking a second translucent layer over them.
+    pub fn window_root_background(&self, lone_panel: bool) -> Rgba {
+        if self.is_translucent() {
+            gpui::transparent_black().into()
+        } else {
+            self.panel_background(lone_panel)
         }
     }
 
@@ -1379,16 +1389,30 @@ mod tests {
             (opaque.BG, translucent.BG),
             (opaque.PANEL_BG, translucent.PANEL_BG),
             (opaque.HEADER_BG, translucent.HEADER_BG),
-            (opaque.TOOL_BG, translucent.TOOL_BG),
-            (opaque.INPUT_BG, translucent.INPUT_BG),
-            (opaque.CODE_BG, translucent.CODE_BG),
-            (opaque.CODE_HEADER_BG, translucent.CODE_HEADER_BG),
         ] {
             assert!(
                 (after.a - before.a * 0.5).abs() < 0.001,
                 "{before:?} -> {after:?}"
             );
         }
+        // Content surfaces stay opaque: Windows accumulates destination alpha
+        // across layers, so a nested translucent card would blend the desktop
+        // into its own text.
+        for (before, after) in [
+            (opaque.TOOL_BG, translucent.TOOL_BG),
+            (opaque.INPUT_BG, translucent.INPUT_BG),
+            (opaque.CODE_BG, translucent.CODE_BG),
+            (opaque.CODE_HEADER_BG, translucent.CODE_HEADER_BG),
+        ] {
+            assert_eq!(before.a, 1.0);
+            assert_eq!(after.a, 1.0, "{before:?} -> {after:?}");
+        }
+        // The window root only paints an opaque canvas at full opacity; below
+        // it the regions inside carry the slider's alpha once each.
+        assert_eq!(opaque.window_root_background(false).a, 1.0);
+        assert_eq!(opaque.window_root_background(true).a, 1.0);
+        assert_eq!(translucent.window_root_background(false).a, 0.0);
+        assert_eq!(translucent.window_root_background(true).a, 0.0);
         assert_eq!(translucent.TEXT.a, opaque.TEXT.a);
         assert_eq!(translucent.TEXT_DIM.a, opaque.TEXT_DIM.a);
         assert_eq!(translucent.ACCENT.a, opaque.ACCENT.a);

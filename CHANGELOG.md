@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- The background opacity slider now really sets how much of the desktop shows through the window. Windows blends each painted layer's alpha on top of the last, so the window root, panel, sidebar and header each used to stack their own translucent fill until the window saturated back to opaque and the desktop was baked into the panel colour; now the window root stays clear, those surfaces carry the slider's value once each, and code blocks, inputs and cards stay opaque. Text keeps its full contrast at every opacity instead of fading with the background.
 - The inline form for naming a new worktree now has a close button in its top right corner, so it can be dismissed with the mouse as well as Escape.
 - On Windows, opening copie no longer pops up a console window: the local speech engine warmed at startup, its archive extractor, and an interactive rebuild all start hidden.
 - Quick clicks on a session tab in another workspace now stay in that session. Panel focus is reconciled every frame so the highlight follows typing, and the panel that was just left could grab keyboard focus back as the switch settled, dragging the highlight straight back to the previous session; that outdated focus grab is now ignored for a moment after a deliberate switch.

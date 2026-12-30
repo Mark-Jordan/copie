@@ -152,7 +152,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .pt(px(inset))
-            .bg(Theme::global().PANEL_BG)
+            .bg(Theme::global().window_root_background(false))
             .font_family(Theme::global().FONT_UI)
             .text_size(px(14.0 * crate::config::get().appearance.text_scale))
             .text_color(Theme::global().TEXT)

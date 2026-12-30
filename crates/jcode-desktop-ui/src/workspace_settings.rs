@@ -150,6 +150,11 @@ impl Workspace {
             );
         }
 
+        // A full-strength scrim would saturate the window back to opaque and
+        // hide the opacity slider's own effect, so it only spends the alpha
+        // the app background leaves free.
+        let scrim = gpui::rgba(0x000000ff)
+            .opacity(0.6 * (1.0 - crate::config::background_opacity()));
         div()
             .id("settings-overlay")
             .debug_selector(|| "settings-overlay".into())
@@ -158,7 +163,7 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(0x00000099))
+            .bg(scrim)
             .occlude()
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -179,7 +184,7 @@ impl Workspace {
                     .rounded_xl()
                     .border_1()
                     .border_color(theme.PANEL_BORDER_FOCUS)
-                    .bg(theme.PANEL_BG)
+                    .bg(theme.popover_background())
                     .shadow_lg()
                     .flex()
                     .flex_col()
