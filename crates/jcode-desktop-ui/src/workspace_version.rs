@@ -330,7 +330,7 @@ mod tests {
         );
         let newer = ReleaseStatus::Newer {
             version: "1.1.0".into(),
-            url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0".into(),
+            url: "https://github.com/Mark-Jordan/copie/releases/tag/v1.1.0".into(),
         };
         assert_eq!(
             status_label(&newer, &UpdateState::Idle),
@@ -380,7 +380,7 @@ mod tests {
             check_feedback(
                 &ReleaseStatus::Newer {
                     version: "1.1.0".into(),
-                    url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0".into(),
+                    url: "https://github.com/Mark-Jordan/copie/releases/tag/v1.1.0".into(),
                 },
                 &UpdateState::Idle
             ),
@@ -455,7 +455,7 @@ mod tests {
         assert!(vcx.debug_bounds("workspace-update-button").is_none());
         // A newer release offers its download page. pi-gui never installs a
         // release in place, so the jcode installer must stay untouched.
-        let release_url = "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.1.0";
+        let release_url = "https://github.com/Mark-Jordan/copie/releases/tag/v1.1.0";
         updates::set_release_status(ReleaseStatus::Newer {
             version: "1.1.0".into(),
             url: release_url.into(),

@@ -9678,14 +9678,14 @@ mod tests {
         vcx.run_until_parked();
         crate::updates::set_release_status(crate::updates::ReleaseStatus::Newer {
             version: "9.9.9".into(),
-            url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v9.9.9".into(),
+            url: "https://github.com/Mark-Jordan/copie/releases/tag/v9.9.9".into(),
         });
         settle(vcx);
         panel.read_with(vcx, |panel, _| {
             assert!(matches!(
                 panel.items.last(),
                 Some(Item::Assistant(message))
-                    if message == "New version v9.9.9 is available. Download it from https://github.com/Mark-Jordan/pi-gui/releases/tag/v9.9.9"
+                    if message == "New version v9.9.9 is available. Download it from https://github.com/Mark-Jordan/copie/releases/tag/v9.9.9"
             ));
         });
 

@@ -2,7 +2,7 @@
 //! macOS registers Sparkle callbacks into.
 //!
 //! pi-gui checks for updates by reading the latest public GitHub release of
-//! `Mark-Jordan/pi-gui`. That check is read-only: it never downloads, installs,
+//! `Mark-Jordan/copie`. That check is read-only: it never downloads, installs,
 //! or relaunches anything, and `update_entry::updates_enabled()` keeps the old
 //! jcode installer (which would install jcode-desktop) switched off.
 
@@ -179,9 +179,9 @@ fn source_build() -> bool {
 
 /// pi-gui publishes releases from its own GitHub repository. The check reads
 /// that public metadata and nothing else: no assets, no installer, no writes.
-pub const RELEASES_API: &str = "https://api.github.com/repos/Mark-Jordan/pi-gui/releases/latest";
+pub const RELEASES_API: &str = "https://api.github.com/repos/Mark-Jordan/copie/releases/latest";
 /// Where a release is downloaded, used when the payload omits `html_url`.
-pub const RELEASES_PAGE: &str = "https://github.com/Mark-Jordan/pi-gui/releases/latest";
+pub const RELEASES_PAGE: &str = "https://github.com/Mark-Jordan/copie/releases/latest";
 const FEED_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const FEED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const FEED_USER_AGENT: &str = "pi-gui-release-check";
@@ -724,7 +724,7 @@ mod tests {
     fn latest(version: &str) -> LatestRelease {
         LatestRelease {
             version: semver::Version::parse(version).unwrap(),
-            url: format!("https://github.com/Mark-Jordan/pi-gui/releases/tag/v{version}"),
+            url: format!("https://github.com/Mark-Jordan/copie/releases/tag/v{version}"),
         }
     }
 
@@ -759,7 +759,7 @@ mod tests {
             status,
             ReleaseStatus::Newer {
                 version: "1.0.0".into(),
-                url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.0.0".into(),
+                url: "https://github.com/Mark-Jordan/copie/releases/tag/v1.0.0".into(),
             }
         );
         let status = compare_release("0.9.0", &latest("0.9.0")).unwrap();
@@ -794,13 +794,13 @@ mod tests {
     #[test]
     fn the_latest_release_payload_yields_a_version_and_a_download_page() {
         let release = parse_latest_release(
-            r#"{"tag_name":"v1.2.3","html_url":"https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.2.3","assets":[]}"#,
+            r#"{"tag_name":"v1.2.3","html_url":"https://github.com/Mark-Jordan/copie/releases/tag/v1.2.3","assets":[]}"#,
         )
         .unwrap();
         assert_eq!(release.version, semver::Version::new(1, 2, 3));
         assert_eq!(
             release.url,
-            "https://github.com/Mark-Jordan/pi-gui/releases/tag/v1.2.3"
+            "https://github.com/Mark-Jordan/copie/releases/tag/v1.2.3"
         );
         // A payload without a usable page still points somewhere real.
         let release = parse_latest_release(r#"{"tag_name":"1.2.3","html_url":"javascript:x"}"#).unwrap();
@@ -852,14 +852,14 @@ mod tests {
             newer,
             ReleaseStatus::Newer {
                 version: "99.0.0".into(),
-                url: "https://github.com/Mark-Jordan/pi-gui/releases/tag/v99.0.0".into(),
+                url: "https://github.com/Mark-Jordan/copie/releases/tag/v99.0.0".into(),
             }
         );
         assert_eq!(
             release_outcome_message(&newer).unwrap(),
             format!(
                 "New version v99.0.0 is available. Download it from {}",
-                "https://github.com/Mark-Jordan/pi-gui/releases/tag/v99.0.0"
+                "https://github.com/Mark-Jordan/copie/releases/tag/v99.0.0"
             )
         );
     }

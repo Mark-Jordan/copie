@@ -1,4 +1,4 @@
-# pi-gui
+# copie
 
 A Windows desktop UI for the `pi` coding agent, built by forking
 [jcode-desktop](https://github.com/1jehuang/jcode-desktop) (MIT) and replacing
