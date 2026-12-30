@@ -1,0 +1,764 @@
+// Headless round-trip tests for the built-in copie extension.
+//
+// Each scenario runs in its own node process because the extension reads its
+// role environment variables at module load. The fake control channel is a
+// real loopback HTTP server speaking the same POST /rpc protocol as the
+// Bridge, so the extension's control(), tool execution and hook code paths are
+// exercised end to end without pi or a desktop window.
+//
+// Run directly: node copie-subagents.test.mjs
+// The Rust test `extension_headless_roundtrip` (prompts.rs) runs this file.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const EXTENSION_URL = new URL("./copie-subagents.js", import.meta.url);
+const SELF = fileURLToPath(import.meta.url);
+const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "ls"];
+
+function startServer(handler) {
+  return new Promise((resolve) => {
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        let payload = {};
+        try {
+          payload = body ? JSON.parse(body) : {};
+        } catch {
+          payload = {};
+        }
+        let reply = {};
+        try {
+          reply = handler(payload.method, payload.params || {}) || {};
+        } catch (error) {
+          reply = { error: String(error?.message || error) };
+        }
+        const status = reply.error ? 400 : 200;
+        const out = JSON.stringify(reply.error ? { error: reply.error } : { result: reply.result ?? {} });
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(out);
+      });
+    });
+    server.listen(0, "127.0.0.1", () => {
+      resolve({ server, port: server.address().port });
+    });
+  });
+}
+
+function fakePi(initialTools) {
+  const tools = new Map();
+  const handlers = new Map();
+  const commands = new Map();
+  let active = [...initialTools];
+  return {
+    registerTool(definition) {
+      tools.set(definition.name, definition);
+    },
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, []);
+      handlers.get(event).push(handler);
+    },
+    registerCommand(name, definition) {
+      commands.set(name, definition);
+    },
+    getActiveTools() {
+      return [...active];
+    },
+    setActiveTools(next) {
+      active = [...next];
+    },
+    // Test helpers
+    tools,
+    handlers,
+    commands,
+    activeTools() {
+      return [...active];
+    },
+    async emit(event, ...args) {
+      for (const handler of handlers.get(event) || []) {
+        const result = await handler(...args);
+        if (result !== undefined) return result;
+      }
+      return undefined;
+    },
+  };
+}
+
+async function loadExtension({ role, env = {}, handler, tools = DEFAULT_TOOLS }) {
+  const calls = [];
+  const { server, port } = await startServer((method, params) => {
+    calls.push({ method, params });
+    return handler(method, params);
+  });
+  process.env.COPIE_CONTROL_PORT = String(port);
+  process.env.COPIE_SESSION_TOKEN = "test-token";
+  process.env.COPIE_PARENT_SESSION_ID = "";
+  process.env.COPIE_SWARM_TASK_ID = "";
+  process.env.COPIE_TASK_SEGMENT = "";
+  process.env.COPIE_TASK_SEGMENT_FILE = "";
+  process.env.COPIE_AGENT_ROLE = "";
+  process.env.COPIE_PROJECT_ID = "";
+  process.env.COPIE_WORKER_FUNCTION = "";
+  if (role) process.env.COPIE_AGENT_ROLE = role;
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || value === null) delete process.env[key];
+    else process.env[key] = String(value);
+  }
+  const module = await import(`${EXTENSION_URL.href}?scenario=${role || "none"}-${Date.now()}-${Math.random()}`);
+  const pi = fakePi(tools);
+  module.default(pi);
+  return {
+    pi,
+    calls,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function testContext(sessionId = "session-1") {
+  return {
+    sessionManager: {
+      getSessionId: () => sessionId,
+      getSessionFile: () => `/tmp/${sessionId}.jsonl`,
+    },
+    cwd: "/repo",
+    model: { provider: "provider", id: "model" },
+    thinkingLevel: "off",
+  };
+}
+
+const configReply = (overrides = {}) => ({
+  subagents: true,
+  swarm: true,
+  personal: true,
+  background_wake: true,
+  project_workers: 3,
+  ...overrides,
+});
+
+async function scenarioPersonalTools() {
+  const { pi, calls, close } = await loadExtension({
+    role: "personal",
+    env: { COPIE_AGENT_ROLE: "personal" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await pi.emit("session_start");
+  const active = pi.activeTools();
+  for (const denied of ["bash", "edit", "write", "subagent", "swarm", "subagent_send", "subagent_report"]) {
+    assert.ok(!active.includes(denied), `personal must not have ${denied}: ${active}`);
+  }
+  for (const allowed of [
+    "read",
+    "project_list",
+    "project_create",
+    "project_dispatch",
+    "project_answer",
+    "project_clarify",
+    "project_status",
+    "ask_user",
+    "question_answer",
+    "cross_project_grants",
+    "cross_project_revoke",
+    "memory_save",
+    "memory_update",
+    "memory_forget",
+    "memory_search",
+    "memory_read",
+    "memory_topics",
+    "memory_candidates",
+    "memory_promote",
+    "memory_reject",
+    "memory_feedback",
+    "memory_demote",
+  ]) {
+    assert.ok(active.includes(allowed), `personal must have ${allowed}: ${active}`);
+  }
+  assert.ok(pi.tools.has("ask_user"));
+  assert.ok(pi.tools.has("project_dispatch"));
+  assert.ok(pi.tools.has("memory_promote"));
+  assert.ok(calls.some((call) => call.method === "config"));
+  await close();
+}
+
+async function scenarioProjectTools() {
+  const { pi, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await pi.emit("session_start");
+  const active = pi.activeTools();
+  for (const denied of [
+    "edit",
+    "write",
+    "ask_user",
+    "project_dispatch",
+    "project_answer",
+    "project_create",
+    "question_answer",
+    "cross_project_revoke",
+    "memory_candidates",
+    "memory_promote",
+    "memory_reject",
+    "memory_demote",
+  ]) {
+    assert.ok(!active.includes(denied), `project lead must not have ${denied}: ${active}`);
+  }
+  for (const allowed of [
+    "bash",
+    "read",
+    "subagent",
+    "swarm",
+    "subagent_send",
+    "subagent_status",
+    "subagent_abort",
+    "subagent_report",
+    "project_list",
+    "project_status",
+    "request_cross_project_access",
+    "cross_project_grants",
+    "memory_save",
+    "memory_update",
+    "memory_forget",
+    "memory_search",
+    "memory_read",
+    "memory_topics",
+    "memory_feedback",
+  ]) {
+    assert.ok(active.includes(allowed), `project lead must have ${allowed}: ${active}`);
+  }
+  await close();
+}
+
+async function scenarioWorkerTools() {
+  const dev = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "dev" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await dev.pi.emit("session_start");
+  const devActive = dev.pi.activeTools();
+  for (const denied of [
+    "subagent",
+    "swarm",
+    "subagent_send",
+    "subagent_status",
+    "subagent_abort",
+    "swarm_post",
+    "project_list",
+    "project_dispatch",
+    "ask_user",
+    "memory_save",
+    "memory_search",
+    "memory_promote",
+  ]) {
+    assert.ok(!devActive.includes(denied), `worker.dev must not have ${denied}: ${devActive}`);
+  }
+  for (const allowed of ["read", "bash", "edit", "write", "subagent_report"]) {
+    assert.ok(devActive.includes(allowed), `worker.dev must have ${allowed}: ${devActive}`);
+  }
+  await dev.close();
+
+  const verify = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "verify" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await verify.pi.emit("session_start");
+  const verifyActive = verify.pi.activeTools();
+  assert.ok(!verifyActive.includes("edit"));
+  assert.ok(!verifyActive.includes("write"));
+  assert.ok(verifyActive.includes("bash"), "verify keeps bash for tests/builds");
+  assert.ok(verifyActive.includes("subagent_report"));
+  await verify.close();
+
+  const review = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "review" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await review.pi.emit("session_start");
+  const reviewActive = review.pi.activeTools();
+  assert.ok(!reviewActive.includes("edit"));
+  assert.ok(!reviewActive.includes("write"));
+  assert.ok(reviewActive.includes("bash"), "review keeps bash for read-only git diff");
+  await review.close();
+
+  const research = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "research" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await research.pi.emit("session_start");
+  const researchActive = research.pi.activeTools();
+  assert.ok(!researchActive.includes("edit"));
+  assert.ok(!researchActive.includes("write"));
+  await research.close();
+
+  const docs = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "docs" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await docs.pi.emit("session_start");
+  const docsActive = docs.pi.activeTools();
+  assert.ok(docsActive.includes("edit"));
+  assert.ok(docsActive.includes("write"));
+  await docs.close();
+}
+
+async function scenarioLegacyTools() {
+  const root = await loadExtension({
+    role: "",
+    env: {},
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await root.pi.emit("session_start");
+  const rootActive = root.pi.activeTools();
+  for (const allowed of ["subagent", "swarm", "subagent_send", "subagent_status", "subagent_abort", "edit"]) {
+    assert.ok(rootActive.includes(allowed), `legacy root must have ${allowed}: ${rootActive}`);
+  }
+  for (const denied of ["project_list", "memory_save", "ask_user", "subagent_report"]) {
+    assert.ok(!rootActive.includes(denied), `legacy root must not have ${denied}: ${rootActive}`);
+  }
+  await root.close();
+
+  const child = await loadExtension({
+    role: "",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_SWARM_TASK_ID: "task-1" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await child.pi.emit("session_start");
+  const childActive = child.pi.activeTools();
+  assert.ok(childActive.includes("subagent_report"));
+  assert.ok(childActive.includes("swarm_post"));
+  assert.ok(!childActive.includes("subagent"));
+  assert.ok(childActive.includes("edit"), "legacy child keeps coding tools");
+  await child.close();
+}
+
+async function scenarioDynamicSections() {
+  const sections = {};
+  const { pi, calls, close } = await loadExtension({
+    role: "personal",
+    handler: (method, params) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "prompt_dynamic") {
+        assert.equal(params.role, "personal");
+        return {
+          result: {
+            sections: {
+              copie_projects: "- proj-a [idle] auth",
+              copie_memory: "### 核心记忆\n回答先给结论",
+              copie_budget: "",
+            },
+          },
+        };
+      }
+      return { result: {} };
+    },
+  });
+  const event = { messageType: "user", prompt: "你好", systemPromptOptions: { sections } };
+  await pi.emit("before_agent_start", event, testContext());
+  assert.equal(sections.copie_projects, "- proj-a [idle] auth");
+  assert.equal(sections.copie_memory, "### 核心记忆\n回答先给结论");
+  assert.ok(!("copie_budget" in sections), "empty section must be removed");
+  assert.ok(calls.some((call) => call.method === "prompt_dynamic"));
+
+  // Next turn with empty dynamic context clears stale sections.
+  const cleared = {};
+  const nextPi = pi;
+  nextPi.handlers.set("before_agent_start", [
+    async (ev) => {
+      const mod = { sections: ev.systemPromptOptions.sections };
+      return mod;
+    },
+  ]);
+  await close();
+
+  const worker = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "dev" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  const workerSections = { copie_projects: "stale" };
+  await worker.pi.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "hi", systemPromptOptions: { sections: workerSections } },
+    testContext(),
+  );
+  assert.ok(
+    !worker.calls.some((call) => call.method === "prompt_dynamic"),
+    "workers get no dynamic memory/projects injection",
+  );
+  assert.equal(workerSections.copie_projects, "stale", "worker sections are left untouched");
+  await worker.close();
+}
+
+async function scenarioTaskSegment() {
+  const { pi, close } = await loadExtension({
+    role: "worker",
+    env: {
+      COPIE_PARENT_SESSION_ID: "parent-1",
+      COPIE_WORKER_FUNCTION: "dev",
+      COPIE_TASK_SEGMENT: "## 任务 brief（task-1 / dev）\n目标：修 bug",
+    },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  const first = await pi.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "start", systemPromptOptions: { sections: {} } },
+    testContext(),
+  );
+  assert.ok(first && first.message, "task segment is injected as a task context message");
+  assert.equal(first.message.customType, "copie-task-brief");
+  assert.ok(first.message.content.includes("## 任务 brief"));
+  const second = await pi.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "next", systemPromptOptions: { sections: {} } },
+    testContext(),
+  );
+  assert.equal(second, undefined, "task segment is injected only once");
+  await close();
+}
+
+async function scenarioCompactionHooks() {
+  const { pi, calls, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await pi.emit("session_before_compact", {
+    preparation: {
+      messagesToSummarize: [{ role: "user", content: "first" }],
+      turnPrefixMessages: [{ role: "assistant", content: "second" }],
+    },
+  }, testContext("project-session"));
+  const archive = calls.find((call) => call.method === "memory_archive");
+  assert.ok(archive, "session_before_compact archives to the Bridge");
+  assert.equal(archive.params.messages.length, 2);
+  assert.equal(archive.params.session_id, "project-session");
+
+  await pi.emit("session_compact", { compactionEntry: { summary: "摘要内容" } }, testContext("project-session"));
+  const summary = calls.find((call) => call.method === "memory_summary");
+  assert.ok(summary, "session_compact records the summary");
+  assert.equal(summary.params.summary, "摘要内容");
+
+  // Compaction failure resets the retry guard without throwing.
+  await pi.emit("session_compact_failed", { reason: "threshold" }, testContext("project-session"));
+  await close();
+
+  const worker = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "dev" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  await worker.pi.emit("session_before_compact", {
+    preparation: { messagesToSummarize: [{ role: "user", content: "x" }] },
+  }, testContext());
+  assert.ok(
+    !worker.calls.some((call) => call.method === "memory_archive"),
+    "workers do not write long-term memory archives",
+  );
+  await worker.close();
+}
+
+async function scenarioToolCalls() {
+  const { pi, calls, close } = await loadExtension({
+    role: "personal",
+    handler: (method, params) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "project_send") return { result: { accepted: true, delivery: "queued", grant_ids: ["grant-1"] } };
+      if (method === "ask_user") return { result: { question_id: "q-1", state: "awaiting_user" } };
+      if (method === "memory_save") return { result: { id: "gl-1", scope: "global", file: "topics/preferences.md" } };
+      if (method === "memory_search") {
+        return { result: { hits: [{ scope: "global", heading: "语言偏好", file: "topics/preferences.md", line: 1, summary: "中文回复" }] } };
+      }
+      if (method === "memory_read") return { result: { file: "topics/preferences.md", text: "中文回复", truncated: false } };
+      return { result: {} };
+    },
+  });
+  const ctx = testContext("personal-1");
+  const dispatch = await pi.tools.get("project_dispatch").execute(
+    "call-1",
+    { project_id: "proj-a", task: "改登录页", involved_projects: ["proj-a"], ops: ["read", "write"] },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const dispatchCall = calls.find((call) => call.method === "project_send");
+  assert.ok(dispatchCall, "project_dispatch uses project_send");
+  assert.equal(dispatchCall.params.kind, "dispatch");
+  assert.equal(dispatchCall.params.project_id, "proj-a");
+  assert.equal(dispatchCall.params.task, "改登录页");
+  assert.deepEqual(dispatchCall.params.involved_projects, ["proj-a"]);
+  assert.ok(dispatch.content[0].text.includes("accepted"));
+
+  await pi.tools.get("project_answer").execute(
+    "call-2",
+    { project_id: "proj-a", answer: "用现有 session", basis: "project_decision", question_id: "q-2" },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const answerCall = calls.filter((call) => call.method === "project_send").at(-1);
+  assert.equal(answerCall.params.kind, "answer");
+  assert.equal(answerCall.params.basis, "project_decision");
+
+  await pi.tools.get("ask_user").execute(
+    "call-3",
+    { background: "需要确认范围", question: "是否包含注册流程？" },
+    undefined,
+    undefined,
+    ctx,
+  );
+  assert.ok(calls.some((call) => call.method === "ask_user"));
+
+  const saved = await pi.tools.get("memory_save").execute(
+    "call-4",
+    { text: "回答先给结论", topic: "preferences", title: "语言偏好" },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const saveCall = calls.find((call) => call.method === "memory_save");
+  assert.equal(saveCall.params.text, "回答先给结论");
+  assert.ok(saved.content[0].text.includes("gl-1"));
+
+  const searched = await pi.tools.get("memory_search").execute(
+    "call-5",
+    { query: "结论" },
+    undefined,
+    undefined,
+    ctx,
+  );
+  assert.ok(searched.content[0].text.includes("topics/preferences.md:1"));
+  assert.ok(searched.content[0].text.includes("中文回复"));
+
+  const read = await pi.tools.get("memory_read").execute(
+    "call-6",
+    { file: "topics/preferences.md" },
+    undefined,
+    undefined,
+    ctx,
+  );
+  assert.equal(read.content[0].text, "中文回复");
+  await close();
+}
+
+async function scenarioIntegrityChecks() {
+  const { pi, calls, close } = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "dev" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: { ok: true } }),
+  });
+  const ctx = testContext("worker-1");
+  const report = pi.tools.get("subagent_report");
+  const base = { message: "完成", kind: "result", summary: "完成" };
+  const evidence = [
+    { command: "cargo test -p demo", exit_code: 0, result_summary: "3 passed", passed: 3, failed: 0, skipped: 0 },
+  ];
+  const integrity = { no_gaming: true, unverified_items: [], manual_checks: ["手动点过登录页"] };
+
+  await assert.rejects(
+    () => report.execute("c1", { ...base }, undefined, undefined, ctx),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "missing test evidence is rejected",
+  );
+  await assert.rejects(
+    () => report.execute("c2", { ...base, test_evidence: evidence }, undefined, undefined, ctx),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "missing test_integrity is rejected",
+  );
+  await assert.rejects(
+    () => report.execute("c3", { ...base, test_evidence: [{ command: "", exit_code: 0, result_summary: "" }], test_integrity: integrity }, undefined, undefined, ctx),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "empty evidence fields are rejected",
+  );
+  await assert.rejects(
+    () =>
+      report.execute(
+        "c4",
+        {
+          ...base,
+          test_evidence: evidence,
+          test_integrity: integrity,
+          test_changes: [{ files: ["tests/a.rs"], reason: "", spec_ref: "AC1", assertions_changed: false, coverage_preserved: true }],
+        },
+        undefined,
+        undefined,
+        ctx,
+      ),
+    /E_TEST_INTEGRITY/,
+    "test changes without reason are rejected",
+  );
+  await assert.rejects(
+    () =>
+      report.execute(
+        "c5",
+        {
+          ...base,
+          test_evidence: [{ ...evidence[0], skipped: 2 }],
+          test_integrity: integrity,
+        },
+        undefined,
+        undefined,
+        ctx,
+      ),
+    /E_TEST_INTEGRITY/,
+    "skipped tests need a declared reason",
+  );
+  await assert.rejects(
+    () =>
+      report.execute(
+        "c6",
+        { ...base, verification_level: "high", test_evidence: evidence, test_integrity: integrity },
+        undefined,
+        undefined,
+        ctx,
+      ),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "high risk needs acceptance_evidence",
+  );
+  await assert.rejects(
+    () =>
+      report.execute(
+        "c7",
+        {
+          ...base,
+          verification_level: "high",
+          test_evidence: evidence,
+          test_integrity: integrity,
+          acceptance_evidence: [{ criterion_id: "AC1", result: "pass", evidence_type: "e2e", evidence: "登录流程通过" }],
+        },
+        undefined,
+        undefined,
+        ctx,
+      ),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "high risk needs independent verification or a waiver",
+  );
+  assert.equal(
+    calls.filter((call) => call.method === "report").length,
+    0,
+    "rejected reports never reach the Bridge",
+  );
+
+  const accepted = await report.execute(
+    "c8",
+    {
+      ...base,
+      verification_level: "high",
+      test_evidence: evidence,
+      test_integrity: integrity,
+      test_changes: [{ files: ["tests/a.rs"], reason: "需求变更", spec_ref: "AC2", assertions_changed: true, coverage_preserved: true }],
+      acceptance_evidence: [{ criterion_id: "AC1", result: "pass", evidence_type: "e2e", evidence: "登录流程通过" }],
+      independent_verification: { by_worker_function: "verify", worker_id: "worker-2", result: "pass", refs: ["sess-2"] },
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const delivered = calls.filter((call) => call.method === "report").at(-1);
+  assert.ok(delivered, "valid report reaches the Bridge");
+  assert.equal(delivered.params.test_evidence.length, 1);
+  assert.equal(delivered.params.test_integrity.no_gaming, true);
+  assert.equal(delivered.params.acceptance_evidence.length, 1);
+  assert.equal(delivered.params.independent_verification.worker_id, "worker-2");
+  assert.ok(accepted.content[0].text.includes("delivered"));
+  await close();
+
+  // verify/review workers are read-only, so a result does not require code evidence.
+  const verify = await loadExtension({
+    role: "worker",
+    env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "verify" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: { ok: true } }),
+  });
+  const verifyResult = await verify.pi.tools.get("subagent_report").execute(
+    "c9",
+    { message: "验证通过", kind: "result", summary: "验证通过" },
+    undefined,
+    undefined,
+    testContext("worker-2"),
+  );
+  assert.ok(verifyResult.content[0].text.includes("delivered"));
+  await verify.close();
+}
+
+async function scenarioStatusOutputCap() {
+  const longOutput = `${"A".repeat(6000)}TAILMARK`;
+  const { pi, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "status") {
+        return {
+          result: {
+            children: [
+              { session_id: "child-1", status: "running", label: "worker", last_output: longOutput },
+            ],
+          },
+        };
+      }
+      return { result: {} };
+    },
+  });
+  const result = await pi.tools.get("subagent_status").execute(
+    "call-1",
+    {},
+    undefined,
+    undefined,
+    testContext("project-1"),
+  );
+  const text = result.content[0].text;
+  assert.ok(text.includes("chars omitted"), "long output is elided in the middle");
+  assert.ok(text.includes("TAILMARK"), "tail is kept");
+  assert.ok(text.length < 3000, `status output stays bounded (${text.length})`);
+  await close();
+}
+
+const SCENARIOS = {
+  "personal-tools": scenarioPersonalTools,
+  "project-tools": scenarioProjectTools,
+  "worker-tools": scenarioWorkerTools,
+  "legacy-tools": scenarioLegacyTools,
+  "dynamic-sections": scenarioDynamicSections,
+  "task-segment": scenarioTaskSegment,
+  "compaction-hooks": scenarioCompactionHooks,
+  "tool-calls": scenarioToolCalls,
+  "integrity-checks": scenarioIntegrityChecks,
+  "status-output-cap": scenarioStatusOutputCap,
+};
+
+async function main() {
+  const selected = process.argv[2];
+  if (selected) {
+    const scenario = SCENARIOS[selected];
+    if (!scenario) throw new Error(`unknown scenario: ${selected}`);
+    await scenario();
+    return;
+  }
+  const failures = [];
+  for (const name of Object.keys(SCENARIOS)) {
+    try {
+      execFileSync(process.execPath, [SELF, name], { stdio: "pipe", env: { ...process.env } });
+      console.log(`ok - ${name}`);
+    } catch (error) {
+      const stderr = String(error?.stderr || error?.message || error);
+      console.error(`not ok - ${name}\n${stderr}`);
+      failures.push(name);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`extension scenarios failed: ${failures.join(", ")}`);
+  }
+  console.log(`extension headless roundtrip: ${Object.keys(SCENARIOS).length} scenarios passed`);
+}
+
+main().catch((error) => {
+  console.error(error?.stack || String(error));
+  process.exit(1);
+});

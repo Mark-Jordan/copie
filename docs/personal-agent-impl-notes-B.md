@@ -17,9 +17,21 @@ pub fn render_task(template: &str /* project_dispatch|worker_brief|reviewer_brie
 pub fn estimate_tokens(text: &str) -> usize;
 ```
 
-补充导出（同文件，可选使用）：`static_system_text`、`prompt_version`、`prompt_hash`、`render_task_rendered`
-（返回 `RenderedTask { text, tokens, truncated, truncated_fields, template_version, prompt_hash }`，供记录 `prompt_version`/`prompt_hash`）、
-`dynamic_budget_tokens`、`total_budget_tokens`、`task_version`、`task_hash`、`parse_task_template`、`PromptProfile::parse(role, worker_function)`、`PromptError`。
+补充导出（同文件，供 A 接线）：
+- `static_system_text(&PromptProfile) -> Result<String, PromptError>`；`static_system_text_lossy(&PromptProfile) -> String`（不可失败版本，未知 function 回退 general）
+- `prompt_version(&PromptProfile) -> String`、`prompt_hash(&PromptProfile) -> String`（不可失败，便于写 `SubagentRecord`）
+- `render_task_rendered(TaskTemplate, &Value) -> Result<RenderedTask, PromptError>`，`RenderedTask { text, tokens, truncated, truncated_fields, template_version, prompt_hash }`
+- `render_task` 第一参数接受 `TaskTemplate` 或 `&str`（`IntoTaskTemplate`），返回 `Result<String, String>`（契约 §7）
+- `dynamic_budget_tokens(&PromptProfile) -> Result<usize, PromptError>`、`total_budget_tokens`、`task_version`、`task_hash`、`parse_task_template`、`PromptProfile::parse(role, worker_function)`、`WorkerFunction::parse`、`PromptError`
+
+A 接线示例（对齐 A 在 `subagents.rs` 的调用点，按契约 §7）：
+```rust
+let profile = prompts::PromptProfile::worker(prompts::WorkerFunction::parse(fn_name).unwrap_or(prompts::WorkerFunction::General));
+let (text, version_hash) = prompts::static_system(&profile)?;      // text 作为 append_system_prompt；version_hash = "<version>#<hash>"
+let (version, hash) = prompts::prompt_version_hash(&profile)?;      // 或直接用 prompts::prompt_version(&profile) / prompts::prompt_hash(&profile)
+let rendered = prompts::render_task_rendered(prompts::TaskTemplate::WorkerBrief, task_brief)?; // rendered.text / rendered.prompt_hash
+```
+（注意：`static_system` 返回 `Result<(String, String), String>`、`render_task` 返回 `Result<String, String>`——与契约 §7 一致；A 当前 `subagents.rs` 草稿里把 `static_system(profile)` 当 `String`、`render_task(template, brief).map(|r| r.text)` 当 `RenderedTask` 使用，需按上面改成 `render_task_rendered` / 取 `.0`。）
 
 - 错误字符串：`PromptError::to_string()`；`render_task` 对未知模板返回 `E_INVALID: unknown task template: ...`。
 - 静态资产：`common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1`，预算与 hash 黄金测试见 `prompts.rs` 测试区。
@@ -64,7 +76,7 @@ pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audi
 - [x] `assets/prompts/**` + `manifest.json`（common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1）
 - [x] `prompts.rs`（契约签名 + 拼装/预算/渲染/截断/hash + 16 个测试：黄金/预算/模板/角色边界/缓存前缀）
 - [x] `memory.rs`（契约签名 + 四层/项目隔离/注入预算/归档/晋升候选/只读 grant/密钥拒绝 + 9 个测试）
-- [ ] `assets/copie-subagents.js`（角色工具矩阵/项目与记忆与问答工具/任务段/动态段/压缩归档/测试真实性校验/输出上限 + headless 测试）
+- [x] `assets/copie-subagents.js`（角色工具矩阵/项目与记忆与问答工具/任务段/动态段/压缩归档/测试真实性校验/输出上限）+ `assets/copie-subagents.test.mjs`（10 个 headless 场景，node 本地 HTTP 控制通道 roundtrip；`prompts.rs::extension_headless_roundtrip` 调用）
 
 ## 3. 需要别的 Agent 配合的点
 

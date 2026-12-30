@@ -455,50 +455,62 @@ pub fn static_system_text(profile: &PromptProfile) -> Result<String, PromptError
 /// static system prompt text and `"<version>#<hash>"` for session records.
 pub fn static_system(profile: &PromptProfile) -> Result<(String, String), String> {
     let text = static_system_text(profile).map_err(|error| error.to_string())?;
-    let version = prompt_version(profile).map_err(|error| error.to_string())?;
-    let hash = prompt_hash(profile).map_err(|error| error.to_string())?;
+    let version = prompt_version(profile);
+    let hash = prompt_hash(profile);
     Ok((text, format!("{version}#{hash}")))
 }
 
 /// Contract entry point: `(prompt_version, prompt_hash)` recorded on
 /// `SubagentRecord`/task records.
 pub fn prompt_version_hash(profile: &PromptProfile) -> Result<(String, String), String> {
-    let version = prompt_version(profile).map_err(|error| error.to_string())?;
-    let hash = prompt_hash(profile).map_err(|error| error.to_string())?;
-    Ok((version, hash))
+    if let Err(error) = profile.function() {
+        return Err(error.to_string());
+    }
+    Ok((prompt_version(profile), prompt_hash(profile)))
+}
+
+/// Infallible static prompt text for callers that already validated the
+/// profile (unknown worker functions fall back to `general`).
+pub fn static_system_text_lossy(profile: &PromptProfile) -> String {
+    static_system_text(profile).unwrap_or_else(|_| {
+        static_system_text(&PromptProfile::worker(WorkerFunction::General))
+            .expect("general worker prompt exists")
+    })
 }
 
 /// Version string recorded on session/subagent records, e.g.
 /// `common@v2+personal@v7` or `common@v2+worker_base@v4+worker.dev@v2`.
-pub fn prompt_version(profile: &PromptProfile) -> Result<String, PromptError> {
+pub fn prompt_version(profile: &PromptProfile) -> String {
     let manifest = manifest();
     let common = &manifest.common.version;
     match profile {
         PromptProfile::Personal => {
-            Ok(format!("common@{common}+personal@{}", manifest.roles["personal"].version))
+            format!("common@{common}+personal@{}", manifest.roles["personal"].version)
         }
-        PromptProfile::ProjectLead => Ok(format!(
+        PromptProfile::ProjectLead => format!(
             "common@{common}+project_lead@{}",
             manifest.roles["project_lead"].version
-        )),
+        ),
         PromptProfile::Worker(_) => {
-            let function = profile.function()?.unwrap_or(WorkerFunction::General);
+            let function = profile.function().ok().flatten().unwrap_or(WorkerFunction::General);
             let base = &manifest.roles["worker_base"].version;
             let function_version = &manifest.worker_functions[function.as_str()].version;
-            Ok(format!(
+            format!(
                 "common@{common}+worker_base@{base}+worker.{name}@{function_version}",
                 name = function.as_str(),
-            ))
+            )
         }
     }
 }
 
 /// Hash of the static system prompt and its version string, for audit and
 /// rollback comparisons.
-pub fn prompt_hash(profile: &PromptProfile) -> Result<String, PromptError> {
-    let version = prompt_version(profile)?;
-    let text = static_system_text(profile)?;
-    Ok(hash_text(&format!("{version}\n{text}")))
+pub fn prompt_hash(profile: &PromptProfile) -> String {
+    hash_text(&format!(
+        "{}\n{}",
+        prompt_version(profile),
+        static_system_text_lossy(profile)
+    ))
 }
 
 pub fn task_version(template: TaskTemplate) -> &'static str {
@@ -538,13 +550,37 @@ pub fn total_budget_tokens(profile: &PromptProfile) -> Result<usize, PromptError
     Ok(manifest.budgets[&key])
 }
 
+/// Template argument accepted by [`render_task`]: either a [`TaskTemplate`]
+/// or the contract's template name string.
+pub trait IntoTaskTemplate {
+    fn into_task_template(self) -> Result<TaskTemplate, String>;
+}
+
+impl IntoTaskTemplate for TaskTemplate {
+    fn into_task_template(self) -> Result<TaskTemplate, String> {
+        Ok(self)
+    }
+}
+
+impl IntoTaskTemplate for &str {
+    fn into_task_template(self) -> Result<TaskTemplate, String> {
+        parse_task_template(self)
+    }
+}
+
+impl IntoTaskTemplate for &String {
+    fn into_task_template(self) -> Result<TaskTemplate, String> {
+        parse_task_template(self)
+    }
+}
+
 /// Contract entry point: render a task segment by template name
 /// (`project_dispatch` | `worker_brief` | `reviewer_brief`). Missing required
 /// fields, unknown placeholders and over-budget segments return an error
 /// string that starts with the problem code.
-pub fn render_task(template: &str, vars: &Value) -> Result<String, String> {
-    let parsed = parse_task_template(template)?;
-    render_task_rendered(parsed, vars)
+pub fn render_task<T: IntoTaskTemplate>(template: T, vars: &Value) -> Result<String, String> {
+    let template = template.into_task_template()?;
+    render_task_rendered(template, vars)
         .map(|rendered| rendered.text)
         .map_err(|error| error.to_string())
 }
@@ -862,8 +898,8 @@ mod tests {
             (PromptProfile::worker(WorkerFunction::Dev), "common@v2+worker_base@v4+worker.dev@v2", "a6b9c0168e14ce9c"),
         ];
         for (profile, version, expected_hash) in golden {
-            assert_eq!(prompt_version(&profile).unwrap(), version);
-            assert_eq!(prompt_hash(&profile).unwrap(), expected_hash, "golden hash for {}", profile.key());
+            assert_eq!(prompt_version(&profile), version);
+            assert_eq!(prompt_hash(&profile), expected_hash, "golden hash for {}", profile.key());
         }
     }
 
@@ -1362,7 +1398,7 @@ mod tests {
         let first = profile_text(&profile);
         let second = profile_text(&profile);
         assert_eq!(first, second);
-        assert_eq!(prompt_hash(&profile).unwrap(), prompt_hash(&profile).unwrap());
+        assert_eq!(prompt_hash(&profile), prompt_hash(&profile));
         // Rendering a task segment never mutates the static prefix.
         let fields = full_dispatch_fields();
         let _ = render_task_rendered(TaskTemplate::ProjectDispatch, &fields).unwrap();
@@ -1376,5 +1412,68 @@ mod tests {
         assert_eq!(a.template_version, b.template_version);
         assert_ne!(a.prompt_hash, b.prompt_hash);
         assert_eq!(task_hash(TaskTemplate::ProjectDispatch), task_hash(TaskTemplate::ProjectDispatch));
+    }
+
+    fn extension_test_script() -> std::path::PathBuf {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let candidates = [
+            manifest.join("assets").join("copie-subagents.test.mjs"),
+            manifest
+                .join("crates")
+                .join("jcode-desktop-harness")
+                .join("assets")
+                .join("copie-subagents.test.mjs"),
+            std::path::Path::new(file!())
+                .canonicalize()
+                .ok()
+                .and_then(|path| path.ancestors().nth(5).map(|root| root.to_path_buf()))
+                .map(|root| {
+                    root.join("crates")
+                        .join("jcode-desktop-harness")
+                        .join("assets")
+                        .join("copie-subagents.test.mjs")
+                })
+                .unwrap_or_default(),
+        ];
+        candidates
+            .into_iter()
+            .find(|path| path.is_file())
+            .expect("copie-subagents.test.mjs must exist next to the extension asset")
+    }
+
+    #[test]
+    fn extension_headless_roundtrip() {
+        let script = extension_test_script();
+        let output = std::process::Command::new("node")
+            .arg(&script)
+            .output()
+            .expect("node is required for the extension headless roundtrip test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "extension roundtrip failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("scenarios passed"),
+            "unexpected extension test output: {stdout}"
+        );
+        for scenario in [
+            "personal-tools",
+            "project-tools",
+            "worker-tools",
+            "legacy-tools",
+            "dynamic-sections",
+            "task-segment",
+            "compaction-hooks",
+            "tool-calls",
+            "integrity-checks",
+            "status-output-cap",
+        ] {
+            assert!(
+                stdout.contains(&format!("ok - {scenario}")),
+                "scenario {scenario} did not pass: {stdout}"
+            );
+        }
     }
 }

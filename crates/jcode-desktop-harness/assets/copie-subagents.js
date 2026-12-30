@@ -14,6 +14,118 @@ const AGENT_LABEL = process.env.COPIE_AGENT_LABEL || "";
 const SWARM_TASK_ID = process.env.COPIE_SWARM_TASK_ID || "";
 const SWARM_MAX_TASKS = 4;
 
+// Personal Agent role wiring (contract §2 / design 6.11.1). The Bridge binds
+// these environment variables when it spawns a session; when absent the
+// extension keeps its legacy root/child behaviour.
+const AGENT_ROLE = (process.env.COPIE_AGENT_ROLE || "").trim().toLowerCase();
+const PROJECT_ID = (process.env.COPIE_PROJECT_ID || "").trim();
+const WORKER_FUNCTION = (process.env.COPIE_WORKER_FUNCTION || "").trim().toLowerCase();
+const ROOT_ROLE = AGENT_ROLE || (PARENT_SESSION_ID ? "worker" : "root");
+const EFFECTIVE_FUNCTION =
+  ROOT_ROLE === "worker" ? WORKER_FUNCTION || "general" : "";
+
+const LEGACY_TOOLS = [
+  "subagent",
+  "swarm",
+  "subagent_send",
+  "subagent_status",
+  "subagent_abort",
+  "subagent_report",
+  "swarm_post",
+];
+
+// Role tool matrix. Built-ins listed in denyBuiltins are removed through
+// pi.setActiveTools; allowed custom tools are re-added. This mirrors the
+// prompt rules; the Bridge still hard-checks every call.
+const ROLE_TOOL_MATRIX = {
+  personal: {
+    denyBuiltins: ["bash", "edit", "write"],
+    allow: [
+      "project_list",
+      "project_create",
+      "project_dispatch",
+      "project_answer",
+      "project_clarify",
+      "project_status",
+      "ask_user",
+      "question_answer",
+      "cross_project_grants",
+      "cross_project_revoke",
+      "memory_save",
+      "memory_update",
+      "memory_forget",
+      "memory_search",
+      "memory_read",
+      "memory_topics",
+      "memory_candidates",
+      "memory_promote",
+      "memory_reject",
+      "memory_feedback",
+      "memory_demote",
+    ],
+  },
+  project: {
+    denyBuiltins: ["edit", "write"],
+    allow: [
+      "subagent",
+      "swarm",
+      "subagent_send",
+      "subagent_status",
+      "subagent_abort",
+      "subagent_report",
+      "project_list",
+      "project_status",
+      "request_cross_project_access",
+      "cross_project_grants",
+      "memory_save",
+      "memory_update",
+      "memory_forget",
+      "memory_search",
+      "memory_read",
+      "memory_topics",
+      "memory_feedback",
+    ],
+  },
+  worker: {
+    denyBuiltins: ["subagent", "swarm", "subagent_send", "subagent_status", "subagent_abort"],
+    allow: ["subagent_report"],
+    // verify/review/research are read-only: no edit/write (bash stays for
+    // tests/builds/git diff; the prompt and Bridge policy keep it read-only).
+    functionDenyBuiltins: {
+      verify: ["edit", "write"],
+      review: ["edit", "write"],
+      research: ["edit", "write"],
+    },
+  },
+};
+
+const NEW_TOOL_NAMES = [
+  "project_list",
+  "project_create",
+  "project_dispatch",
+  "project_answer",
+  "project_clarify",
+  "project_status",
+  "ask_user",
+  "question_answer",
+  "request_cross_project_access",
+  "cross_project_grants",
+  "cross_project_revoke",
+  "memory_save",
+  "memory_update",
+  "memory_forget",
+  "memory_search",
+  "memory_read",
+  "memory_topics",
+  "memory_candidates",
+  "memory_promote",
+  "memory_reject",
+  "memory_feedback",
+  "memory_demote",
+];
+
+const MANAGED_TOOLS = Array.from(new Set([...LEGACY_TOOLS, ...NEW_TOOL_NAMES]));
+
 const TOOL_NAMES = [
   "subagent",
   "swarm",
@@ -78,6 +190,114 @@ function compact(text, limit = 4000) {
   const value = String(text || "").trim();
   if (value.length <= limit) return value;
   return `${value.slice(0, limit)}\n… (${value.length - limit} more characters)`;
+}
+
+// Head/tail cap for tool output: keeps the beginning and the end, drops the
+// middle, and points at refs instead of pasting long logs (design 6.11.3).
+function headTail(text, head = 1200, tail = 300) {
+  const value = String(text || "");
+  if (value.length <= head + tail) return value;
+  const omitted = value.length - head - tail;
+  return `${value.slice(0, head)}\n… (${omitted} chars omitted; use refs for the full output) …\n${value.slice(-tail)}`;
+}
+
+function capJson(result, limit = 4000) {
+  return headTail(JSON.stringify(result ?? {}, null, 1), limit, Math.min(400, limit));
+}
+
+function readTaskSegment() {
+  const file = process.env.COPIE_TASK_SEGMENT_FILE || "";
+  if (file) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch {
+      return "";
+    }
+  }
+  return String(process.env.COPIE_TASK_SEGMENT || "").trim();
+}
+
+function contextSessionId(ctx) {
+  try {
+    return ctx?.sessionManager?.getSessionId?.() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Test integrity pre-check (design 7.10 / contract §3). The Bridge repeats
+// the hard validation; this gives the model an immediate, actionable error
+// before the report is sent.
+function validateTestIntegrity(params) {
+  const kind = String(params?.kind || "progress");
+  if (kind !== "result") return null;
+  const role = ROOT_ROLE;
+  const isWorker = role === "worker";
+  const writesCode = isWorker && ["dev", "docs", "general"].includes(EFFECTIVE_FUNCTION || "general");
+  const evidence = Array.isArray(params.test_evidence) ? params.test_evidence : [];
+  const integrity =
+    params.test_integrity && typeof params.test_integrity === "object" ? params.test_integrity : null;
+  if (writesCode) {
+    if (evidence.length === 0 || !integrity) {
+      return "E_TEST_EVIDENCE_REQUIRED: a worker result must include test_evidence (real command, exit_code, result_summary) and test_integrity (no_gaming, unverified_items, manual_checks)";
+    }
+    for (const item of evidence) {
+      if (
+        !item ||
+        typeof item.command !== "string" ||
+        !item.command.trim() ||
+        item.exit_code === undefined ||
+        item.exit_code === null ||
+        typeof item.result_summary !== "string" ||
+        !item.result_summary.trim()
+      ) {
+        return "E_TEST_EVIDENCE_REQUIRED: each test_evidence needs command, exit_code and result_summary";
+      }
+    }
+    if (typeof integrity.no_gaming !== "boolean") {
+      return "E_TEST_EVIDENCE_REQUIRED: test_integrity.no_gaming must be declared (true only if no test was weakened, skipped, deleted or faked)";
+    }
+    if (!Array.isArray(integrity.unverified_items)) {
+      return "E_TEST_INTEGRITY: test_integrity.unverified_items must be an array (empty when everything ran)";
+    }
+  }
+  const changes = Array.isArray(params.test_changes) ? params.test_changes : [];
+  for (const change of changes) {
+    if (
+      !change ||
+      !Array.isArray(change.files) ||
+      typeof change.reason !== "string" ||
+      !change.reason.trim() ||
+      typeof change.spec_ref !== "string" ||
+      !change.spec_ref.trim() ||
+      typeof change.assertions_changed !== "boolean" ||
+      typeof change.coverage_preserved !== "boolean"
+    ) {
+      return "E_TEST_INTEGRITY: test_changes entries must state files, reason, spec_ref, assertions_changed and coverage_preserved";
+    }
+  }
+  if (integrity) {
+    const skipped = evidence.some((item) => Number(item?.skipped || 0) > 0);
+    if (skipped && !(typeof integrity.skipped_tests_reason === "string" && integrity.skipped_tests_reason.trim())) {
+      return "E_TEST_INTEGRITY: skipped tests must be declared with test_integrity.skipped_tests_reason";
+    }
+    if (integrity.no_gaming === false && !(typeof integrity.skipped_tests_reason === "string" && integrity.skipped_tests_reason.trim())) {
+      return "E_TEST_INTEGRITY: no_gaming=false requires an explanation in skipped_tests_reason and reviewer follow-up";
+    }
+  }
+  const level = String(params.verification_level || "").toLowerCase();
+  if (level === "high") {
+    const acceptance = Array.isArray(params.acceptance_evidence) ? params.acceptance_evidence : [];
+    if (acceptance.length === 0) {
+      return "E_TEST_EVIDENCE_REQUIRED: verification_level=high requires per-criterion acceptance_evidence";
+    }
+    const hasIndependent = params.independent_verification && typeof params.independent_verification === "object";
+    const waiver = String(params.independent_verification_waiver || "").trim();
+    if (!hasIndependent && !waiver) {
+      return "E_TEST_EVIDENCE_REQUIRED: verification_level=high requires independent_verification (verify/review worker) or an explicit independent_verification_waiver reason";
+    }
+  }
+  return null;
 }
 
 
@@ -145,28 +365,30 @@ export default function copieSubagents(pi) {
       return;
     }
     const active = new Set(pi.getActiveTools());
-    for (const name of TOOL_NAMES) active.delete(name);
-    // Tool matrix:
-    // - Root session, subagents enabled: subagent + send/status/abort.
-    // - Root session, swarm enabled: swarm + send/status/abort.
-    // - Child session: only subagent_report, plus swarm_post when this child
-    //   is a swarm worker. Child sessions never receive subagent, swarm, or
-    //   management tools, so nesting is impossible from the extension.
-    if (PARENT_SESSION_ID) {
-      active.add("subagent_report");
-      if (SWARM_TASK_ID) active.add("swarm_post");
+    for (const name of MANAGED_TOOLS) active.delete(name);
+    // Legacy root sessions (no COPIE_AGENT_ROLE): keep the original matrix.
+    if (ROOT_ROLE === "root") {
+      const management = ["subagent_send", "subagent_status", "subagent_abort"];
+      if (config.subagents) {
+        active.add("subagent");
+        for (const name of management) active.add(name);
+      }
+      if (config.swarm) {
+        active.add("swarm");
+        for (const name of management) active.add(name);
+      }
       pi.setActiveTools(Array.from(active));
       return;
     }
-    const management = ["subagent_send", "subagent_status", "subagent_abort"];
-    if (config.subagents) {
-      active.add("subagent");
-      for (const name of management) active.add(name);
-    }
-    if (config.swarm) {
-      active.add("swarm");
-      for (const name of management) active.add(name);
-    }
+    // Personal Agent role matrix (contract §2.1 / design 6.11.1).
+    const spec = ROLE_TOOL_MATRIX[ROOT_ROLE] || ROLE_TOOL_MATRIX.worker;
+    const denied = new Set([
+      ...(spec.denyBuiltins || []),
+      ...((spec.functionDenyBuiltins || {})[EFFECTIVE_FUNCTION] || []),
+    ]);
+    for (const name of denied) active.delete(name);
+    for (const name of spec.allow || []) active.add(name);
+    if (ROOT_ROLE === "worker" && SWARM_TASK_ID) active.add("swarm_post");
     pi.setActiveTools(Array.from(active));
   }
 
@@ -196,12 +418,18 @@ export default function copieSubagents(pi) {
       if (usage.tokens === lastContextCompactionTokens) return;
       lastContextCompactionTokens = usage.tokens;
       contextCompactionPending = true;
+      const customInstructions =
+        ROOT_ROLE === "personal" || ROOT_ROLE === "project"
+          ? "Keep: user goals/preferences/constraints; current in-progress and waiting items (which project, who, what decision); decisions and reasons; open questions; important entities (project ids/names, paths, session ids, files); recent commitments. Drop/compress: full tool output, file contents, repeated logs, completed task details (point to registry/memory/project sessions). Structure: Original request / Goals / Decisions / In progress / Not done / Waiting on / Open questions / Hard facts / Pointers / First next action."
+          : undefined;
       ctx.compact({
+        customInstructions,
         onComplete: () => {
           contextCompactionPending = false;
         },
         onError: () => {
           contextCompactionPending = false;
+          lastContextCompactionTokens = null;
         },
       });
     } catch {
@@ -209,8 +437,90 @@ export default function copieSubagents(pi) {
     }
   });
 
-  pi.on("before_agent_start", async () => {
+  let taskSegmentInjected = false;
+
+  async function injectDynamicSections(event, ctx) {
+    const sections = event?.systemPromptOptions?.sections;
+    if (!sections) return;
+    if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+    let payload = null;
+    try {
+      payload = await control("prompt_dynamic", {
+        session_id: contextSessionId(ctx),
+        role: ROOT_ROLE,
+        project_id: PROJECT_ID || undefined,
+        worker_function: EFFECTIVE_FUNCTION || undefined,
+        prompt: event?.messageType === "user" ? event.prompt || undefined : undefined,
+      });
+    } catch {
+      payload = null;
+    }
+    const data = payload?.sections && typeof payload.sections === "object" ? payload.sections : payload || {};
+    for (const name of ["copie_projects", "copie_memory", "copie_project_state", "copie_budget"]) {
+      const value = typeof data?.[name] === "string" ? data[name].trim() : "";
+      if (value) sections[name] = value;
+      else delete sections[name];
+    }
+  }
+
+  pi.on("before_agent_start", async (event, ctx) => {
     await syncTools();
+    await injectDynamicSections(event, ctx);
+    // Task segment (L2): injected once as the first task context message when
+    // the Bridge passes it through COPIE_TASK_SEGMENT(_FILE). The Bridge may
+    // instead send the rendered brief as the first prompt (then leave these
+    // env vars unset) — never both.
+    if (!taskSegmentInjected && event?.messageType === "user") {
+      const taskSegment = readTaskSegment();
+      if (taskSegment) {
+        taskSegmentInjected = true;
+        return {
+          message: {
+            customType: "copie-task-brief",
+            content: taskSegment,
+            display: true,
+          },
+        };
+      }
+    }
+  });
+
+  pi.on("session_before_compact", async (event, ctx) => {
+    if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+    try {
+      const preparation = event?.preparation || {};
+      const messages = [
+        ...(Array.isArray(preparation.messagesToSummarize) ? preparation.messagesToSummarize : []),
+        ...(Array.isArray(preparation.turnPrefixMessages) ? preparation.turnPrefixMessages : []),
+      ];
+      if (messages.length === 0) return;
+      await control("memory_archive", {
+        session_id: contextSessionId(ctx),
+        messages,
+      });
+    } catch {
+      // Archiving is best-effort; compaction must never be blocked by it.
+    }
+  });
+
+  pi.on("session_compact", async (event, ctx) => {
+    if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+    try {
+      const summary = String(event?.compactionEntry?.summary || "").trim();
+      if (!summary) return;
+      await control("memory_summary", {
+        session_id: contextSessionId(ctx),
+        summary,
+      });
+    } catch {
+      // Summary persistence is best-effort.
+    }
+  });
+
+  pi.on("session_compact_failed", async () => {
+    // Do not block the session; allow the next settle to retry compaction.
+    contextCompactionPending = false;
+    lastContextCompactionTokens = null;
   });
 
   pi.registerCommand("copie-reload-runtime", {
@@ -253,6 +563,501 @@ export default function copieSubagents(pi) {
       }
     },
   });
+
+  // ---- Personal Agent tools (contract §2.1) ----------------------------
+  // Each tool forwards to a Bridge control RPC with the caller identity bound
+  // by the session token. The role matrix in syncTools decides which tools
+  // are active; the Bridge re-checks permissions and scope.
+  function registerRpcTool(def) {
+    pi.registerTool({
+      name: def.name,
+      label: def.label || def.name,
+      description: def.description,
+      promptSnippet: def.promptSnippet,
+      promptGuidelines: def.promptGuidelines,
+      parameters: def.parameters,
+      defaultActive: false,
+      async execute(_toolCallId, params, signal) {
+        const input = params && typeof params === "object" ? params : {};
+        const payload = def.map ? def.map(input) : input;
+        const result = await control(def.method, payload, signal);
+        const text = def.render ? def.render(result, input) : capJson(result);
+        return { content: [{ type: "text", text }], details: result };
+      },
+    });
+  }
+
+  const idList = { type: "array", items: { type: "string" } };
+  const rpcTools = [
+    {
+      name: "project_list",
+      label: "List Projects",
+      description: "List registered projects with status and latest summary pointer.",
+      promptSnippet: "List registered projects and their status",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      method: "project_list",
+    },
+    {
+      name: "project_create",
+      label: "Create Project",
+      description:
+        "Register a project (idempotent per canonical root) and start its project lead session. Defaults to a new directory under the Personal working directory.",
+      promptSnippet: "Register a project and start its project lead",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Project name." },
+          root: { type: "string", description: "Optional explicit project root path." },
+          goal: { type: "string", description: "One-line project goal." },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
+      method: "project_create",
+    },
+    {
+      name: "project_dispatch",
+      label: "Dispatch To Project Lead",
+      description:
+        "Dispatch an IntentBrief task to a project lead. Include goal, scope_in, scope_out, acceptance_criteria and refs; declare involved_projects/allowed_roots/ops for cross-project work.",
+      promptSnippet: "Dispatch a structured IntentBrief task to a project lead",
+      promptGuidelines: [
+        "Use project_dispatch with a structured IntentBrief (goal, scope_in, scope_out, assumptions, acceptance_criteria, refs) instead of forwarding raw user text.",
+        "Declare involved_projects/allowed_roots/ops on project_dispatch when the task legitimately crosses project boundaries.",
+      ],
+      parameters: {
+        type: "object",
+        properties: {
+          project_id: { type: "string", description: "Target project id." },
+          task: { type: "string", description: "Task text for the project lead." },
+          intent: {
+            type: "object",
+            description:
+              "IntentBrief fields: goal, user_quote, intent_level, user_scenario, expected_outcome, scope_in, scope_out, assumptions, acceptance_criteria, dod, risks, refs, budget.",
+          },
+          involved_projects: idList,
+          allowed_roots: idList,
+          ops: idList,
+          memory_topics: idList,
+          expiry_mode: { type: "string", enum: ["task", "once", "session", "long_term"] },
+          stale_ttl: { type: "number" },
+          max_lifetime: { type: "number" },
+          mode: { type: "string", enum: ["auto", "steer", "follow_up"] },
+        },
+        required: ["project_id", "task"],
+        additionalProperties: false,
+      },
+      method: "project_send",
+      map: (params) => ({ kind: "dispatch", ...params }),
+      render: (result) =>
+        `Dispatch ${result?.accepted ? "accepted" : "rejected"} (${result?.delivery || "queued"})${
+          Array.isArray(result?.grant_ids) && result.grant_ids.length
+            ? `; grants: ${result.grant_ids.join(", ")}`
+            : ""
+        }.`,
+    },
+    {
+      name: "project_answer",
+      label: "Answer Project Lead",
+      description:
+        "Answer a project lead's question or blocked report with your own judgement (basis required). Use ask_user instead for product/irreversible/合规 decisions.",
+      promptSnippet: "Answer a project lead question with a recorded basis",
+      parameters: {
+        type: "object",
+        properties: {
+          project_id: { type: "string" },
+          answer: { type: "string" },
+          question_id: { type: "string" },
+          basis: { type: "string", description: "memory:<id> | conversation_context | inference | project_decision ..." },
+          mode: { type: "string", enum: ["auto", "steer", "follow_up"] },
+        },
+        required: ["project_id", "answer"],
+        additionalProperties: false,
+      },
+      method: "project_send",
+      map: (params) => ({ kind: "answer", ...params }),
+      render: (result) =>
+        `Answer ${result?.accepted ? "accepted" : "rejected"} (${result?.delivery || "queued"}).`,
+    },
+    {
+      name: "project_clarify",
+      label: "Clarify With Project Lead",
+      description:
+        "Ask a project lead up to 4 focused clarifying questions (max 3 rounds per question, <=400 chars, each with q/why/impact).",
+      promptSnippet: "Ask the project lead focused clarifying questions",
+      parameters: {
+        type: "object",
+        properties: {
+          project_id: { type: "string" },
+          question_id: { type: "string" },
+          questions: {
+            type: "array",
+            maxItems: 4,
+            items: {
+              type: "object",
+              properties: {
+                q: { type: "string" },
+                why: { type: "string" },
+                impact: { type: "string" },
+                expected: { type: "string" },
+              },
+              required: ["q", "why", "impact"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["project_id", "question_id", "questions"],
+        additionalProperties: false,
+      },
+      method: "project_clarify",
+      render: (result) => `Clarify sent (round ${result?.clarify_round ?? "?"}).`,
+    },
+    {
+      name: "project_status",
+      label: "Project Status",
+      description: "Show project status, workers and pending work (summary by default).",
+      promptSnippet: "Check project status and pending work",
+      parameters: {
+        type: "object",
+        properties: {
+          project_id: { type: "string" },
+          detail: { type: "string", enum: ["summary", "full", "grants"] },
+        },
+        additionalProperties: false,
+      },
+      method: "project_status",
+    },
+    {
+      name: "ask_user",
+      label: "Ask User",
+      description:
+        "Escalate a decision that only the user can make (product direction, scope, priority, money, irreversible, compliance, preferences). Card <=600 chars, <=3 questions.",
+      promptSnippet: "Escalate a product/user decision as a structured question card",
+      promptGuidelines: [
+        "Use ask_user only for product direction, scope, priority, money, irreversible, compliance or user-preference decisions; answer technical implementation details yourself with project_answer.",
+      ],
+      parameters: {
+        type: "object",
+        properties: {
+          background: { type: "string" },
+          question: { type: "string" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" },
+                meaning: { type: "string" },
+                pros: { type: "string" },
+                cons: { type: "string" },
+                reversible: { type: "boolean" },
+                impact: { type: "string" },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+          recommendation: { type: "string" },
+          project_id: { type: "string" },
+          question_id: { type: "string" },
+          urgency: { type: "string", enum: ["blocking", "non_blocking"] },
+        },
+        required: ["background", "question"],
+        additionalProperties: false,
+      },
+      method: "ask_user",
+      render: (result) =>
+        `Question ${result?.question_id || ""} recorded (${result?.state || "awaiting_user"}).`,
+    },
+    {
+      name: "question_answer",
+      label: "Answer User Question",
+      description: "Record the user's answer to an open question and deliver it to the project lead.",
+      promptSnippet: "Record the user's answer to a pending question",
+      parameters: {
+        type: "object",
+        properties: {
+          question_id: { type: "string" },
+          answer: { type: "string" },
+          source: { type: "string", enum: ["personal", "user"] },
+        },
+        required: ["question_id", "answer"],
+        additionalProperties: false,
+      },
+      method: "question_answer",
+      render: (result) => `Answer recorded (${result?.delivery || "delivered"}).`,
+    },
+    {
+      name: "request_cross_project_access",
+      label: "Request Cross-Project Access",
+      description:
+        "Ask for cross-project access (ops and paths/topics). Auto-approved when already covered by a dispatch/user instruction; otherwise pending for Personal/user confirmation.",
+      promptSnippet: "Request cross-project access when a task needs another project root",
+      parameters: {
+        type: "object",
+        properties: {
+          target_project_id: { type: "string" },
+          target_root: { type: "string" },
+          ops: idList,
+          reason: { type: "string" },
+          paths: idList,
+          topics: idList,
+          expiry_mode: { type: "string", enum: ["task", "once", "session", "long_term"] },
+        },
+        required: ["ops", "reason"],
+        additionalProperties: false,
+      },
+      method: "request_cross_project_access",
+      render: (result) =>
+        `Cross-project access: ${result?.status || "pending"}${result?.grant_id ? ` (grant ${result.grant_id})` : ""}${result?.pending_id ? ` (pending ${result.pending_id})` : ""}.`,
+    },
+    {
+      name: "cross_project_grants",
+      label: "List Cross-Project Grants",
+      description: "List active/pending/expired cross-project grants visible to this session.",
+      promptSnippet: "List cross-project grants and their scope",
+      parameters: {
+        type: "object",
+        properties: { project_id: { type: "string" }, grant_id: { type: "string" } },
+        additionalProperties: false,
+      },
+      method: "cross_project_grants",
+    },
+    {
+      name: "cross_project_revoke",
+      label: "Revoke Cross-Project Grant",
+      description: "Revoke a cross-project grant (child grants cascade).",
+      promptSnippet: "Revoke a cross-project grant",
+      parameters: {
+        type: "object",
+        properties: { grant_id: { type: "string" } },
+        required: ["grant_id"],
+        additionalProperties: false,
+      },
+      method: "cross_project_revoke",
+      render: (result) =>
+        `Revoked: ${Array.isArray(result?.revoked) ? result.revoked.join(", ") : result?.grant_id || ""}.`,
+    },
+    {
+      name: "memory_save",
+      label: "Save Memory",
+      description:
+        "Save one durable fact (<=400 chars, no secrets) into long-term memory. Personal defaults to global; project leads can only write their own project scope (promote_hint proposes a global candidate).",
+      promptSnippet: "Save a durable preference/decision/lesson to long-term memory",
+      promptGuidelines: [
+        "Use memory_save only for facts that will matter next time and are not in the current context: user preferences, decisions, rules, lessons; never secrets or transient state.",
+      ],
+      parameters: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "Conclusion-style fact, <=400 chars." },
+          scope: { type: "string", description: "global | project:<id> | session:<id>" },
+          topic: { type: "string" },
+          title: { type: "string" },
+          tags: idList,
+          importance: { type: "number", minimum: 1, maximum: 3 },
+          pinned: { type: "boolean" },
+          kind: { type: "string", enum: ["preference", "decision", "rule", "lesson", "pattern", "note", "fact"] },
+          promote_hint: { type: "boolean" },
+          source: { type: "string" },
+          source_project: { type: "string" },
+          confirmed_by: { type: "string" },
+          evidence: { type: "string" },
+          visibility: { type: "string", enum: ["private", "shared"] },
+        },
+        required: ["text"],
+        additionalProperties: false,
+      },
+      method: "memory_save",
+      render: (result) =>
+        `Saved ${result?.id || ""} to ${result?.scope || ""} (${result?.file || ""})${result?.candidate_id ? `; promotion candidate ${result.candidate_id}` : ""}.`,
+    },
+    {
+      name: "memory_update",
+      label: "Update Memory",
+      description: "Update an existing memory entry in a writable scope.",
+      promptSnippet: "Update an existing memory entry instead of duplicating it",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          text: { type: "string" },
+          title: { type: "string" },
+          pinned: { type: "boolean" },
+          importance: { type: "number", minimum: 1, maximum: 3 },
+          tags: idList,
+          status: { type: "string" },
+          expires_at_ms: { type: "number" },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      method: "memory_update",
+      render: () => "Memory updated.",
+    },
+    {
+      name: "memory_forget",
+      label: "Forget Memory",
+      description: "Remove a memory entry from a writable scope.",
+      promptSnippet: "Remove an obsolete or wrong memory entry",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      method: "memory_forget",
+      render: () => "Memory removed.",
+    },
+    {
+      name: "memory_search",
+      label: "Search Memory",
+      description:
+        "Search memory by keyword within the allowed scope (Personal: global/project:<id>/all/session/archive; project lead: own project + read-only global). Returns compact hits with file:line refs.",
+      promptSnippet: "Search long-term memory for preferences, decisions and lessons",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          scope: { type: "string" },
+          kind: { type: "string" },
+          limit: { type: "number", minimum: 1, maximum: 20 },
+          grant_id: { type: "string" },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      method: "memory_search",
+      render: (result) => {
+        const hits = Array.isArray(result?.hits) ? result.hits : [];
+        if (hits.length === 0) return "No memory hits.";
+        return headTail(
+          hits
+            .map(
+              (hit) =>
+                `- [${hit.scope}] ${hit.heading} (${hit.file}:${hit.line}) ${hit.summary || ""}`.trim(),
+            )
+            .join("\n"),
+          2000,
+          400,
+        );
+      },
+    },
+    {
+      name: "memory_read",
+      label: "Read Memory",
+      description:
+        "Read a memory file or heading within the allowed scope (single read <=1.5k tokens; truncated reads return next_offset).",
+      promptSnippet: "Read a memory topic or archive section by file/heading",
+      parameters: {
+        type: "object",
+        properties: {
+          file: { type: "string", description: "Relative path in the allowed scope, e.g. topics/interfaces.md or project:<id>/topics/x.md" },
+          heading: { type: "string" },
+          offset: { type: "number" },
+          limit: { type: "number" },
+          grant_id: { type: "string" },
+        },
+        required: ["file"],
+        additionalProperties: false,
+      },
+      method: "memory_read",
+      render: (result) =>
+        `${result?.text || ""}${result?.truncated && result?.next_offset != null ? `\n(next_offset: ${result.next_offset})` : ""}`,
+    },
+    {
+      name: "memory_topics",
+      label: "List Memory Topics",
+      description: "List memory topics/entries visible to this session (max 20).",
+      promptSnippet: "List available memory topics",
+      parameters: {
+        type: "object",
+        properties: { scope: { type: "string" } },
+        additionalProperties: false,
+      },
+      method: "memory_topics",
+    },
+    {
+      name: "memory_candidates",
+      label: "List Promotion Candidates",
+      description: "Personal only: list pending global promotion candidates (compact, by confidence).",
+      promptSnippet: "List promotion candidates for user review",
+      parameters: {
+        type: "object",
+        properties: { limit: { type: "number" }, kind: { type: "string" } },
+        additionalProperties: false,
+      },
+      method: "memory_candidates",
+    },
+    {
+      name: "memory_promote",
+      label: "Promote Memory Candidate",
+      description:
+        "Personal only: write a confirmed candidate into global memory (USER/MEMORY/RULES/topics/lessons/playbook) with provenance, backup and audit.",
+      promptSnippet: "Promote a user-confirmed candidate to global memory",
+      parameters: {
+        type: "object",
+        properties: {
+          candidate_id: { type: "string" },
+          target: { type: "string" },
+          edits: { type: "object" },
+        },
+        required: ["candidate_id"],
+        additionalProperties: false,
+      },
+      method: "memory_promote",
+      render: (result) =>
+        `Promoted ${result?.candidate_id || ""} to ${result?.file || ""} (${result?.entry_id || ""}).`,
+    },
+    {
+      name: "memory_reject",
+      label: "Reject Memory Candidate",
+      description: "Personal only: reject a promotion candidate with an optional reason.",
+      promptSnippet: "Reject a promotion candidate",
+      parameters: {
+        type: "object",
+        properties: { candidate_id: { type: "string" }, reason: { type: "string" } },
+        required: ["candidate_id"],
+        additionalProperties: false,
+      },
+      method: "memory_reject",
+      render: () => "Candidate rejected.",
+    },
+    {
+      name: "memory_feedback",
+      label: "Memory Feedback",
+      description: "Record feedback (helpful/wrong/corrected/outdated/applied) on a memory entry.",
+      promptSnippet: "Record whether a memory entry was helpful or wrong",
+      parameters: {
+        type: "object",
+        properties: {
+          entry_id: { type: "string" },
+          signal: { type: "string", enum: ["helpful", "wrong", "corrected", "outdated", "applied"] },
+          note: { type: "string" },
+        },
+        required: ["entry_id", "signal"],
+        additionalProperties: false,
+      },
+      method: "memory_feedback",
+      render: () => "Feedback recorded.",
+    },
+    {
+      name: "memory_demote",
+      label: "Demote Memory",
+      description: "Personal only: demote a global memory entry to deprecated (kept for history, no longer injected).",
+      promptSnippet: "Deprecate a global memory entry",
+      parameters: {
+        type: "object",
+        properties: { entry_id: { type: "string" }, reason: { type: "string" } },
+        required: ["entry_id"],
+        additionalProperties: false,
+      },
+      method: "memory_demote",
+      render: () => "Memory demoted.",
+    },
+  ];
+
+  for (const def of rpcTools) registerRpcTool(def);
 
   pi.registerTool({
     name: "subagent",
@@ -495,7 +1300,7 @@ export default function copieSubagents(pi) {
           : [];
       const lines = rows.length
         ? rows.map((child) => {
-            const output = compact(child.last_output, 1200);
+            const output = headTail(child.last_output, 1200, 300);
             return `- ${child.session_id} [${child.status}] ${child.label || "subagent"}${
               output ? `\n  latest: ${output.replace(/\n/g, "\n  ")}` : ""
             }`;
@@ -517,7 +1322,7 @@ export default function copieSubagents(pi) {
           }
         }
       }
-      const text = lines.join("\n");
+      const text = headTail(lines.join("\n"), 4000, 600);
       return {
         content: [{ type: "text", text }],
         details: result,
@@ -606,16 +1411,102 @@ export default function copieSubagents(pi) {
     name: "subagent_report",
     label: "Report To Parent",
     description:
-      "Send a progress update, question, or result to the parent session that started this subagent.",
+      "Send a progress update, question, blocked notice, or result to the parent session (project lead or Personal). Results must include real test evidence and test integrity fields; progress/clarify <=400 chars, result summary <=800 chars.",
+    promptSnippet: "Report progress, questions, blocked state or a verified result to the parent session",
+    promptGuidelines: [
+      "Use subagent_report with kind=result to return a verified result: include summary, acceptance_evidence, test_evidence (real command/exit_code/result_summary), test_changes when tests changed, test_integrity (no_gaming, unverified_items, manual_checks) and verification_level.",
+      "Never claim pass without real test_evidence; never weaken assertions, skip/delete tests or fake output. Declare skipped tests and unverified items explicitly.",
+      "Use subagent_report with kind=question or blocked (with needs_user only as a suggestion) when blocked; do not ask the user directly.",
+    ],
     parameters: {
       type: "object",
       properties: {
-        message: { type: "string", description: "The update or question for the parent session." },
+        message: { type: "string", description: "The update, question or result for the parent session." },
         kind: {
           type: "string",
-          enum: ["progress", "question", "result"],
-          description: "Optional report kind.",
+          enum: ["progress", "result", "question", "blocked", "notice", "clarify", "clarify_answer"],
+          description: "Report kind.",
         },
+        summary: { type: "string", description: "Short summary (<=800 chars for result, <=400 for progress/clarify)." },
+        needs_user: { type: "boolean", description: "Suggestion only: this question may need the user; the Bridge decides state." },
+        question_id: { type: "string" },
+        reply_to: { type: "string" },
+        options: { type: "array", items: { type: "object" } },
+        recommendation: { type: "string" },
+        verification_level: { type: "string", enum: ["low", "medium", "high"] },
+        test_evidence: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              command: { type: "string" },
+              exit_code: { type: "number" },
+              result_summary: { type: "string" },
+              passed: { type: "number" },
+              failed: { type: "number" },
+              skipped: { type: "number" },
+              refs: { type: "array", items: { type: "string" } },
+              log_path: { type: "string" },
+            },
+            required: ["command", "exit_code", "result_summary"],
+            additionalProperties: false,
+          },
+        },
+        test_changes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              files: { type: "array", items: { type: "string" } },
+              reason: { type: "string" },
+              spec_ref: { type: "string" },
+              assertions_changed: { type: "boolean" },
+              coverage_preserved: { type: "boolean" },
+            },
+            required: ["files", "reason", "spec_ref", "assertions_changed", "coverage_preserved"],
+            additionalProperties: false,
+          },
+        },
+        test_integrity: {
+          type: "object",
+          properties: {
+            no_gaming: { type: "boolean" },
+            skipped_tests_reason: { type: "string" },
+            unverified_items: { type: "array", items: { type: "string" } },
+            manual_checks: { type: "array", items: { type: "string" } },
+          },
+          required: ["no_gaming", "unverified_items", "manual_checks"],
+          additionalProperties: false,
+        },
+        acceptance_evidence: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              criterion_id: { type: "string" },
+              result: { type: "string", enum: ["pass", "fail", "partial"] },
+              evidence_type: {
+                type: "string",
+                enum: ["unit", "integration", "e2e", "manual", "contract", "migration", "screenshot", "refs"],
+              },
+              evidence: { type: "string" },
+            },
+            required: ["criterion_id", "result", "evidence_type", "evidence"],
+            additionalProperties: false,
+          },
+        },
+        independent_verification: {
+          type: "object",
+          properties: {
+            by_worker_function: { type: "string", enum: ["verify", "review"] },
+            worker_id: { type: "string" },
+            result: { type: "string" },
+            refs: { type: "array", items: { type: "string" } },
+          },
+          required: ["by_worker_function", "worker_id", "result"],
+          additionalProperties: false,
+        },
+        independent_verification_waiver: { type: "string" },
       },
       required: ["message"],
       additionalProperties: false,
@@ -625,18 +1516,32 @@ export default function copieSubagents(pi) {
       if (!PARENT_SESSION_ID) {
         throw new Error("This session was not started as a subagent.");
       }
+      const validationError = validateTestIntegrity(params || {});
+      if (validationError) {
+        throw new Error(validationError);
+      }
       const session = currentSession(ctx);
-      const result = await control(
-        "report",
-        {
-          parent_session_id: PARENT_SESSION_ID,
-          session_id: session.id,
-          label: AGENT_LABEL || undefined,
-          message: params.message,
-          kind: params.kind || "progress",
-        },
-        signal,
-      );
+      const payload = {
+        parent_session_id: PARENT_SESSION_ID,
+        session_id: session.id,
+        label: AGENT_LABEL || undefined,
+        message: params.message,
+        summary: params.summary || undefined,
+        kind: params.kind || "progress",
+        needs_user: params.needs_user,
+        question_id: params.question_id,
+        reply_to: params.reply_to,
+        options: params.options,
+        recommendation: params.recommendation,
+        verification_level: params.verification_level,
+        test_evidence: params.test_evidence,
+        test_changes: params.test_changes,
+        test_integrity: params.test_integrity,
+        acceptance_evidence: params.acceptance_evidence,
+        independent_verification: params.independent_verification,
+        independent_verification_waiver: params.independent_verification_waiver,
+      };
+      const result = await control("report", payload, signal);
       return {
         content: [{ type: "text", text: "Report delivered to the parent session." }],
         details: result,
