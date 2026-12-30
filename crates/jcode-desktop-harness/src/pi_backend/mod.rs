@@ -5,7 +5,11 @@
 //! [`Update`]/[`ApiEvent`] surface so the existing GPUI workspace keeps
 //! working unchanged.
 
+mod grants;
 mod launch;
+mod messages;
+mod projects;
+mod questions;
 mod rpc;
 mod sessions;
 mod subagents;
