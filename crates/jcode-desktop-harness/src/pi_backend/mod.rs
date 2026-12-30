@@ -572,6 +572,10 @@ struct WorkerState {
     models: Vec<Value>,
     provider: Option<String>,
     model_id: Option<String>,
+    /// Context window reported by pi's model registry for the active model.
+    context_window: Option<u64>,
+    /// Desktop session override that caps display and auto-compaction.
+    context_window_override: Option<u64>,
     thinking_level: Option<String>,
     run_trigger: RunTrigger,
 }
@@ -582,6 +586,11 @@ impl WorkerState {
         updates: UpdateSender,
         subagent: Option<SubagentBinding>,
     ) -> Self {
+        let override_window = jcode_desktop_model::context_settings::load_at(
+            &jcode_desktop_model::providers::agent_dir(),
+            &session_id,
+        )
+        .context_window;
         Self {
             session_id,
             updates,
@@ -597,6 +606,8 @@ impl WorkerState {
             models: Vec::new(),
             provider: None,
             model_id: None,
+            context_window: None,
+            context_window_override: override_window,
             thinking_level: None,
             run_trigger: RunTrigger::Resume,
         }
@@ -613,11 +624,32 @@ impl WorkerState {
         if let Some(model) = state.get("model").filter(|model| model.is_object()) {
             self.provider = model.get("provider").and_then(Value::as_str).map(str::to_string);
             self.model_id = model.get("id").and_then(Value::as_str).map(str::to_string);
+            self.context_window = model
+                .get("contextWindow")
+                .and_then(Value::as_u64)
+                .filter(|window| *window > 0);
         }
         self.thinking_level = state
             .get("thinkingLevel")
             .and_then(Value::as_str)
             .map(str::to_string);
+    }
+
+    fn effective_context_window(&self) -> Option<u64> {
+        self.context_window_override.or(self.context_window)
+    }
+
+    fn emit_context_cap(&self) {
+        let Some(effective) = self.effective_context_window() else {
+            return;
+        };
+        self.emit(ApiEvent::ContextCapChanged {
+            session_id: self.session_id.clone(),
+            max_context_tokens: self
+                .context_window_override
+                .map(|window| window as usize),
+            effective_budget: effective as usize,
+        });
     }
 
     fn model_key(provider: &str, id: &str) -> String {
@@ -675,6 +707,7 @@ impl WorkerState {
             account_label: None,
             routes,
         });
+        self.emit_context_cap();
     }
 
     fn emit_history(&self, rpc: &PiRpc) {
@@ -833,6 +866,19 @@ impl WorkerState {
                     });
                     return false;
                 };
+                let context_window = self
+                    .models
+                    .iter()
+                    .find(|candidate| {
+                        candidate.get("id").and_then(Value::as_str) == Some(model_id.as_str())
+                            && candidate
+                                .get("provider")
+                                .and_then(Value::as_str)
+                                .is_none_or(|value| value == provider)
+                    })
+                    .and_then(|candidate| candidate.get("contextWindow"))
+                    .and_then(Value::as_u64)
+                    .filter(|window| *window > 0);
                 match rpc.request_default(json!({
                     "type": "set_model",
                     "provider": provider,
@@ -841,6 +887,9 @@ impl WorkerState {
                     Ok(_) => {
                         self.provider = Some(provider);
                         self.model_id = Some(model_id);
+                        if context_window.is_some() {
+                            self.context_window = context_window;
+                        }
                         self.emit_identity();
                     }
                     Err(error) => {
@@ -954,6 +1003,24 @@ impl WorkerState {
                         });
                     }
                 }
+                false
+            }
+            SessionOperation::SetContextWindow(window) => {
+                let window = window.filter(|window| *window > 0);
+                self.context_window_override = window;
+                let dir = jcode_desktop_model::providers::agent_dir();
+                let mut settings =
+                    jcode_desktop_model::context_settings::load_at(&dir, &self.session_id);
+                settings.context_window = window;
+                if let Err(error) =
+                    jcode_desktop_model::context_settings::save_at(&dir, &self.session_id, &settings)
+                {
+                    let _ = self.updates.send(Update::CommandFailed {
+                        session_id: self.session_id.clone(),
+                        reason: error,
+                    });
+                }
+                self.emit_context_cap();
                 false
             }
             SessionOperation::SetEffort(level) => {
@@ -1239,6 +1306,18 @@ impl WorkerState {
             }
             "compaction_start" => self.emit_status("compacting"),
             "compaction_end" => {
+                let reason = record
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("manual");
+                if let Some(result) = record.get("result").filter(|result| result.is_object()) {
+                    self.emit(ApiEvent::Compaction {
+                        session_id: self.session_id.clone(),
+                        trigger: reason.to_string(),
+                        pre_tokens: result.get("tokensBefore").and_then(Value::as_u64),
+                        post_tokens: result.get("estimatedTokensAfter").and_then(Value::as_u64),
+                    });
+                }
                 self.emit_status(if self.streaming { "generating" } else { "idle" });
             }
             "session_info_changed" => {
@@ -1440,7 +1519,9 @@ impl WorkerState {
                     cache_creation_input: Some(cache_write),
                     cache_write_ttls: None,
                     pricing: None,
-                    effective_budget: None,
+                    effective_budget: self
+                        .effective_context_window()
+                        .map(|window| window as usize),
                 });
             }
         }

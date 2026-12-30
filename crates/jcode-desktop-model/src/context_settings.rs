@@ -1,6 +1,6 @@
 //! Per-session context controls shared with the pi runtime extension.
 //!
-//! The desktop owns `<agent-dir>/pi-gui-context.json`; the bundled extension
+//! The desktop owns `<agent-dir>/copie-context.json`; the bundled extension
 //! reads it before every provider request (image retention) and after a turn
 //! settles (auto-compaction threshold). Values are validated here so a corrupt
 //! or hand-edited file can never make the runtime compact or prune wildly.
@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const FILE_NAME: &str = "pi-gui-context.json";
+const FILE_NAME: &str = "copie-context.json";
 /// Hard ceiling for a user-supplied window; far above any real model.
 pub const MAX_CONTEXT_WINDOW: u64 = 10_000_000;
 /// Hard ceiling for retained images; the UI only offers small counts.
