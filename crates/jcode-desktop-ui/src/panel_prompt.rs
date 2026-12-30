@@ -7,6 +7,12 @@ pub(super) const PROMPT_TOP_PADDING: f32 = 10.;
 const PROMPT_MAX_WINDOW_HEIGHT: f32 = 0.18;
 /// Paragraph line height relative to the transcript font size.
 const PROMPT_LINE_HEIGHT_RATIO: f32 = 1.55;
+/// Wheel travel over the pinned header before it switches turns.
+const PINNED_PROMPT_WHEEL_STEP: f32 = 24.;
+/// Seconds the vertical roll into a different pinned prompt lasts.
+const PINNED_PROMPT_ROLL_SECONDS: f32 = 0.14;
+/// Vertical travel of that roll, in pixels.
+const PINNED_PROMPT_ROLL_TRAVEL: f32 = 14.;
 
 /// Bound both long pasted paragraphs and newline-heavy snippets. Return a
 /// source prefix, never alter the actual prompt sent to the harness or stored.
@@ -392,6 +398,9 @@ impl Panel {
         if self.hovered_prompt.is_some_and(|(row, _)| row >= index) {
             self.hovered_prompt = None;
         }
+        if self.pinned_prompt_history.is_some_and(|row| row >= index) {
+            self.pinned_prompt_history = None;
+        }
         self.pending_users.retain(|row| *row < index);
         self.accepted_users.retain(|row, _| *row < index);
         self.local_echoes.retain(|_, row| *row < index);
@@ -473,6 +482,7 @@ impl Panel {
         index: usize,
         text: &str,
         pinned: bool,
+        history: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -495,7 +505,13 @@ impl Panel {
             .as_ref()
             .and_then(|derived| prompt_rank(&derived.prompt_rows, index));
         let number = rank.map(|(number, _)| number);
-        let background = Theme::global().prompt_background(rank.map_or(usize::MAX, |(_, age)| age));
+        // A turn read back through the pinned header is plain paper, never the
+        // running turn's tinted paper, so the two never read as the same card.
+        let background = if history {
+            Theme::global().prompt_background(usize::MAX)
+        } else {
+            Theme::global().prompt_background(rank.map_or(usize::MAX, |(_, age)| age))
+        };
         // The model receives `<transcription>` tags. People see a pill instead.
         let (visible, transcribed) = super::voice::tag::strip(text);
         let text: &str = &visible;
@@ -531,7 +547,11 @@ impl Panel {
             .flex_col()
             .px_2()
             .py_1()
-            .text_color(Theme::global().TEXT_USER)
+            .text_color(if history {
+                Theme::global().TEXT_DIM
+            } else {
+                Theme::global().TEXT_USER
+            })
             .child(
                 div()
                     .id((
@@ -586,6 +606,7 @@ impl Panel {
                             .max_h(px(clamp_height + 8.))
                             .overflow_hidden()
                     })
+                    .when(history, |content| content.opacity(0.78))
                     .child(markdown::with_font_size(transcript_font_size, || {
                         markdown::render_prompt_with_prefix(
                             if expanded { text } else { preview.unwrap_or(text) },
@@ -693,11 +714,41 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let index = self.offscreen_prompt?;
-        let item = self.items.get(index)?;
-        if !is_pinnable_prompt(item) {
-            return None;
+        let now = Instant::now();
+        // The incoming turn rolls in from the side the wheel came from, with a
+        // short fade. Wheel steps further than one keep it short enough to read.
+        let (roll_offset, roll_opacity, rolling) = self
+            .pinned_prompt_roll
+            .map(|(at, direction)| {
+                let t = (now.saturating_duration_since(at).as_secs_f32()
+                    / PINNED_PROMPT_ROLL_SECONDS)
+                    .min(1.);
+                let eased = crate::transition::ease_out_cubic(t);
+                (
+                    direction * (1. - eased) * PINNED_PROMPT_ROLL_TRAVEL,
+                    0.4 + 0.6 * eased,
+                    t < 1.,
+                )
+            })
+            .unwrap_or((0.0, 1.0, false));
+        if rolling {
+            window.request_animation_frame();
+        } else {
+            self.pinned_prompt_roll = None;
         }
+        let latest = self.offscreen_prompt?;
+        // Wheel-back history lives only in the pinned header; the transcript
+        // itself still shows the running turn it scrolled to.
+        let index = match self.pinned_prompt_history {
+            Some(index)
+                if index != latest && self.items.get(index).is_some_and(is_pinnable_prompt) =>
+            {
+                index
+            }
+            _ => latest,
+        };
+        let history = index != latest;
+        let item = self.items.get(index)?;
         let Item::User(text) = item else {
             return None;
         };
@@ -734,7 +785,27 @@ impl Panel {
             .occlude()
             .px_3()
             .text_size(px(self.transcript_font_size()))
-            .child(self.render_user_prompt(index, text, true, window, cx));
+            .on_scroll_wheel(cx.listener(|panel, event: &gpui::ScrollWheelEvent, window, cx| {
+                if panel.scroll_pinned_prompt_history(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_hover(cx.listener(|panel, hovered: &bool, _, cx| {
+                // Leaving the header returns it to the running turn.
+                if *hovered || panel.pinned_prompt_history.is_none() {
+                    return;
+                }
+                panel.pinned_prompt_history = None;
+                panel.pinned_prompt_wheel = 0.0;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .relative()
+                    .top(px(roll_offset))
+                    .opacity(roll_opacity)
+                    .child(self.render_user_prompt(index, text, true, history, window, cx)),
+            );
         let transparent = gpui::Rgba {
             a: 0.,
             ..background
@@ -778,6 +849,64 @@ impl Panel {
         )
     }
 
+    /// Wheel over the pinned header walks back through earlier prompts so the
+    /// header can show history without scrolling the transcript. Returns true
+    /// when the event belonged to the header and must not scroll the transcript.
+    fn scroll_pinned_prompt_history(
+        &mut self,
+        event: &gpui::ScrollWheelEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(latest) = self.offscreen_prompt else {
+            return false;
+        };
+        let delta_y = f32::from(event.delta.pixel_delta(window.line_height()).y);
+        if !delta_y.is_finite() || delta_y == 0.0 {
+            return false;
+        }
+        let Some(rows) = self
+            .transcript_derived
+            .as_ref()
+            .map(|derived| derived.prompt_rows.clone())
+        else {
+            return false;
+        };
+        let current = self.pinned_prompt_history.unwrap_or(latest);
+        let (Some(position), Some(latest_position)) = (
+            rows.iter().position(|&(_, index)| index == current),
+            rows.iter().position(|&(_, index)| index == latest),
+        ) else {
+            return false;
+        };
+        // Wheel up walks back through earlier turns, wheel down returns toward
+        // the running one. Slow touchpad travel accumulates before it steps.
+        self.pinned_prompt_wheel += delta_y;
+        if self.pinned_prompt_wheel.abs() < PINNED_PROMPT_WHEEL_STEP {
+            return true;
+        }
+        let direction = self.pinned_prompt_wheel.signum();
+        self.pinned_prompt_wheel = 0.0;
+        let next = if direction < 0.0 {
+            position.checked_sub(1)
+        } else if position < latest_position {
+            Some(position + 1)
+        } else {
+            None
+        };
+        let Some(next) = next else {
+            return true;
+        };
+        let index = rows[next].1;
+        if index == current {
+            return true;
+        }
+        self.pinned_prompt_history = (index != latest).then_some(index);
+        self.pinned_prompt_roll = Some((Instant::now(), direction));
+        cx.notify();
+        true
+    }
+
     /// Read visibility after the list paints from ListState's measured bounds.
     /// Measuring during render would still describe the previous frame.
     pub(super) fn prompt_visibility_observer(
@@ -809,6 +938,11 @@ impl Panel {
                         return;
                     }
                     entity.update(cx, |panel, cx| {
+                        if panel.offscreen_prompt != offscreen {
+                            panel.pinned_prompt_history = None;
+                            panel.pinned_prompt_wheel = 0.0;
+                            panel.pinned_prompt_roll = None;
+                        }
                         panel.offscreen_prompt = offscreen;
                         panel.offscreen_prompt_clip = clip;
                         cx.notify();
@@ -1599,6 +1733,75 @@ mod tests {
             vcx.run_until_parked();
             panel.read_with(vcx, |panel, _| assert_eq!(panel.offscreen_prompt, expected));
         }
+    }
+
+    #[gpui::test]
+    fn wheel_over_pinned_prompt_walks_back_through_turns(cx: &mut gpui::TestAppContext) {
+        let (panel, mut vcx) = cx.add_window_view(|_, cx| {
+            Panel::new(
+                "pinned-history".into(),
+                None,
+                None,
+                crate::harness::spawn_inert(),
+                cx,
+            )
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(600.), px(500.)));
+        panel.update(vcx, |panel, cx| {
+            for turn in 0..3 {
+                panel.items.push(Item::User(format!("Prompt {turn}")));
+                for line in 0..40 {
+                    panel
+                        .items
+                        .push(Item::Assistant(format!("Turn {turn} response {line}")));
+                }
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.offscreen_prompt, Some(82)));
+        assert!(vcx.debug_bounds("pinned-prompt-number-82-3").is_some());
+        let header = vcx.debug_bounds("pinned-latest-prompt").unwrap();
+        let wheel = |vcx: &mut gpui::VisualTestContext, delta_y: f32| {
+            vcx.simulate_event(gpui::ScrollWheelEvent {
+                position: header.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta_y))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Started,
+            });
+            vcx.run_until_parked();
+        };
+        // Wheel up walks back one turn: card and its left number follow.
+        wheel(vcx, -30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, Some(41)));
+        assert!(vcx.debug_bounds("pinned-prompt-number-41-2").is_some());
+        assert!(vcx.debug_bounds("pinned-user-prompt-41").is_some());
+        wheel(vcx, -30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, Some(0)));
+        assert!(vcx.debug_bounds("pinned-prompt-number-0-1").is_some());
+        // Nothing older: the oldest turn stays.
+        wheel(vcx, -30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, Some(0)));
+        // Wheel down returns to the running turn and then keeps following it.
+        wheel(vcx, 30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, Some(41)));
+        wheel(vcx, 30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, None));
+        assert!(vcx.debug_bounds("pinned-prompt-number-82-3").is_some());
+        wheel(vcx, 30.);
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, None));
+        // Leaving the header drops the history view.
+        wheel(vcx, -30.);
+        vcx.simulate_mouse_move(
+            gpui::point(px(590.), px(490.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.pinned_prompt_history, None));
+        // The transcript itself never scrolled while the header was wheeled.
+        panel.read_with(vcx, |panel, _| assert_eq!(panel.offscreen_prompt, Some(82)));
     }
 
     #[gpui::test]

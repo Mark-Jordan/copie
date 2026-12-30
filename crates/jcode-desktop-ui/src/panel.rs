@@ -563,6 +563,13 @@ pub struct Panel {
     expanded_prompts: HashSet<(usize, bool)>,
     /// Prompt card under the pointer. It shows past the height clamp while hovered.
     hovered_prompt: Option<(usize, bool)>,
+    /// Older prompt the pointer wheeled the pinned header back to. `None`
+    /// follows the running turn.
+    pinned_prompt_history: Option<usize>,
+    /// Wheel travel accumulated over the pinned header before it switches.
+    pinned_prompt_wheel: f32,
+    /// Start instant and direction of the vertical roll into another prompt.
+    pinned_prompt_roll: Option<(Instant, f32)>,
     /// Tracks a Desktop publish pipeline. Hot reloads recover it from the title.
     publish_tracker: bool,
     /// The Publish button needs a second click within a short window.
@@ -1066,6 +1073,9 @@ impl Panel {
             offscreen_prompt_clip: None,
             expanded_prompts: HashSet::new(),
             hovered_prompt: None,
+            pinned_prompt_history: None,
+            pinned_prompt_wheel: 0.0,
+            pinned_prompt_roll: None,
             publish_tracker: false,
             publish_armed_at: None,
             transcript_selection,
@@ -2688,6 +2698,9 @@ impl Panel {
         self.remap_prompt_rows(|index| index.checked_sub(count));
         self.expanded_prompts.clear();
         self.hovered_prompt = None;
+        self.pinned_prompt_history = None;
+        self.pinned_prompt_wheel = 0.0;
+        self.pinned_prompt_roll = None;
         false
     }
 
@@ -3935,7 +3948,7 @@ impl Panel {
             Item::User(text) if jcode_sdk::todo::is_auto_poke_message(text) => {
                 self.render_auto_poke_notice(index, text, window, cx)
             }
-            Item::User(text) => self.render_user_prompt(index, text, false, window, cx),
+            Item::User(text) => self.render_user_prompt(index, text, false, false, window, cx),
             Item::Image(image) if image.is_video() => div()
                 .debug_selector(|| "transcript-video".into())
                 .px_3()

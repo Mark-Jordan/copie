@@ -23,6 +23,7 @@ impl Panel {
         self.hovered_prompt = self
             .hovered_prompt
             .and_then(|(row, pinned)| Some((map(row)?, pinned)));
+        self.pinned_prompt_history = self.pinned_prompt_history.and_then(&map);
         self.image_pane_selected = self.image_pane_selected.and_then(map);
     }
 
