@@ -2616,16 +2616,13 @@ fn project_send(
             }
             let mut grant_ids = Vec::new();
             for (target_project_id, target_root) in targets {
-                let allowed_paths = if target_project_id.as_deref() == Some(project_id.as_str()) {
-                    Vec::new()
-                } else {
-                    Vec::new()
-                };
                 let grant = grants::dispatch_grant(
                     &project_id,
                     target_project_id.clone(),
                     target_root,
-                    allowed_paths,
+                    // MVP: a dispatch grant covers the whole target root; finer
+                    // paths come from request_cross_project_access(paths).
+                    Vec::new(),
                     ops.clone(),
                     memory_topics.clone(),
                     Some(task_id.clone()),

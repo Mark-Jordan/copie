@@ -34,6 +34,7 @@
   - `reparent_children` / `move_pending`；`deliver_to_parent` 走策略引擎（有 live worker 直接注入，无 worker 且策略允许则 self-wake `start_resume`，否则 pending）。
 - `pi_backend/mod.rs`：`BridgeContext` 持有 `ProjectStore/QuestionStore/GrantStore/DeliveryPolicy/explicit_results`；
   注册 `mod grants/memory/messages/projects/prompts/questions`；`agent_settled`：project 每回合自动回报（显式 result 去重）+ 更新注册表；Personal settle 检查未处理问题提醒一次；
+  `ensure_personal_session` 在桥启动时确保 Personal 会话存在（复用 `personal.json` 记录的会话，缺失时以 role=personal 新建并 `set_session_name("Personal Agent")`）；
   `take_pending` 消费点扩到 `Watch` 后 / `Send` 前；`Command::RelocatePersonal` → fork 新 Personal 会话、停旧 worker、`reparent_children`/`move_pending`、更新 `personal.json`、发 `Update::PersonalRelocated`；`memory_*` RPC 转发（caller 由 Bridge 绑定）。
 - `pi_backend/rpc.rs`：`PiSpawnOptions.fork: Option<PathBuf>` → `pi --fork <session file>`（不带 `--session`）。
 - `pi_backend/sessions.rs`：`SessionMeta::info` 优先 `SubagentRecord.parent_session_id`；填 `role/project_id/project_origin/worker_function`（新增 `info_with` 便于测试）。
@@ -59,7 +60,8 @@
 8. **高风险独立验证豁免字段**：契约只说「且无豁免说明」；A 用 `report` 参数 `verification_exemption: "<非空说明>"` 作为豁免声明（写审计）。如契约要别的字段名请告知。
 9. **`clarify_rounds` 配置**：`AgentsConfig.clarify_rounds` 可配 1..=3，但 QuestionStore 的硬上限固定为契约的 3 轮（`CLARIFY_ROUND_MAX`）；配置只用于提示/扩展，Bridge 硬上限仍是 3。
 10. **relocate 未做真实 pi 集成测试**：`relocate_personal` 依赖真实 `pi --fork`（本环境无 pi 二进制/模型）；单测覆盖了 `reparent_children`/`move_pending` 与 `--fork` 参数构造（`rpc.rs`），完整 fork 链路由 e2e（`#[ignore]`）或手工验证。
-11. **未做**：`e2e_tests.rs` 新增 live 链路（`#[ignore]` 的真实模型链路）没有新增；`project_status(detail="grants")` 已实现；`memory_*` 的 caller=root（非 agent 角色）返回 `E_SCOPE_DENIED`。
+11. **Personal 会话启动创建**：`ensure_personal_session` 在桥的 catalog 线程里运行；没有 pi 二进制时只记录 stderr 并跳过（不会阻塞其他会话）。cwd 取 `personal.json` 记录的 cwd，否则 `home_dir()`。
+12. **未做**：`e2e_tests.rs` 新增 live 链路（`#[ignore]` 的真实模型链路）没有新增；`project_status(detail="grants")` 已实现；`memory_*` 的 caller=root（非 agent 角色）返回 `E_SCOPE_DENIED`。
 
 ## 3. 自测
 

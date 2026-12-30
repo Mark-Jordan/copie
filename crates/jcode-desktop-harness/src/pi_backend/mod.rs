@@ -136,9 +136,13 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
     // Announce the catalog and connected state off the command loop.
     {
         let updates = updates.clone();
+        let context = context.clone();
         let _ = std::thread::Builder::new()
             .name("pi-bridge-catalog".into())
             .spawn(move || {
+                // The Personal Agent session exists before the first catalog so
+                // the sidebar can pin it on startup.
+                ensure_personal_session(&context);
                 let sessions = sessions::list_sessions();
                 let _ = updates.send(Update::Connected);
                 let _ = updates.send(Update::Sessions { sessions });
@@ -568,6 +572,101 @@ fn default_cwd() -> PathBuf {
     sessions::home_dir()
 }
 
+/// Make sure a Personal Agent session exists and is recorded in
+/// `~/.copie/personal.json`. A restart reuses the recorded session; only a
+/// missing one is created (in the recorded cwd, or the home directory).
+fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta> {
+    if !subagents::config().personal {
+        return None;
+    }
+    let existing = projects::load_personal_at(&ctx.personal_dir);
+    if let Some(record) = &existing
+        && let Some(meta) = sessions::find_session(&record.session_id)
+    {
+        return Some(meta);
+    }
+    let cwd = existing
+        .as_ref()
+        .map(|record| PathBuf::from(&record.cwd))
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(sessions::home_dir);
+    let launch = match PiLaunch::resolve() {
+        Ok(launch) => launch,
+        Err(error) => {
+            eprintln!("copie: could not start the Personal Agent: {error}");
+            return None;
+        }
+    };
+    let session_token = ctx.control.issue_token();
+    let env = subagents::AgentEnv {
+        role: "personal".into(),
+        ..Default::default()
+    };
+    let mut options = subagents::base_options(ctx, None, &env, &session_token);
+    if let Ok(extensions) = subagents::ensure_extensions() {
+        options.extensions = extensions;
+    }
+    let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
+        Ok(rpc) => rpc,
+        Err(error) => {
+            eprintln!("copie: could not start the Personal Agent: {error}");
+            ctx.control.revoke_token(&session_token);
+            return None;
+        }
+    };
+    let state = match fetch_state(&rpc) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("copie: could not start the Personal Agent: {error}");
+            rpc.shutdown();
+            ctx.control.revoke_token(&session_token);
+            return None;
+        }
+    };
+    let Some(session_id) = state.get("sessionId").and_then(Value::as_str).map(str::to_string)
+    else {
+        rpc.shutdown();
+        ctx.control.revoke_token(&session_token);
+        return None;
+    };
+    ctx.control.bind_token(&session_token, &session_id);
+    let session_file = state
+        .get("sessionFile")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let _ = rpc.request_default(json!({"type": "set_session_name", "name": "Personal Agent"}));
+    let now = subagents::now_ms();
+    let record = projects::PersonalRecord {
+        session_id: session_id.clone(),
+        session_file,
+        cwd: cwd.to_string_lossy().into_owned(),
+        previous_session_ids: existing
+            .as_ref()
+            .map(|record| record.previous_session_ids.clone())
+            .unwrap_or_default(),
+        created_at_ms: existing.as_ref().map_or(now, |record| record.created_at_ms),
+        updated_at_ms: now,
+    };
+    if let Err(error) = projects::save_personal_at(&ctx.personal_dir, &record) {
+        eprintln!("copie: could not record the Personal Agent session: {error}");
+    }
+    let (tx, rx) = channel();
+    let ctx_thread = ctx.clone();
+    let worker_id = session_id.clone();
+    if std::thread::Builder::new()
+        .name(format!("pi-session-{session_id}"))
+        .spawn(move || {
+            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
+        })
+        .is_err()
+    {
+        ctx.control.revoke_session(&session_id);
+        return None;
+    }
+    lock_workers(&ctx.workers).insert(session_id.clone(), tx);
+    sessions::find_session(&session_id)
+}
+
 fn spawn_create(
     context: BridgeContext,
     working_dir: Option<String>,
@@ -756,7 +855,7 @@ impl WorkerState {
             updates,
             subagent,
             ctx,
-            turn_started_at_ms: 0,
+            turn_started_at_ms: subagents::now_ms(),
             last_assistant: String::new(),
             last_error: None,
             pending_error: None,
