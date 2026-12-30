@@ -65,7 +65,9 @@ pub fn state_dir() -> Option<PathBuf> {
 
 /// Config, sessions and provider overrides live under the state directory, so
 /// move the directory the app used before it was renamed to `copie` instead of
-/// starting empty. A failure here just leaves the old data in place.
+/// starting empty. A pre-rename `pi-gui` process that is still running keeps
+/// its directory open, which blocks the rename on Windows, so fall back to
+/// copying its contents there and leave the old directory for the user.
 fn adopt_pre_rename_state_dir(dir: &Path) {
     if dir.exists() {
         return;
@@ -73,9 +75,26 @@ fn adopt_pre_rename_state_dir(dir: &Path) {
     let Some(legacy) = dir.parent().map(|parent| parent.join("pi-gui")) else {
         return;
     };
-    if legacy.is_dir() {
-        let _ = std::fs::rename(&legacy, dir);
+    if !legacy.is_dir() {
+        return;
     }
+    if std::fs::rename(&legacy, dir).is_err() {
+        let _ = copy_dir(&legacy, dir);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +216,21 @@ mod tests {
         assert_eq!(tilde_with("/home/ab", "/home/a"), "/home/ab");
         assert_eq!(tilde_with(r"C:\Users\a\src", r"C:\Users\a"), r"~\src");
         assert_eq!(tilde_with("/x", ""), "/x");
+    }
+
+    #[test]
+    fn adopt_pre_rename_state_dir_moves_the_old_directory() {
+        let root = std::env::temp_dir().join(format!("copie-adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let legacy = root.join("pi-gui");
+        std::fs::create_dir_all(legacy.join("agent")).unwrap();
+        std::fs::write(legacy.join("agent/session.jsonl"), "hi").unwrap();
+        let dir = root.join("copie");
+
+        adopt_pre_rename_state_dir(&dir);
+        assert_eq!(std::fs::read_to_string(dir.join("agent/session.jsonl")).unwrap(), "hi");
+        assert!(!legacy.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
