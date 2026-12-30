@@ -76,6 +76,9 @@ fn rebuild_ui(force: bool) -> anyhow::Result<()> {
     // reload compiled. Children inherit the lowered priority.
     #[cfg(unix)]
     jcode_desktop_sys::nice_on_spawn(&mut command, 10);
+    // Cargo is a console binary: an interactive rebuild must not flash a
+    // console window beside the app on Windows.
+    jcode_desktop_harness::platform::no_console_window(&mut command);
     // GPUI crosses the plugin ABI as concrete Rust types. A release host must
     // therefore load a release plugin, since debug-only fields and assertions
     // can change their in-memory layout and behavior. Loading a debug cdylib

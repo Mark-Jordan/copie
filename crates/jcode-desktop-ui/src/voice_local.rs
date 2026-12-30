@@ -179,11 +179,10 @@ fn download(url: &str, target: &Path) -> Result<(), String> {
 /// `tar.exe` ships with Windows and reads .tar.bz2 archives.
 fn extract(archive: &Path, destination: &Path) -> Result<(), String> {
     std::fs::create_dir_all(destination).map_err(|error| error.to_string())?;
-    let status = Command::new("tar")
-        .arg("-xjf")
-        .arg(archive)
-        .arg("-C")
-        .arg(destination)
+    let mut command = Command::new("tar");
+    command.arg("-xjf").arg(archive).arg("-C").arg(destination);
+    crate::platform::no_console_window(&mut command);
+    let status = command
         .status()
         .map_err(|error| crate::i18n::tr_fmt("Could not run tar: {}", &[&error.to_string()]))?;
     if !status.success() {
@@ -322,6 +321,7 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
             crate::i18n::tr("Speech engine is not installed").to_string()
         })?)
     };
+    crate::platform::no_console_window(&mut command);
     command.arg(format!("--tokens={tokens}"));
     match model.kind {
         Kind::StreamingCtc => {
@@ -452,7 +452,10 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     let threads = std::thread::available_parallelism()
         .map(|count| count.get().clamp(2, 4))
         .unwrap_or(2);
-    let mut child = Command::new(exe)
+    // The engine is a console binary; warming it on startup must not open a
+    // console window beside the app.
+    let mut command = Command::new(exe);
+    command
         .arg(format!("--tokens={}", model_file(model, "tokens.txt")?))
         .arg(format!(
             "--zipformer2-ctc-model={}",
@@ -462,7 +465,9 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
         .arg(format!("--port={port}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::platform::no_console_window(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|error| crate::i18n::tr_fmt("Could not start the speech engine: {}", &[&error.to_string()]))?;
     // The server loads the model before it accepts connections.
