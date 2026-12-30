@@ -177,6 +177,10 @@ pub struct HiddenSidebarConfig {
 #[serde(default)]
 pub struct TerminalConfig {
     pub scrollback_lines: usize,
+    /// Which shell a terminal panel starts: `auto`, `powershell`, `git_bash`,
+    /// `cmd`, or an absolute path. `auto` uses Git Bash when installed and
+    /// PowerShell otherwise. Read by the terminal host for every new panel.
+    pub shell: String,
 }
 
 impl Default for DesktopConfig {
@@ -237,6 +241,7 @@ impl Default for TerminalConfig {
     fn default() -> Self {
         Self {
             scrollback_lines: 10_000,
+            shell: jcode_desktop_model::terminal_shell::AUTO.into(),
         }
     }
 }
@@ -280,6 +285,10 @@ impl DesktopConfig {
         self.display.transcript_font_size =
             normalize_transcript_font_size(self.display.transcript_font_size);
         self.terminal.scrollback_lines = self.terminal.scrollback_lines.clamp(100, 1_000_000);
+        self.terminal.shell = self.terminal.shell.trim().to_string();
+        if self.terminal.shell.is_empty() {
+            self.terminal.shell = jcode_desktop_model::terminal_shell::AUTO.into();
+        }
         self
     }
 
@@ -358,6 +367,8 @@ static DISPLAY: OnceLock<std::sync::RwLock<DisplayConfig>> = OnceLock::new();
 static VOICE: OnceLock<std::sync::RwLock<VoiceConfig>> = OnceLock::new();
 
 static AGENTS: OnceLock<std::sync::RwLock<AgentsConfig>> = OnceLock::new();
+
+static TERMINAL_SHELL: OnceLock<std::sync::RwLock<String>> = OnceLock::new();
 
 static SESSION_TRANSCRIPT_FONT_SIZES: OnceLock<
     std::sync::RwLock<BTreeMap<String, f32>>,
@@ -559,6 +570,39 @@ pub fn set_display(key: &str, value: &str) -> Result<DisplayConfig, String> {
     }
     *state = next.clone();
     Ok(next)
+}
+
+/// Persist the terminal shell choice and publish it to the running UI.
+pub fn set_terminal_shell(shell: &str) -> Result<String, String> {
+    let shell = shell.trim().to_string();
+    let shell = if shell.is_empty() {
+        jcode_desktop_model::terminal_shell::AUTO.to_string()
+    } else {
+        shell
+    };
+    let state = TERMINAL_SHELL.get_or_init(|| {
+        std::sync::RwLock::new(get().terminal.shell.clone())
+    });
+    #[cfg(not(any(test, feature = "test-support")))]
+    persist_terminal_shell_at(&path(), true, &shell).map_err(|error| {
+        crate::i18n::tr_fmt(
+            "Could not save the terminal shell: {}",
+            &[&error.to_string()],
+        )
+    })?;
+    *state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = shell.clone();
+    Ok(shell)
+}
+
+/// Live terminal shell choice, including changes made by another window.
+pub fn terminal_shell() -> String {
+    TERMINAL_SHELL
+        .get_or_init(|| std::sync::RwLock::new(get().terminal.shell.clone()))
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// Live shared transcript font size. Sessions without an override follow this.
@@ -1096,6 +1140,20 @@ pub fn persist_show_account_email(show: bool) -> std::io::Result<()> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn persist_show_account_email(_show: bool) -> std::io::Result<()> {
     Ok(())
+}
+
+fn persist_terminal_shell_at(
+    path: &std::path::Path,
+    standalone: bool,
+    shell: &str,
+) -> std::io::Result<()> {
+    persist_value_at(
+        path,
+        standalone,
+        "terminal",
+        "shell",
+        &toml::Value::String(shell.to_string()).to_string(),
+    )
 }
 
 fn persist_sounds_enabled_at(
@@ -2026,5 +2084,40 @@ mod persist_tolerance_tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(original));
         assert!(text.contains("[desktop.workspace]\npinned_working_dir = \"/tmp/project\""));
+    }
+
+    #[test]
+    fn terminal_shell_defaults_to_auto_and_persists_in_the_terminal_table() {
+        assert_eq!(super::DesktopConfig::default().terminal.shell, "auto");
+        // Missing or blank values fall back to auto instead of breaking the config.
+        assert_eq!(
+            super::parse("[terminal]\nshell = '  '\n", true)
+                .unwrap()
+                .normalize()
+                .terminal
+                .shell,
+            "auto"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "# keep me\n[terminal]\nscrollback_lines = 5000\nshell = \"git_bash\"\n",
+        )
+        .unwrap();
+        super::persist_terminal_shell_at(&path, true, "cmd").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"));
+        assert!(text.contains("scrollback_lines = 5000"));
+        let parsed = super::parse(&text, true).unwrap();
+        assert_eq!(parsed.terminal.shell, "cmd");
+        assert_eq!(parsed.terminal.scrollback_lines, 5000);
+
+        // A custom executable path survives the round trip verbatim.
+        super::persist_terminal_shell_at(&path, true, r"C:\Program Files\Git\bin\bash.exe").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed = super::parse(&text, true).unwrap();
+        assert_eq!(parsed.terminal.shell, r"C:\Program Files\Git\bin\bash.exe");
+        assert_eq!(text.matches("shell =").count(), 1);
     }
 }

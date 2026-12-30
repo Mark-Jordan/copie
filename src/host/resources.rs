@@ -192,18 +192,13 @@ unsafe extern "C-unwind" fn terminal_create(
 }
 
 fn spawn_terminal(working_dir: Option<&str>) -> anyhow::Result<TerminalResource> {
-    let shell = default_shell();
-    let is_fish = shell.ends_with("/fish") || shell == "fish";
-    let is_powershell = {
-        let lower = shell.to_ascii_lowercase();
-        lower.ends_with("pwsh.exe") || lower.ends_with("powershell.exe")
-    };
-    let mut command = CommandBuilder::new(shell);
-    if is_fish {
-        command.arg("--interactive");
-    }
-    if is_powershell {
-        command.arg("-NoLogo");
+    // The saved `[terminal] shell` decides which shell starts here. The UI only
+    // renders the choice; the host owns the process, so the setting applies to
+    // every new panel without restarting the app.
+    let shell = jcode_desktop_model::terminal_shell::resolve_configured();
+    let mut command = CommandBuilder::new(shell.program.clone());
+    for arg in &shell.args {
+        command.arg(arg);
     }
     command.env("TERM", "xterm-256color");
     command.env("TERM_PROGRAM", "jcode-desktop");
@@ -413,45 +408,25 @@ unsafe extern "C-unwind" fn terminal_release(context: *mut c_void, id: u64) {
     }
 }
 
-#[cfg(unix)]
-fn default_shell() -> String {
-    for candidate in ["/usr/bin/fish", "/bin/fish", "/bin/bash", "/bin/sh"] {
-        if std::path::Path::new(candidate).exists() {
-            return candidate.into();
-        }
-    }
-    std::env::var("SHELL").unwrap_or_else(|_| "sh".into())
-}
-
-#[cfg(windows)]
-fn default_shell() -> String {
-    if let Some(shell) = std::env::var_os("JCODE_DESKTOP_SHELL")
-        .or_else(|| std::env::var_os("PI_GUI_SHELL"))
-        .filter(|value| !value.is_empty())
-    {
-        return shell.to_string_lossy().into_owned();
-    }
-    for candidate in ["pwsh.exe", "powershell.exe"] {
-        if let Some(path) = executable_in_path(candidate) {
-            return path.to_string_lossy().into_owned();
-        }
-    }
-    std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into())
-}
-
-#[cfg(windows)]
-fn executable_in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use jcode_desktop_api::HostHandle;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
+
+    /// The shell tests read the process environment and `config.toml`; without
+    /// this lock the config test would change which shell the PTY tests spawn.
+    fn shell_env_lock() -> &'static Mutex<()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    fn lock_shell_env() -> std::sync::MutexGuard<'static, ()> {
+        shell_env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[test]
     fn terminal_engine_reply_probe_does_not_create_a_resource() {
@@ -581,6 +556,7 @@ mod tests {
 
     #[test]
     fn terminal_resource_survives_generation_handoff() {
+        let _shell_env = lock_shell_env();
         let state = HostState::default();
         let api = state.api();
         // SAFETY: the table is a live, fully initialised HostApi of the current ABI whose context outlives the handle in this test.
@@ -614,6 +590,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn terminal_resizes_and_reports_shell_exit() {
+        let _shell_env = lock_shell_env();
         let state = HostState::default();
         let api = state.api();
         // SAFETY: the table is a live, fully initialised HostApi of the current ABI whose context outlives the handle in this test.
@@ -654,7 +631,30 @@ mod tests {
     }
 
     #[test]
+    fn configured_shell_is_what_a_new_terminal_starts() {
+        let _shell_env = lock_shell_env();
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[terminal]\nshell = \"powershell\"\n").unwrap();
+        // SAFETY: single-threaded env access is not required for `set_var` in this test binary; PI_GUI_CONFIG is only read by the shell resolver below.
+        unsafe { std::env::set_var("PI_GUI_CONFIG", &config) };
+        let shell = jcode_desktop_model::terminal_shell::resolve_configured();
+        assert_eq!(
+            shell.kind,
+            jcode_desktop_model::terminal_shell::ShellKind::PowerShell,
+            "saved [terminal] shell must win over auto detection"
+        );
+        assert_eq!(
+            jcode_desktop_model::terminal_shell::configured_spec(),
+            "powershell"
+        );
+        // SAFETY: restores the name this test set.
+        unsafe { std::env::remove_var("PI_GUI_CONFIG") };
+    }
+
+    #[test]
     fn zero_length_null_write_is_safe() {
+        let _shell_env = lock_shell_env();
         let state = HostState::default();
         let api = state.api();
         // SAFETY: the context is this test's live host state, and null pointers are passed only with zero lengths.
@@ -669,6 +669,7 @@ mod tests {
 
     #[test]
     fn terminal_startup_has_no_visible_error() {
+        let _shell_env = lock_shell_env();
         let state = HostState::default();
         let api = state.api();
         // SAFETY: the table is a live, fully initialised HostApi of the current ABI whose context outlives the handle in this test.
@@ -726,19 +727,35 @@ mod tests {
         host.terminal_release(id);
     }
 
+    /// The commands above must match the shell the terminal actually starts,
+    /// which is now Git Bash when this machine has it.
+    fn shell_kind() -> jcode_desktop_model::terminal_shell::ShellKind {
+        jcode_desktop_model::terminal_shell::resolve_configured().kind
+    }
+
     fn preserved_command() -> &'static [u8] {
-        if cfg!(windows) {
-            b"Write-Output 'jcode-pty-preserved'\r"
-        } else {
-            b"printf '%s%s\\n' jcode-pty- preserved\r"
+        use jcode_desktop_model::terminal_shell::ShellKind;
+        match (cfg!(windows), shell_kind()) {
+            (true, ShellKind::GitBash) | (false, _) => {
+                b"printf '%s%s\\n' jcode-pty- preserved\r"
+            }
+            (true, ShellKind::Cmd) => b"echo jcode-pty-preserved\r",
+            (true, _) => b"Write-Output 'jcode-pty-preserved'\r",
         }
     }
 
     fn identity_command() -> &'static [u8] {
-        if cfg!(windows) {
-            b"Write-Output ('jcode-terminal-ready ' + $env:TERM_PROGRAM + '|' + $env:COLORTERM)\r"
-        } else {
-            b"printf '%s%s %s|%s\\n' jcode-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"
+        use jcode_desktop_model::terminal_shell::ShellKind;
+        match (cfg!(windows), shell_kind()) {
+            (true, ShellKind::GitBash) | (false, _) => {
+                b"printf '%s%s %s|%s\\n' jcode-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"
+            }
+            (true, ShellKind::Cmd) => {
+                b"echo jcode-terminal-ready %TERM_PROGRAM%^|%COLORTERM%\r"
+            }
+            (true, _) => {
+                b"Write-Output ('jcode-terminal-ready ' + $env:TERM_PROGRAM + '|' + $env:COLORTERM)\r"
+            }
         }
     }
 }

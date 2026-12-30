@@ -59,6 +59,7 @@ pub(crate) use jcode_desktop_harness::{
 pub use jcode_desktop_model::todoist;
 pub(crate) use jcode_desktop_model::{
     diff, diff_model, friendly_error, learning, pdf_render, platform_dirs, providers,
+    terminal_shell,
 };
 // The shared UI foundation every view uses, in its own crate so feature view
 // crates can depend on it without the whole UI.

@@ -262,6 +262,12 @@ impl Workspace {
                 .gap_2()
                 .child(self.render_sound_settings(cx))
                 .into_any_element(),
+            SettingsSection::Terminal => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.render_terminal_settings(cx))
+                .into_any_element(),
             SettingsSection::Voice => div()
                 .flex()
                 .flex_col()
@@ -861,6 +867,7 @@ mod tests {
             ("language", "settings-language"),
             ("shortcuts", "settings-showcase"),
             ("sound", "settings-sounds"),
+            ("terminal", "settings-terminal-shell"),
             ("voice", "settings-voice-toggle"),
             ("agents", "settings-subagents"),
         ] {

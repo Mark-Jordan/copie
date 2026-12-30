@@ -20,10 +20,12 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 - `pi_backend/rpc.rs` owns one `pi --mode rpc` child per attached session:
   JSONL framing on LF, id-correlated requests, extension dialogs auto-cancelled,
   stderr tail kept for diagnostics, orderly shutdown via stdin close then kill.
-- `pi_backend/sessions.rs` reads `~/.pi/agent/sessions/--<cwd>--/*.jsonl`
-  (honors `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`) into the
-  sidebar catalog and converts pi `AgentMessage` values into desktop history
-  rows (`user`, `assistant`, `tool` cards, images).
+- `pi_backend/sessions.rs` reads `<agent-dir>/sessions/--<cwd>--/*.jsonl`
+  into the sidebar catalog and converts pi `AgentMessage` values into desktop
+  history rows (`user`, `assistant`, `tool` cards, images). `<agent-dir>` is
+  pi-gui's own `<state-dir>/agent` (honors `PI_GUI_AGENT_DIR`), and the harness
+  passes it to pi as `PI_CODING_AGENT_DIR`, so the stock `~/.pi/agent` is never
+  read or written.
 - `pi_backend/mod.rs` bridges commands and events:
   - CreateSession spawns a new pi process in the requested directory, emits
     `SessionCreated`, then `SessionConnected` + `History` + `ModelInfo` +
@@ -63,10 +65,39 @@ Templates only live in the repository:
 - `config.example.toml` - copy to `%LOCALAPPDATA%\pi-gui\config.toml` and edit
   there.
 - `models.example.json` - template for the pi provider/model file
-  (`~/.pi/agent/models.json`), with placeholder credentials.
+  (`<state-dir>\agent\models.json`), with placeholder credentials.
+- On first launch pi-gui seeds its `<state-dir>\agent` directory once from
+  `~/.pi/agent` (`auth.json`, `models.json`, `settings.json` without
+  `sessionDir`, `mcp.json`, `trust.json`, `pi-gui-providers.json`, and
+  `extensions/`). Sessions are never copied and existing files are never
+  overwritten; after that the two agent directories are fully independent.
+  Global `~/.agents/skills` is still discovered by pi because it is keyed off
+  `HOME`, not the agent directory.
 
 Never commit the real config files. The `.gitignore` excludes local
 `config.toml`, `models.json`, `auth.json`, `.env` files, logs and runtime state.
+
+## Terminal shell
+
+Settings has a **Terminal** section with a **Shell for new terminal panels**
+row offering **Auto**, **PowerShell**, **Git Bash** and **Command Prompt**.
+The choice is saved as `[terminal] shell` in `config.toml`
+(`"auto" | "powershell" | "git_bash" | "cmd"`), and a path to any executable
+is accepted as a custom shell there.
+
+- **Auto** (the default) starts Git Bash when it is installed — detected from
+  `bash.exe` on `PATH`, `%ProgramFiles%\Git\bin\bash.exe`, `%LOCALAPPDATA%\Programs\Git`
+  or the install that a `git.exe` on `PATH` belongs to — and otherwise uses the
+  PowerShell found on the machine (`pwsh.exe` before `powershell.exe`), then
+  `cmd.exe`.
+- A choice that is not installed on this machine falls back to Auto, so the
+  terminal always opens.
+- The row shows which shell the next terminal will start.
+- `PI_GUI_SHELL` / `JCODE_DESKTOP_SHELL` still override the setting for one
+  process.
+- `crates/jcode-desktop-model/src/terminal_shell.rs` owns detection and the
+  arguments each shell needs; the terminal host reads it for every new panel,
+  so a change takes effect on the next terminal without a restart.
 
 ## Interface language
 

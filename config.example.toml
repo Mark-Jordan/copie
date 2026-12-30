@@ -26,6 +26,10 @@ session_refresh_seconds = 5
 
 [terminal]
 scrollback_lines = 10000
+# Shell used by new terminal panels: "auto" (Git Bash when installed, else
+# PowerShell), "powershell", "git_bash", "cmd", or an absolute path to any
+# executable. Settings has the same switch. Missing shells fall back to auto.
+shell = "auto"
 
 [sounds]
 enabled = false

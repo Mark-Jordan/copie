@@ -31,6 +31,8 @@ mod provider_settings;
 mod single_panel;
 #[path = "workspace_mobile_close.rs"]
 mod mobile_close;
+#[path = "workspace_terminal.rs"]
+mod terminal_settings;
 
 #[path = "workspace_global_voice.rs"]
 mod global_voice;
@@ -406,18 +408,20 @@ enum SettingsSection {
     Language,
     Shortcuts,
     Sound,
+    Terminal,
     Voice,
     Agents,
     Providers,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Workspace,
         Self::Appearance,
         Self::Language,
         Self::Shortcuts,
         Self::Sound,
+        Self::Terminal,
         Self::Voice,
         Self::Agents,
         Self::Providers,
@@ -430,6 +434,7 @@ impl SettingsSection {
             Self::Language => "language",
             Self::Shortcuts => "shortcuts",
             Self::Sound => "sound",
+            Self::Terminal => "terminal",
             Self::Voice => "voice",
             Self::Agents => "agents",
             Self::Providers => "providers",
@@ -443,6 +448,7 @@ impl SettingsSection {
             Self::Language => "Language",
             Self::Shortcuts => "Shortcuts",
             Self::Sound => "Sound",
+            Self::Terminal => "Terminal",
             Self::Voice => "Voice",
             Self::Agents => "Agents",
             Self::Providers => "Providers",
