@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "common": { "file": "common/base.md", "version": "v2", "budget_tokens": 600 },
+  "roles": {
+    "personal": { "file": "roles/personal.md", "version": "v7", "budget_tokens": 1000 },
+    "project_lead": { "file": "roles/project_lead.md", "version": "v7", "budget_tokens": 800 },
+    "worker_base": { "file": "roles/worker_base.md", "version": "v4", "budget_tokens": 500 }
+  },
+  "worker_functions": {
+    "dev": { "file": "roles/worker_functions/dev.md", "version": "v2", "budget_tokens": 300 },
+    "verify": { "file": "roles/worker_functions/verify.md", "version": "v2", "budget_tokens": 400 },
+    "review": { "file": "roles/worker_functions/review.md", "version": "v2", "budget_tokens": 400 },
+    "research": { "file": "roles/worker_functions/research.md", "version": "v2", "budget_tokens": 300 },
+    "docs": { "file": "roles/worker_functions/docs.md", "version": "v2", "budget_tokens": 300 },
+    "general": { "file": "roles/worker_functions/general.md", "version": "v2", "budget_tokens": 300 }
+  },
+  "tasks": {
+    "project_dispatch": {
+      "file": "tasks/project_dispatch.md",
+      "version": "v1",
+      "budget_tokens": 1000,
+      "target_tokens": 600,
+      "required": ["task_id", "goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
+      "vars": [
+        "task_id", "user_quote", "goal", "user_scenario", "expected_outcome", "scope_in", "scope_out",
+        "assumptions", "acceptance_criteria", "dod", "risks", "involved_projects", "allowed_roots",
+        "ops", "expiry_mode", "priority", "budget", "constraints", "refs", "output_contract"
+      ]
+    },
+    "worker_brief": {
+      "file": "tasks/worker_brief.md",
+      "version": "v1",
+      "budget_tokens": 800,
+      "target_tokens": 400,
+      "required": ["task_id", "worker_function", "goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
+      "vars": [
+        "task_id", "worker_function", "goal", "scope_in", "scope_out", "assumptions",
+        "acceptance_criteria", "dod", "constraints", "allowed_paths", "ops", "budget", "refs", "output_contract"
+      ]
+    },
+    "reviewer_brief": {
+      "file": "tasks/reviewer_brief.md",
+      "version": "v1",
+      "budget_tokens": 600,
+      "target_tokens": 400,
+      "required": ["task_id", "worker_function", "acceptance_criteria", "diff_refs"],
+      "vars": [
+        "task_id", "worker_function", "project_name", "risk_level", "focus", "skip_style",
+        "acceptance_criteria", "diff_refs", "test_commands", "output_format", "budget"
+      ]
+    }
+  },
+  "budgets": {
+    "personal_total_tokens": 5100,
+    "personal_dynamic_tokens": 3500,
+    "project_total_tokens": 4200,
+    "project_dynamic_tokens": 1800,
+    "worker_dev_total_tokens": 2200,
+    "worker_verify_total_tokens": 2100,
+    "worker_review_total_tokens": 2100,
+    "worker_research_total_tokens": 2000,
+    "worker_docs_total_tokens": 2200,
+    "worker_general_total_tokens": 2200,
+    "worker_dynamic_tokens": 0
+  }
+}

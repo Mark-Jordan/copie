@@ -1,0 +1,76 @@
+# Personal Agent 实施笔记 — 子任务 B（提示词体系 / 记忆 / 扩展工具运行时）
+
+> 契约已落地：`docs/personal-agent-contract.md`（commit c8f811d）。B 已按契约 §4/§7 对齐签名。
+> Owner（B）：`crates/jcode-desktop-harness/src/pi_backend/{prompts,memory}.rs`（新增）、
+> `crates/jcode-desktop-harness/assets/prompts/**`、`crates/jcode-desktop-harness/assets/copie-subagents.js`（+ 对应测试）。
+
+## 1. 已对齐的契约签名（A 直接调用）
+
+### 1.1 `prompts.rs`（契约 §7）
+
+```rust
+pub enum PromptProfile { Personal, ProjectLead, Worker(String) } // worker_function 或 "general"
+pub fn static_system(profile: &PromptProfile) -> Result<(String, String), String>; // (text, "<version>#<hash>")
+pub fn prompt_version_hash(profile: &PromptProfile) -> Result<(String, String), String>; // (version, hash)
+pub fn render_task(template: &str /* project_dispatch|worker_brief|reviewer_brief */, vars: &Value)
+    -> Result<String, String>; // 缺必填/未知占位符/超预算 → Err
+pub fn estimate_tokens(text: &str) -> usize;
+```
+
+补充导出（同文件，可选使用）：`static_system_text`、`prompt_version`、`prompt_hash`、`render_task_rendered`
+（返回 `RenderedTask { text, tokens, truncated, truncated_fields, template_version, prompt_hash }`，供记录 `prompt_version`/`prompt_hash`）、
+`dynamic_budget_tokens`、`total_budget_tokens`、`task_version`、`task_hash`、`parse_task_template`、`PromptProfile::parse(role, worker_function)`、`PromptError`。
+
+- 错误字符串：`PromptError::to_string()`；`render_task` 对未知模板返回 `E_INVALID: unknown task template: ...`。
+- 静态资产：`common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1`，预算与 hash 黄金测试见 `prompts.rs` 测试区。
+- `static_system` 返回第二项 `"<version>#<hash>"`（`prompt_version_hash` 返回分开的 `(version, hash)`；`RenderedTask` 也带 `template_version`/`prompt_hash`）。
+- 任务段注入：二选一（不要重复注入）：(a) A 把 `render_task(...)` 的文本作为子会话首条用户消息（推荐，A 现有 spawn 已发 task）；或 (b) A 通过环境变量 `COPIE_TASK_SEGMENT` / `COPIE_TASK_SEGMENT_FILE` 传给子进程，扩展在首个 `before_agent_start` 注入为任务上下文消息（`copie-task-brief`）。
+
+### 1.2 `memory.rs`（契约 §7）
+
+```rust
+pub struct Caller { pub role: String, pub session_id: String, pub project_id: Option<String>, pub root: Option<String> }
+pub fn inject_block(caller: &Caller) -> String;                 // copie_memory 动态段，空串=不加 section
+pub fn search(caller: &Caller, query: &Value) -> Result<Value, String>; // {hits:[...]}
+pub fn save(caller: &Caller, args: &Value) -> Result<Value, String>;    // {id, scope, file, heading, candidate_id?}
+pub fn update(caller: &Caller, args: &Value) -> Result<Value, String>;  // {ok:true}
+pub fn forget(caller: &Caller, args: &Value) -> Result<Value, String>;  // {ok:true}
+pub fn read(caller: &Caller, args: &Value) -> Result<Value, String>;    // {file, heading, text, tokens, truncated, next_offset}
+pub fn promote_candidates(caller: &Caller, args: &Value) -> Result<Value, String>; // 见下
+pub fn archive_before_compact(caller: &Caller, payload: &Value) -> Result<(), String>;
+pub fn write_compact_summary(caller: &Caller, payload: &Value) -> Result<(), String>;
+pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audit/test_integrity.jsonl（≤5MB/10k 行滚动）
+```
+
+- 错误字符串格式：`"<E_CODE>: <JSON 载荷>"`（JSON 含 `error`/`message`/`hint` 字段，如 `required`/`how_to_authorize`/`request_tool`）。
+- `promote_candidates` 按 `args.action`（或 `args.op`）分发：`candidates | promote | reject | feedback | demote`；
+  缺 `action` 时按参数形状回退（无 id→candidates；`signal`→feedback；`entry_id`→demote；`candidate_id`+`reason`→reject；否则 promote）。
+  A 也可直接调用 `MemoryStore` 强类型方法（`save/update/forget/search/read/topics/injection/archive_compaction/record_summary/candidates/promote/reject/feedback/demote`）。
+- **契约缺口（需 A 配合）**：跨项目只读记忆 grant。契约 §7 写 "search 含 grant_id 校验"，但 grant 存储归 A（`grants.rs`）。
+  当前 B 的实现：`args.grant` 传 A 解析后的只读 grant 对象（`{grant_id, from_project_id, target_project_id, active, include[], topics?, include_sessions?, include_daily?}`）；
+  只传 `grant_id` 而无 `grant` 对象时返回 `E_SCOPE_AUTH_REQUIRED`（提示由 Bridge 解析 grant）。请 A 在 `handle_rpc` 的 `memory_search`/`memory_read` 分支先解析 `grant_id` 再转发。
+- 记忆根目录：`MemoryStore::default_root()` = `$COPIE_MEMORY_DIR` → `$XDG_STATE_HOME/copie/memory` → `~/.copie/memory`；审计目录 `$COPIE_AUDIT_DIR` → `~/.copie/audit`。
+- 每回合 `memory_save` ≤5 次、每回合 search/read 次数上限（memory 3.9）由 A 的 RPC 层计数强制（B 的 store 无会话状态）。
+
+### 1.3 扩展 JS 依赖（契约 §2）
+
+- 环境变量：`COPIE_AGENT_ROLE`、`COPIE_PROJECT_ID`、`COPIE_WORKER_FUNCTION`（A 在 spawn/resume 设置）。
+- `control("config")` 返回 `{subagents, swarm, personal, background_wake, project_workers}`。
+- RPC：`project_list`、`project_create`、`project_send`（`project_dispatch`→kind=dispatch，`project_answer`→kind=answer）、`project_clarify`、`project_status`、`ask_user`、`question_answer`、`request_cross_project_access`、`cross_project_grants`、`cross_project_revoke`、`memory_save/update/forget/search/read/topics/candidates/promote/reject/feedback/demote`、`memory_archive`、`memory_summary`、`prompt_dynamic`（动态段 `{sections:{copie_projects?,copie_memory?,copie_budget?}}`）。
+- 扩展 `control()` 失败 fail-open（不注入、不阻断工具）；错误载荷按契约 §2.3 透传（`E_*` 前缀字符串）。
+
+## 2. 实现状态
+
+- [x] `assets/prompts/**` + `manifest.json`（common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1）
+- [x] `prompts.rs`（契约签名 + 拼装/预算/渲染/截断/hash + 16 个测试：黄金/预算/模板/角色边界/缓存前缀）
+- [x] `memory.rs`（契约签名 + 四层/项目隔离/注入预算/归档/晋升候选/只读 grant/密钥拒绝 + 9 个测试）
+- [ ] `assets/copie-subagents.js`（角色工具矩阵/项目与记忆与问答工具/任务段/动态段/压缩归档/测试真实性校验/输出上限 + headless 测试）
+
+## 3. 需要别的 Agent 配合的点
+
+- A：
+  1. `mod.rs` 注册 `mod memory; mod prompts;`（签名已按契约 §7 实现）。
+  2. `handle_rpc` 接入 `memory_*` / `memory_archive` / `memory_summary` / `prompt_dynamic`；`memory_search`/`memory_read` 先把 `grant_id` 解析为 `grant` 对象再转发。
+  3. spawn/resume 用 `prompts::static_system` 作为 system prompt（不再拼 `CHILD_SYSTEM_PROMPT`），用 `render_task` 渲染任务段并记录 `prompt_version`/`prompt_hash`。
+  4. `handle_rpc` 做测试真实性硬校验（`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）并调 `memory::audit_test_integrity`。
+- C：无直接文件依赖；动态段 `copie_memory` 已在 B 侧实现。
