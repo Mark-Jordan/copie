@@ -1233,7 +1233,7 @@ impl Workspace {
             show_beta_notice: snapshot.is_none() && !single_panel,
             account_sign_in: account_sign_in::State::startup(),
             account_menu: account_menu::State::startup(),
-            show_minimap: false,
+            show_minimap: crate::config::minimap(),
             layout_mode: crate::config::get().appearance.layout_mode,
             folder_frame: Default::default(),
             sidebar_custom_width: SIDEBAR_WIDTH,
@@ -4594,7 +4594,16 @@ impl Workspace {
     }
 
     fn toggle_showcase(&mut self, _: &ToggleShowcase, _: &mut Window, cx: &mut Context<Self>) {
-        self.showcase_mode = !self.showcase_mode;
+        let next = !self.showcase_mode;
+        if let Err(error) = crate::config::persist_showcase_keys(next) {
+            self.status = crate::i18n::tr_fmt(
+                "Could not save shortcut display setting: {}",
+                &[&error.to_string()],
+            );
+            cx.notify();
+            return;
+        }
+        self.showcase_mode = next;
         self.showcase_cue = self.showcase_mode.then(|| ShowcaseCue {
             started_at: Some(Instant::now()),
             shortcut: if cfg!(target_os = "macos") {

@@ -171,6 +171,8 @@ pub struct WorkspaceConfig {
     pub remote_hosts: Vec<String>,
     pub sidebar: bool,
     pub showcase_keys: bool,
+    /// Show the minimap card in the workspace corner.
+    pub minimap: bool,
     pub coaching_hints: bool,
     pub session_refresh_seconds: u64,
     /// Show the Jcode account email in the sidebar. Off so a shared or
@@ -244,6 +246,7 @@ impl Default for WorkspaceConfig {
             remote_hosts: Vec::new(),
             sidebar: false,
             showcase_keys: true,
+            minimap: false,
             coaching_hints: true,
             // Listing sessions can touch a very large on-disk index. Live
             // events already update the current workspace immediately, so a
@@ -858,9 +861,8 @@ fn persist_appearance_value_at(
 /// Save the interface language without rewriting the rest of the shared config.
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn persist_language(language: crate::i18n::Language) -> std::io::Result<()> {
-    let path = path();
-    let standalone = std::env::var_os("JCODE_DESKTOP_CONFIG").is_some();
-    persist_language_at(&path, standalone, language)
+    // copie's config.toml is standalone: `[appearance]`, not `[desktop.appearance]`.
+    persist_language_at(&path(), true, language)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -877,6 +879,50 @@ fn persist_language_at(
         .expect("language serializes")
         .to_string();
     persist_appearance_value_at(path, standalone, "language", &value)
+}
+
+/// Whether the workspace corner shows the minimap card.
+pub fn minimap() -> bool {
+    if cfg!(any(test, feature = "test-support"))
+        && std::env::var_os("JCODE_DESKTOP_CONFIG").is_none()
+    {
+        return false;
+    }
+    load().workspace.minimap
+}
+
+/// Save the minimap switch without touching other workspace settings.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn persist_minimap(enabled: bool) -> std::io::Result<()> {
+    persist_value_at(
+        &path(),
+        true,
+        "workspace",
+        "minimap",
+        if enabled { "true" } else { "false" },
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn persist_minimap(_enabled: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Save the "show pressed shortcuts" switch.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn persist_showcase_keys(enabled: bool) -> std::io::Result<()> {
+    persist_value_at(
+        &path(),
+        true,
+        "workspace",
+        "showcase_keys",
+        if enabled { "true" } else { "false" },
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn persist_showcase_keys(_enabled: bool) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(not(any(test, feature = "test-support")))]

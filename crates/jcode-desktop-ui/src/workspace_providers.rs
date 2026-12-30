@@ -294,8 +294,10 @@ impl ProviderState {
                         match providers::merge_fetched_models_at(&dir, &id, &models)
                         {
                             Ok(0) => {
-                                this.providers_ui.notice =
-                                    Some(tr("Model list is already up to date.").to_owned());
+                                this.providers_ui.notice = Some(tr_fmt(
+                                    "Fetched {} models; the list is already up to date.",
+                                    &[&models.len().to_string()],
+                                ));
                             }
                             Ok(count) => {
                                 this.providers_ui.notice = Some(tr_fmt(
@@ -1076,6 +1078,11 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h_0()
+                    // The bordered box must be a bounded flex column, or the
+                    // list inside grows to every provider row and is clipped
+                    // by the settings dialog.
+                    .flex()
+                    .flex_col()
                     .rounded_xl()
                     .border_1()
                     .border_color(theme.PANEL_BORDER)
@@ -2655,5 +2662,59 @@ mod tests {
         assert_eq!(parse_optional_u64(" 128,000 "), Some(128_000));
         assert_eq!(parse_optional_u64(""), None);
         assert_eq!(parse_optional_u64("0"), None);
+    }
+
+    fn open_providers(cx: &mut gpui::TestAppContext) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            crate::i18n::set_language(crate::i18n::Language::En);
+        });
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.push_test_panel("provider-settings-test", cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        crate::workspace::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
+        vcx.run_until_parked();
+        let providers = vcx.debug_bounds("settings-section-providers").unwrap();
+        vcx.simulate_click(providers.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        (workspace, vcx)
+    }
+
+    #[gpui::test]
+    fn provider_page_starts_without_preset_models(cx: &mut gpui::TestAppContext) {
+        let (_workspace, vcx) = open_providers(cx);
+        assert!(vcx.debug_bounds("provider-settings").is_some());
+        // Nothing is fetched or added in the test agent dir, so no model row
+        // from the built-in catalog may appear.
+        for id in [
+            "provider-model-gpt-4o",
+            "provider-model-claude-sonnet-4-5",
+            "provider-model-deepseek-chat",
+        ] {
+            assert!(
+                vcx.debug_bounds(id).is_none(),
+                "{id} is a preset model and must not be listed"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn provider_list_and_detail_stay_inside_the_settings_dialog(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_workspace, vcx) = open_providers(cx);
+        let dialog = vcx.debug_bounds("workspace-settings").unwrap();
+        let content = vcx.debug_bounds("settings-content").unwrap();
+        let column = vcx.debug_bounds("provider-list-column").unwrap();
+        let list = vcx.debug_bounds("provider-list").unwrap();
+        let detail = vcx.debug_bounds("provider-detail").unwrap();
+        println!("dialog={dialog:?} content={content:?} column={column:?} list={list:?} detail={detail:?}");
+        assert!(column.top() >= content.top(), "column above the content area");
+        assert!(column.bottom() <= content.bottom(), "column overflows the content area");
+        assert!(detail.bottom() <= content.bottom(), "detail overflows the content area");
+        assert!(list.bottom() <= column.bottom(), "list overflows its column");
+        assert!(column.bottom() <= dialog.bottom(), "column overflows the dialog");
     }
 }

@@ -633,7 +633,16 @@ impl Workspace {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.show_minimap = !this.show_minimap;
+                            let next = !this.show_minimap;
+                            if let Err(error) = crate::config::persist_minimap(next) {
+                                this.status = crate::i18n::tr_fmt(
+                                    "Could not save minimap setting: {}",
+                                    &[&error.to_string()],
+                                );
+                                cx.notify();
+                                return;
+                            }
+                            this.show_minimap = next;
                             cx.notify();
                         }),
                     )

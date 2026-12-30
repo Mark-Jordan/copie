@@ -567,7 +567,7 @@ fn build_builtin_view(
         .map(str::to_owned)
         .unwrap_or_else(|| catalog.name.clone());
     let credential = auth_entries.get(&catalog.id);
-    let models = merge_models(&catalog.models, config, preferences.get(&catalog.id));
+    let models = configured_models(&catalog.models, config, preferences.get(&catalog.id));
     let key = key_state(
         credential,
         config
@@ -770,40 +770,36 @@ fn key_state(
     }
 }
 
-fn merge_models(
+/// Models the user actually has for this provider: fetched from its endpoint
+/// or added by hand. The built-in catalog only identifies provider templates
+/// and supplies metadata defaults; it never populates the model list.
+fn configured_models(
     catalog_models: &[CatalogModel],
     config: Option<&Map<String, Value>>,
     preference: Option<&ProviderPreference>,
 ) -> Vec<ProviderModelView> {
-    let overrides = config
-        .and_then(|value| value.get("models"))
-        .and_then(Value::as_array);
-    let mut override_map: HashMap<&str, &Value> = HashMap::new();
-    if let Some(overrides) = overrides {
-        for entry in overrides {
-            if let Some(id) = entry.get("id").and_then(Value::as_str) {
-                override_map.insert(id, entry);
-            }
-        }
-    }
-    let mut models = Vec::with_capacity(catalog_models.len() + override_map.len());
+    let catalog_ids: HashSet<&str> = catalog_models
+        .iter()
+        .map(|model| model.id.as_str())
+        .collect();
+    let mut models = Vec::new();
     let mut seen = HashSet::new();
-    for model in catalog_models {
-        let overlay = override_map.get(model.id.as_str()).copied();
-        let view = model_view_from_catalog(model, overlay, preference);
-        seen.insert(model.id.clone());
-        models.push(view);
-    }
-    if let Some(overrides) = overrides {
-        for entry in overrides {
+    if let Some(entries) = config
+        .and_then(|value| value.get("models"))
+        .and_then(Value::as_array)
+    {
+        for entry in entries {
             let Some(id) = entry.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if seen.contains(id) {
+            if !seen.insert(id.to_owned()) {
                 continue;
             }
-            let view = model_view_from_json(id, entry, config, preference, true);
-            seen.insert(id.to_owned());
+            let custom = !catalog_ids.contains(id);
+            let mut view = model_view_from_json(id, entry, config, preference, custom);
+            if !custom {
+                view.modified = true;
+            }
             models.push(view);
         }
     }
@@ -831,33 +827,6 @@ fn custom_models(
         }
     }
     models
-}
-
-fn model_view_from_catalog(
-    model: &CatalogModel,
-    overlay: Option<&Value>,
-    preference: Option<&ProviderPreference>,
-) -> ProviderModelView {
-    let mut view = ProviderModelView {
-        id: model.id.clone(),
-        name: model.name.clone(),
-        api: model.api.clone(),
-        context_window: model.context_window,
-        max_tokens: model.max_tokens,
-        reasoning: model.reasoning,
-        vision: model.vision,
-        custom: false,
-        modified: false,
-        enabled: preference
-            .and_then(|value| value.models.get(&model.id))
-            .copied()
-            .unwrap_or(true),
-    };
-    if let Some(overlay) = overlay.and_then(Value::as_object) {
-        apply_model_fields(&mut view, overlay);
-        view.modified = true;
-    }
-    view
 }
 
 fn model_view_from_json(
@@ -1526,15 +1495,6 @@ pub fn merge_fetched_models_at(
 ) -> Result<usize, String> {
     let _guard = lock_writes();
     let builtin = catalog_provider(provider_id);
-    let catalog_ids: HashSet<&str> = builtin
-        .map(|provider| {
-            provider
-                .models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect()
-        })
-        .unwrap_or_default();
     let mut models = read_json_object(&models_path_at(dir))?;
     let providers = ensure_object_field(&mut models, "providers");
     if builtin.is_none() && !providers.contains_key(provider_id) {
@@ -1552,9 +1512,6 @@ pub fn merge_fetched_models_at(
         .ok_or_else(|| tr("Provider models are not a JSON array.").to_owned())?;
     let mut changed = 0;
     for model in fetched {
-        if catalog_ids.contains(model.id.as_str()) {
-            continue;
-        }
         let existing = entries
             .iter_mut()
             .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model.id.as_str()));
@@ -1706,6 +1663,12 @@ fn resolve_raw_key(raw: &str) -> Result<String, String> {
 
 fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedModel>, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(tr("Set the Base URL before fetching models.").to_owned());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(tr("Base URL must start with http:// or https://.").to_owned());
+    }
     let client = reqwest::blocking::Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .user_agent("copie")
@@ -1738,7 +1701,7 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
     let response = request
         .header("accept", "application/json")
         .send()
-        .map_err(|error| tr_fmt("Could not fetch models: {}", &[&error.to_string()]))?;
+        .map_err(|error| fetch_transport_error(&url, &error))?;
     let status = response.status();
     let text = response.text().unwrap_or_default();
     if !status.is_success() {
@@ -1751,10 +1714,20 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
         } else {
             body.chars().take(MAX_ERROR_BODY).collect()
         };
-        return Err(tr_fmt(
-            "HTTP {}: {}",
-            &[&status.as_u16().to_string(), &body],
-        ));
+        return Err(match status.as_u16() {
+            401 | 403 => tr_fmt(
+                "Authentication failed (HTTP {}): check the API key. {}",
+                &[&status.as_u16().to_string(), &body],
+            ),
+            404 => tr_fmt(
+                "Endpoint not found (HTTP 404) at {}: check the Base URL. {}",
+                &[&url, &body],
+            ),
+            code => tr_fmt(
+                "HTTP {}: {}",
+                &[&code.to_string(), &body],
+            ),
+        });
     }
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| tr_fmt("Invalid response from {}: {}", &[&url, &error.to_string()]))?;
@@ -1763,6 +1736,24 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
         return Err(tr("The provider returned no models.").to_owned());
     }
     Ok(models)
+}
+
+/// Explain a transport failure in terms the user can act on: a bad address,
+/// a network that cannot reach it, or a request that never answered.
+fn fetch_transport_error(url: &str, error: &reqwest::Error) -> String {
+    if error.is_builder() || error.is_redirect() {
+        return tr_fmt("Invalid Base URL for {}: {}", &[url, &error.to_string()]);
+    }
+    if error.is_timeout() {
+        return tr_fmt("Timed out reaching {}: {}", &[url, &error.to_string()]);
+    }
+    if error.is_connect() {
+        return tr_fmt(
+            "Could not connect to {}: check the Base URL and your network. {}",
+            &[url, &error.to_string()],
+        );
+    }
+    tr_fmt("Network error requesting {}: {}", &[url, &error.to_string()])
 }
 
 fn parse_models_response(api: &str, value: &Value) -> Vec<FetchedModel> {
@@ -2405,7 +2396,23 @@ mod tests {
     }
 
     #[test]
-    fn fetched_models_do_not_override_builtin_catalog_entries() {
+    fn builtin_providers_start_with_no_models_until_fetched() {
+        let dir = temp_dir();
+        let settings = load_at(dir.path());
+        let deepseek = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert!(
+            deepseek.models.is_empty(),
+            "the catalog must not populate the model list: {:?}",
+            deepseek.models.len()
+        );
+    }
+
+    #[test]
+    fn fetched_models_are_added_to_a_builtin_provider() {
         let dir = temp_dir();
         let added = merge_fetched_models_at(
             dir.path(),
@@ -2413,8 +2420,8 @@ mod tests {
             &[
                 FetchedModel {
                     id: "deepseek-flash".into(),
-                    name: "changed".into(),
-                    context_window: Some(1),
+                    name: "DeepSeek Flash".into(),
+                    context_window: Some(64000),
                     max_tokens: None,
                     reasoning: false,
                     vision: false,
@@ -2430,19 +2437,20 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(added, 1);
+        assert_eq!(added, 2);
         let settings = load_at(dir.path());
         let deepseek = settings
             .providers
             .iter()
             .find(|provider| provider.id == "deepseek")
             .unwrap();
-        let chat = deepseek
+        assert_eq!(deepseek.models.len(), 2);
+        let flash = deepseek
             .models
             .iter()
             .find(|model| model.id == "deepseek-flash")
             .unwrap();
-        assert_ne!(chat.context_window, Some(1));
+        assert_eq!(flash.context_window, Some(64000));
         assert!(deepseek.models.iter().any(|model| model.id == "deepseek-new"));
     }
 

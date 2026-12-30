@@ -2093,6 +2093,16 @@ zh_hans_table! {
     "Refusing to delete {}: it is an application or home directory." => "拒绝删除 {}：它是应用目录或主目录。",
     "Could not delete {}: {}" => "无法删除 {}：{}",
     "{} has a `skills` value that is not a list." => "{} 中的 `skills` 值不是列表。",
+    "Set the Base URL before fetching models." => "请先填写 Base URL 再获取模型。",
+    "Authentication failed (HTTP {}): check the API key. {}" => "认证失败（HTTP {}）：请检查 API key。{}",
+    "Endpoint not found (HTTP 404) at {}: check the Base URL. {}" => "在 {} 未找到模型接口（HTTP 404）：请检查 Base URL。{}",
+    "Timed out reaching {}: {}" => "连接 {} 超时：{}",
+    "Could not connect to {}: check the Base URL and your network. {}" => "无法连接到 {}：请检查 Base URL 和网络。{}",
+    "Invalid Base URL for {}: {}" => "{} 的 Base URL 无效：{}",
+    "Network error requesting {}: {}" => "请求 {} 时网络出错：{}",
+    "Fetched {} models; the list is already up to date." => "已获取 {} 个模型，列表已是最新。",
+    "Could not save shortcut display setting: {}" => "无法保存快捷键显示设置：{}",
+    "Could not save minimap setting: {}" => "无法保存缩略图设置：{}",
 }
 
 #[cfg(test)]

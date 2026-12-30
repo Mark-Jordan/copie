@@ -2,6 +2,9 @@
 
 ### Unreleased
 
+- Settings now actually persist across restarts. The interface language was written to a `[desktop.appearance]` section that copie's standalone config never reads, so it always reverted to English; it now saves to `[appearance] language` like the rest. The workspace minimap and the "show pressed shortcuts" switch were only in-memory window state and now save to `[workspace] minimap` and `[workspace] showcase_keys`.
+- Provider settings no longer show a hardcoded list of models: a provider starts with only the models you fetched or added yourself, and **Fetch** really calls the provider's `/models` endpoint, shows a loading state, saves what it returns, and reports authentication, bad-address and network failures separately. Provider details and the provider list scroll inside the settings dialog instead of being clipped by its border.
+
 - New **Liquid Glass / 液态玻璃** theme: a light, cool-tinted glass palette where the sidebar, panels, settings dialog, buttons, inputs, chat options and code blocks all use translucent tinted surfaces over the compositor-blurred window instead of opaque white blocks, with readable ink and tinted inline code, quotes, selections and diffs. Blur stays on the window background; inner controls only layer tint.
 
 - Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle`, the jiti loader and the 2.2 MB photon-node image resizer instead of the whole 153 MB npm package.
