@@ -2,8 +2,11 @@ use super::*;
 
 // Preserve the transcript row's inter-message spacing independently of the header.
 pub(super) const PROMPT_TOP_PADDING: f32 = 10.;
-const COLLAPSED_PROMPT_LINES: usize = 6;
-const COLLAPSED_PROMPT_MAX_HEIGHT: f32 = 140.;
+/// A prompt card shows at most this share of the window height before the
+/// overflow is ellipsized. Hovering the card reveals the rest.
+const PROMPT_MAX_WINDOW_HEIGHT: f32 = 0.18;
+/// Paragraph line height relative to the transcript font size.
+const PROMPT_LINE_HEIGHT_RATIO: f32 = 1.55;
 
 /// Bound both long pasted paragraphs and newline-heavy snippets. Return a
 /// source prefix, never alter the actual prompt sent to the harness or stored.
@@ -386,6 +389,9 @@ impl Panel {
         let ordinal = self.user_prompt_ordinal(index);
         self.prompt_times.truncate(ordinal);
         self.expanded_prompts.retain(|(row, _)| *row < index);
+        if self.hovered_prompt.is_some_and(|(row, _)| row >= index) {
+            self.hovered_prompt = None;
+        }
         self.pending_users.retain(|row| *row < index);
         self.accepted_users.retain(|row, _| *row < index);
         self.local_echoes.retain(|_, row| *row < index);
@@ -494,10 +500,21 @@ impl Panel {
         let (visible, transcribed) = super::voice::tag::strip(text);
         let text: &str = &visible;
         let preview = compact_prompt(text);
-        let expanded = self.expanded_prompts.contains(&(index, pinned));
-        let collapsed = preview.is_some() && !expanded;
+        let click_expanded = self.expanded_prompts.contains(&(index, pinned));
+        let hovered = self.hovered_prompt == Some((index, pinned));
+        let expanded = click_expanded || hovered;
+        let clamped = !expanded;
         let transcript_font_size = self.transcript_font_size();
-        let font_scale = transcript_font_size / crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT;
+        // Whole visual lines that fit inside 18% of the window height. The
+        // clip box adds 4px of fill padding above and below the text.
+        let line_height = transcript_font_size * PROMPT_LINE_HEIGHT_RATIO;
+        let max_lines = ((f32::from(window.viewport_size().height)
+            * PROMPT_MAX_WINDOW_HEIGHT
+            / line_height)
+            .floor() as usize)
+            .max(1);
+        let clamp_height = max_lines as f32 * line_height;
+        let hover_key = (index, pinned);
         let card = div()
             .relative()
             .debug_selector(move || {
@@ -532,29 +549,46 @@ impl Panel {
                             format!("prompt-content-{index}")
                         }
                     })
+                    // The pointer over the prompt text reveals it whole. Kept
+                    // off the footer so its buttons do not move under the
+                    // cursor while they are being clicked.
+                    .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
+                        if *hovered {
+                            if panel.hovered_prompt == Some(hover_key) {
+                                return;
+                            }
+                            panel.hovered_prompt = Some(hover_key);
+                        } else if panel.hovered_prompt == Some(hover_key) {
+                            panel.hovered_prompt = None;
+                        } else {
+                            return;
+                        }
+                        panel.transcript_measurements.dirty = true;
+                        cx.notify();
+                    }))
                     // Also bound rendered markdown (headings, tables, images)
                     // and wrapping in narrow chat panes, not just source length.
                     // Clamp wrapped text to whole visual lines with an
                     // ellipsis, so the stepped background is shaped from the
                     // truncated layout instead of being sliced mid-line.
-                    .when(collapsed, |content| {
+                    .when(clamped, |content| {
                         // The fill extends 8px/4px past the text. Grow the
                         // clip box by the same amount with padding and cancel
                         // it with negative margins, so layout is unchanged but
                         // the rounded bottom edge is not sliced off.
                         content
-                            .line_clamp(COLLAPSED_PROMPT_LINES)
+                            .line_clamp(max_lines)
                             .text_ellipsis()
                             .px(px(8.))
                             .mx(px(-8.))
                             .py(px(4.))
                             .my(px(-4.))
-                            .max_h(px(COLLAPSED_PROMPT_MAX_HEIGHT * font_scale + 8.))
+                            .max_h(px(clamp_height + 8.))
                             .overflow_hidden()
                     })
                     .child(markdown::with_font_size(transcript_font_size, || {
                         markdown::render_prompt_with_prefix(
-                            if collapsed { preview.unwrap() } else { text },
+                            if expanded { text } else { preview.unwrap_or(text) },
                             index,
                             &if pinned {
                                 format!("pinned-{index}")
@@ -620,7 +654,7 @@ impl Panel {
                             panel.transcript_measurements.dirty = true;
                             cx.notify();
                         }))
-                        .child(if expanded {
+                        .child(if click_expanded {
                             crate::i18n::tr("Collapse prompt")
                         } else {
                             crate::i18n::tr("… Expand prompt")
@@ -913,17 +947,61 @@ mod tests {
             assert!(vcx.debug_bounds("pinned-latest-prompt").is_none());
             // The clip box adds 4px of fill padding above and below the text.
             let content = vcx.debug_bounds("prompt-content-0").unwrap();
-            let line_height = crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT * 1.55;
+            let line_height =
+                crate::config::TRANSCRIPT_FONT_SIZE_DEFAULT * PROMPT_LINE_HEIGHT_RATIO;
             let lines = (f32::from(content.size.height) - 8.) / line_height;
             assert!(
                 (lines - lines.round()).abs() < 0.05,
                 "collapsed prompt at {width}px shows a partial line: {lines}"
             );
-            assert!(lines.round() as usize <= COLLAPSED_PROMPT_LINES);
+            let max_lines = (800. * PROMPT_MAX_WINDOW_HEIGHT / line_height).floor() as usize;
+            assert!(lines.round() as usize <= max_lines.max(1));
             // The clip box is cancelled by margins, so the card still hugs text.
             let card = vcx.debug_bounds("user-prompt-0").unwrap();
             assert!(card.left() <= content.left() + px(0.5));
         }
+    }
+
+    #[gpui::test]
+    fn tall_prompt_clamps_to_window_fraction_and_hover_expands(cx: &mut gpui::TestAppContext) {
+        let (panel, vcx) = cx.add_window_view(|_, cx| {
+            Panel::new(
+                "hover-prompt".into(),
+                None,
+                None,
+                crate::harness::spawn_inert(),
+                cx,
+            )
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(420.), px(800.)));
+        // Under compact_prompt's source bound but taller than 18% of the window
+        // once wrapped, like a long CJK paragraph.
+        let text = "中文提示词内容".repeat(50);
+        assert!(compact_prompt(&text).is_none());
+        panel.update(vcx, |panel, cx| {
+            *panel.items = vec![Item::User(text)];
+            panel.expanded_prompts.clear();
+            panel.hovered_prompt = None;
+            panel.stick_to_bottom = false;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let clamped = vcx.debug_bounds("user-prompt-0").unwrap();
+        assert!(clamped.size.height <= px(800. * PROMPT_MAX_WINDOW_HEIGHT + 40.));
+        assert!(vcx.debug_bounds("prompt-expand-0").is_none());
+        vcx.simulate_mouse_move(clamped.center(), None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let expanded = vcx.debug_bounds("user-prompt-0").unwrap();
+        assert!(expanded.size.height > clamped.size.height + px(40.));
+        vcx.simulate_mouse_move(
+            gpui::point(px(410.), px(790.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("user-prompt-0").unwrap().size, clamped.size);
+        panel.read_with(vcx, |panel, _| assert!(panel.hovered_prompt.is_none()));
     }
 
     const BACKGROUND_NOTICES: [&str; 4] = [
@@ -1040,15 +1118,17 @@ mod tests {
             .expect("prompt footer paints");
         assert_eq!(
             card.size.height,
+            // The clip box pads 4px above and below and cancels it with margins.
             content.size.height
-                + px(8.)
+                + px(4.)
                 + (footer.top() - content.bottom())
                 + footer.size.height,
             "number adds no footer height"
         );
+        // The clip box's -8px side margins cancel its 8px side padding.
         assert_eq!(
             card.size.width,
-            content.size.width + px(16.),
+            content.size.width,
             "number does not change card padding"
         );
     }
@@ -1374,7 +1454,7 @@ mod tests {
                     assert_eq!(number.top(), card.top() + px(4.));
                     assert_eq!(number.size.width, px(if count == 99 { 22. } else { 29. }));
                     assert!(number.left() >= vcx.debug_bounds("transcript").unwrap().left());
-                    assert_eq!(card.size.width, content.size.width + px(16.));
+                    assert_eq!(card.size.width, content.size.width);
                     let footer = vcx
                         .debug_bounds(if count == 99 {
                             "pinned-prompt-footer-98"
@@ -1384,8 +1464,9 @@ mod tests {
                         .expect("pinned prompt footer paints");
                     assert_eq!(
                         card.size.height,
+                        // The clip box pads 4px above and below and cancels it with margins.
                         content.size.height
-                            + px(8.)
+                            + px(4.)
                             + (footer.top() - content.bottom())
                             + footer.size.height,
                         "no numbered footer"

@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- A user prompt in the conversation now stops at 18% of the window height and ellipsizes the rest, instead of pushing the reply out of view with a long or CJK paragraph. Hovering the prompt shows it in full, and moving the pointer away collapses it back.
 - Sending a message while a bash command is still running now gets an answer right away: the command moves to the background instead of holding the reply, its result arrives in a follow-up message, and it keeps running until it exits or the session closes. A command stays attached to its session when the session ends, unless the call is marked `keep_running` because the user asked to keep it or stopping it would break work that must survive.
 - The context ring in the composer now drops to the compacted size as soon as compaction is applied, instead of staying red until the next reply reports usage.
 - Settings now has a **Terminal** section that picks the shell new terminal panels start: Auto (the default), PowerShell, Git Bash or Command Prompt, plus a custom executable path through `[terminal] shell` in `config.toml`. Auto starts Git Bash when it is installed and PowerShell otherwise, an unavailable choice falls back to Auto instead of leaving the terminal broken, and the row names the shell the next terminal will use.

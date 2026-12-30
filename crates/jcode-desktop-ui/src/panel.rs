@@ -561,6 +561,8 @@ pub struct Panel {
     offscreen_prompt_clip: Option<gpui::Pixels>,
     /// Inline and pinned prompts expand independently so the reminder stays compact.
     expanded_prompts: HashSet<(usize, bool)>,
+    /// Prompt card under the pointer. It shows past the height clamp while hovered.
+    hovered_prompt: Option<(usize, bool)>,
     /// Tracks a Desktop publish pipeline. Hot reloads recover it from the title.
     publish_tracker: bool,
     /// The Publish button needs a second click within a short window.
@@ -1063,6 +1065,7 @@ impl Panel {
             offscreen_prompt: None,
             offscreen_prompt_clip: None,
             expanded_prompts: HashSet::new(),
+            hovered_prompt: None,
             publish_tracker: false,
             publish_armed_at: None,
             transcript_selection,
@@ -2684,6 +2687,7 @@ impl Panel {
         self.items.drain(..count);
         self.remap_prompt_rows(|index| index.checked_sub(count));
         self.expanded_prompts.clear();
+        self.hovered_prompt = None;
         false
     }
 
@@ -3594,6 +3598,11 @@ impl Panel {
                 entry.hash(&mut state);
                 sum = sum.wrapping_add(state.finish().rotate_left(17));
             }
+            if let Some(hovered) = self.hovered_prompt {
+                let mut state = std::collections::hash_map::DefaultHasher::new();
+                hovered.hash(&mut state);
+                sum = sum.wrapping_add(state.finish().rotate_left(31));
+            }
             sum ^ (self.expanded_prompts.len() as u64) << 32 ^ self.expanded_tools.len() as u64
         };
         let key = TranscriptDerivedKey {
@@ -3623,10 +3632,14 @@ impl Panel {
                 self.transcript_measurements.dirty = true;
             }
             let rows = Arc::new(self.transcript_render_rows());
+            let mut prompt_expansions = self.expanded_prompts.clone();
+            if let Some((row, _)) = self.hovered_prompt {
+                prompt_expansions.insert((row, false));
+            }
             if let Some(document) = self.transcript_text_document.sync(
                 &self.items,
                 &rows,
-                &self.expanded_prompts,
+                &prompt_expansions,
                 &self.expanded_tools,
             ) {
                 self.transcript_selection

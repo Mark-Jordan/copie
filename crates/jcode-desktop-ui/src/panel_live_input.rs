@@ -20,6 +20,9 @@ impl Panel {
             .drain()
             .filter_map(|(row, pinned)| Some((map(row)?, pinned)))
             .collect();
+        self.hovered_prompt = self
+            .hovered_prompt
+            .and_then(|(row, pinned)| Some((map(row)?, pinned)));
         self.image_pane_selected = self.image_pane_selected.and_then(map);
     }
 
