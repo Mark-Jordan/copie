@@ -511,16 +511,13 @@ mod tests {
                     assert_eq!(panel.context_tokens, Some(expected));
                 }
                 // Compaction replaces the stale pre-compaction figure at once,
-                // without waiting for the next request's usage report.
-                panel.apply(
-                    &ApiEvent::Compaction {
-                        session_id: "usage-session".into(),
-                        trigger: "background".into(),
-                        pre_tokens: Some(95_000),
-                        post_tokens: Some(12_000),
-                    },
-                    cx,
-                );
+                // without waiting for the next request's usage report. Parsed
+                // from the bridge's wire frame to cover the serde tag too.
+                let compaction: ApiEvent = serde_json::from_str(
+                    r#"{"ev":"compaction","session_id":"usage-session","trigger":"background","pre_tokens":95000,"post_tokens":12000}"#,
+                )
+                .expect("bridge compaction frame");
+                panel.apply(&compaction, cx);
                 assert_eq!(panel.context_tokens, Some(12_000));
             });
             workspace
