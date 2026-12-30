@@ -734,4 +734,66 @@ mod tests {
         std::fs::remove_file(&parent).unwrap();
         assert_eq!(parent_session_id_from_header(&header), None);
     }
+
+    #[test]
+    fn session_info_carries_role_and_project_metadata() {
+        let meta = SessionMeta {
+            id: "lead-1".into(),
+            path: PathBuf::from("/tmp/lead-1.jsonl"),
+            cwd: Some("/repo".into()),
+            name: Some("Payments".into()),
+            first_user: None,
+            parent_session_id: Some("old-parent".into()),
+            updated_at_ms: 1,
+            bytes: 10,
+        };
+        let record = super::super::subagents::SubagentRecord {
+            session_id: "lead-1".into(),
+            parent_session_id: "personal-1".into(),
+            label: "Payments".into(),
+            status: "running".into(),
+            role: Some("project".into()),
+            project_id: Some("proj-1".into()),
+            ..Default::default()
+        };
+        let project = super::super::projects::ProjectRecord {
+            project_id: "proj-1".into(),
+            name: "Payments".into(),
+            origin: "agent".into(),
+            ..Default::default()
+        };
+        let info = meta.info_with("idle", Some(&record), Some(&project));
+        // The Bridge record owns the parent link, not the forked header.
+        assert_eq!(info.parent_session_id.as_deref(), Some("personal-1"));
+        assert_eq!(info.role.as_deref(), Some("project"));
+        assert_eq!(info.project_id.as_deref(), Some("proj-1"));
+        assert_eq!(info.project_origin.as_deref(), Some("agent"));
+        assert_eq!(info.worker_function, None);
+
+        // A worker without a function reports the default `general`.
+        let worker = super::super::subagents::SubagentRecord {
+            session_id: "w1".into(),
+            parent_session_id: "lead-1".into(),
+            role: Some("worker".into()),
+            ..Default::default()
+        };
+        let mut worker_meta = meta.clone();
+        worker_meta.id = "w1".into();
+        let info = worker_meta.info_with("idle", Some(&worker), Some(&project));
+        assert_eq!(info.role.as_deref(), Some("worker"));
+        assert_eq!(info.worker_function.as_deref(), Some("general"));
+
+        // Legacy records (no role) read as workers; plain sessions have none.
+        let legacy = super::super::subagents::SubagentRecord {
+            session_id: "old-child".into(),
+            parent_session_id: "parent".into(),
+            ..Default::default()
+        };
+        let info = meta.info_with("idle", Some(&legacy), None);
+        assert_eq!(info.role.as_deref(), Some("worker"));
+        let plain = meta.info_with("idle", None, None);
+        assert_eq!(plain.role, None);
+        assert_eq!(plain.project_id, None);
+        assert_eq!(plain.parent_session_id.as_deref(), Some("old-parent"));
+    }
 }
