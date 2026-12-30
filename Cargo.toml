@@ -102,6 +102,14 @@ async-channel = "2"
 global-hotkey = "0.7"
 gpui.workspace = true
 
+# Release binaries ship in the download package, so trade link time for size:
+# one codegen unit per crate, thin LTO across crates, and no symbol table.
+# Panic unwinding stays on so crash recovery and tests keep their semantics.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"
