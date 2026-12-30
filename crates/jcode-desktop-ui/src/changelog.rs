@@ -66,7 +66,7 @@ fn marker_path(state: Option<PathBuf>, state_dir: Option<PathBuf>) -> Option<Pat
         return Some(state.parent().unwrap_or(Path::new(".")).join(MARKER));
     }
     // Shared with every other Desktop state file. On Windows this is
-    // %LOCALAPPDATA%, where HOME is unset and notes otherwise reopened forever.
+    // the per-user state dir, where notes otherwise reopened forever when HOME is unset.
     state_dir.map(|path| path.join(MARKER))
 }
 

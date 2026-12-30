@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- copie now keeps its state in `~/.copie` on every platform instead of `%LOCALAPPDATA%\copie` (or the XDG state directory), so `config.toml`, `agent/` sessions and provider config, `extensions/`, `voice/`, the log and crash-recovery files all live in one home-directory folder like other CLI agents. On first launch an existing old directory is migrated automatically (moved, or copied and then removed if a running process blocks the rename) and `COPIE_CONFIG`, `COPIE_AGENT_DIR` and `XDG_STATE_HOME` overrides still apply.
 - Settings now actually persist across restarts. The interface language was written to a `[desktop.appearance]` section that copie's standalone config never reads, so it always reverted to English; it now saves to `[appearance] language` like the rest. The workspace minimap and the "show pressed shortcuts" switch were only in-memory window state and now save to `[workspace] minimap` and `[workspace] showcase_keys`.
 - Provider settings no longer show a hardcoded list of models: a provider starts with only the models you fetched or added yourself, and **Fetch** really calls the provider's `/models` endpoint, shows a loading state, saves what it returns, and reports authentication, bad-address and network failures separately. Provider details and the provider list scroll inside the settings dialog instead of being clipped by its border.
 

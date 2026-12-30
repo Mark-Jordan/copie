@@ -30,6 +30,9 @@ pub fn install() -> io::Result<PathBuf> {
     eprintln!("desktop diagnostics: {}", path.display());
     redirect_stderr(&path)?;
     install_logger();
+    for note in jcode_desktop_model::platform_dirs::take_state_migration_notes() {
+        eprintln!("{note}");
+    }
     eprintln!(
         "{} copie started pid={} version={} os={} arch={}",
         timestamp(),
@@ -42,10 +45,9 @@ pub fn install() -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `$XDG_STATE_HOME/copie`, `%LOCALAPPDATA%\copie` on
-/// Windows, `~/Library/Application Support/copie` on macOS, and
-/// `~/.local/state/copie` elsewhere. Windows sets no `HOME`, which
-/// used to put this log under `%TEMP%\.local\state` (#5).
+/// `~/.copie` on every platform, or `$XDG_STATE_HOME/copie` when that
+/// override is set. Windows sets no `HOME`, which used to put this log under
+/// `%TEMP%\.local\state` (#5).
 fn log_path() -> PathBuf {
     jcode_desktop_model::platform_dirs::state_dir()
         .unwrap_or_else(|| std::env::temp_dir().join("copie"))

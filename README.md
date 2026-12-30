@@ -65,8 +65,12 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 
 - Package/binary: `copie` (`target\debug\copie.exe`), window title `copie`.
 - Instance socket/pipe/mutex: `copie*` (no forwarding to `jcode-desktop`).
-- App id: `copie`; state dir `%LOCALAPPDATA%\copie` (or `$XDG_STATE_HOME/copie`);
-  log file `copie.log`.
+- App id: `copie`; state dir `~/.copie` on every platform (Windows
+  `C:\Users\<user>\.copie`), or `$XDG_STATE_HOME/copie` when that override is
+  set; log file `copie.log`. On first launch an existing pre-`~/.copie`
+  directory (`%LOCALAPPDATA%\copie` on Windows, `~/.local/state/copie` on
+  Linux, `~/Library/Application Support/copie` on macOS, or the older `pi-gui`
+  name) is moved into `~/.copie` automatically.
 - Config: `COPIE_CONFIG` (fallback `JCODE_DESKTOP_CONFIG`) else
   `<state dir>/config.toml`, written in standalone `[section]` format.
 - jcode self-update, install redirect, release check and telemetry are disabled
@@ -80,8 +84,7 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
 
 Templates only live in the repository:
 
-- `config.example.toml` - copy to `%LOCALAPPDATA%\copie\config.toml` and edit
-  there.
+- `config.example.toml` - copy to `~/.copie/config.toml` and edit there.
 - `models.example.json` - template for the pi provider/model file
   (`<state-dir>\agent\models.json`), with placeholder credentials.
 - On first launch copie seeds its `<state-dir>\agent` directory once from
@@ -206,7 +209,7 @@ on, the composer shows the microphone and Settings lists the open-source
 models. Each model has a Download button that pulls the engine
 (`sherpa-onnx-v1.12.14-win-x64-shared`) and the model archive from the
 official `k2-fsa/sherpa-onnx` GitHub release URLs into
-`%LOCALAPPDATA%\copie\voice`; the model is usable as soon as the download
+`~/.copie/voice`; the model is usable as soon as the download
 finishes.
 
 | Model | Languages | Size |

@@ -1,7 +1,7 @@
 # copie desktop configuration template.
 #
 # Copy this file to the real config location and edit it there:
-#   Windows: %LOCALAPPDATA%\copie\config.toml
+#   Windows: C:\Users\<user>\.copie\config.toml
 #   Other:   $XDG_STATE_HOME/copie/config.toml
 #   Override the path with the COPIE_CONFIG environment variable.
 #

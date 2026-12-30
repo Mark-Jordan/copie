@@ -46,21 +46,130 @@ pub fn jcode_home() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|home| home.join(".jcode")))
 }
 
-/// Desktop's durable state directory.
+/// Desktop's durable state directory: `~/.copie` on every platform.
 ///
-/// - `$XDG_STATE_HOME/jcode-desktop` when set (also used by isolated tests),
-/// - `%LOCALAPPDATA%\Jcode Desktop` on Windows,
-/// - `~/Library/Application Support/Jcode` on macOS,
-/// - `~/.local/state/jcode-desktop` elsewhere.
+/// `$XDG_STATE_HOME/copie` still wins when set, which isolated tests and
+/// scripts use. On first launch the pre-`~/.copie` directory (for example
+/// `%LOCALAPPDATA%\copie` on Windows or `~/.local/state/copie` elsewhere) is
+/// migrated automatically.
 pub fn state_dir() -> Option<PathBuf> {
-    let dir = state_dir_from(
-        std::env::var_os("XDG_STATE_HOME"),
-        std::env::var_os("LOCALAPPDATA"),
-        home_dir(),
-        Platform::current(),
-    )?;
-    adopt_pre_rename_state_dir(&dir);
+    if let Some(base) = std::env::var_os("XDG_STATE_HOME").filter(|value| !value.is_empty()) {
+        let dir = PathBuf::from(base).join("copie");
+        adopt_pre_rename_state_dir(&dir);
+        return Some(dir);
+    }
+    let home = home_dir()?;
+    let dir = home.join(".copie");
+    migrate_state_dir(&dir, &legacy_state_dirs(&home));
     Some(dir)
+}
+
+fn legacy_state_dirs(home: &Path) -> Vec<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    legacy_state_dirs_from(local_app_data.as_deref(), home, Platform::current())
+}
+
+fn legacy_state_dirs_from(
+    local_app_data: Option<&Path>,
+    home: &Path,
+    platform: Platform,
+) -> Vec<PathBuf> {
+    let root = match platform {
+        Platform::Windows => local_app_data
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join("AppData/Local")),
+        Platform::MacOs => home.join("Library/Application Support"),
+        Platform::Unix => home.join(".local/state"),
+    };
+    // `pi-gui` is the pre-rename name; keep adopting it when no copie directory exists.
+    vec![root.join("copie"), root.join("pi-gui")]
+}
+
+/// Move the old state directory to `~/.copie` once. Idempotent: an existing
+/// `~/.copie` is never touched. A failed rename falls back to a recursive copy
+/// and then removes the old directory, so the data lives in exactly one place.
+/// Errors are recorded for the diagnostics log and never abort startup.
+fn migrate_state_dir(target: &Path, legacy: &[PathBuf]) {
+    if target.exists() {
+        return;
+    }
+    for old in legacy {
+        if !old.is_dir() {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                record_migration_note(format!(
+                    "copie: could not create {} for state migration: {error}",
+                    parent.display()
+                ));
+                return;
+            }
+        }
+        match std::fs::rename(old, target) {
+            Ok(()) => {
+                record_migration_note(format!(
+                    "copie: moved state from {} to {}",
+                    old.display(),
+                    target.display()
+                ));
+                return;
+            }
+            Err(error) => {
+                record_migration_note(format!(
+                    "copie: could not move {} to {}: {error}; copying instead",
+                    old.display(),
+                    target.display()
+                ));
+                match copy_dir(old, target) {
+                    Ok(()) => match std::fs::remove_dir_all(old) {
+                        Ok(()) => record_migration_note(format!(
+                            "copie: copied state to {} and removed {}",
+                            target.display(),
+                            old.display()
+                        )),
+                        Err(error) => record_migration_note(format!(
+                            "copie: copied state to {} but kept {}: {error}",
+                            target.display(),
+                            old.display()
+                        )),
+                    },
+                    Err(copy_error) => {
+                        // Do not leave a half-copied target that would block the
+                        // next attempt; the old directory is still intact.
+                        let _ = std::fs::remove_dir_all(target);
+                        record_migration_note(format!(
+                            "copie: could not migrate state from {}: {copy_error}",
+                            old.display()
+                        ));
+                    }
+                }
+                return;
+            }
+        }
+    }
+}
+
+static MIGRATION_NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn record_migration_note(message: String) {
+    eprintln!("{message}");
+    MIGRATION_NOTES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(message);
+}
+
+/// Migration messages recorded before the diagnostics log opened, so the host
+/// can write them into `~/.copie/copie.log` once stderr is redirected there.
+pub fn take_state_migration_notes() -> Vec<String> {
+    std::mem::take(
+        &mut *MIGRATION_NOTES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 /// Config, sessions and provider overrides live under the state directory, so
@@ -116,25 +225,6 @@ impl Platform {
     }
 }
 
-fn state_dir_from(
-    xdg_state: Option<OsString>,
-    local_app_data: Option<OsString>,
-    home: Option<PathBuf>,
-    platform: Platform,
-) -> Option<PathBuf> {
-    if let Some(base) = xdg_state.filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(base).join("copie"));
-    }
-    match platform {
-        Platform::Windows => local_app_data
-            .filter(|value| !value.is_empty())
-            .map(|base| PathBuf::from(base).join("copie"))
-            .or_else(|| home.map(|home| home.join("AppData/Local/copie"))),
-        Platform::MacOs => home.map(|home| home.join("Library/Application Support/copie")),
-        Platform::Unix => home.map(|home| home.join(".local/state/copie")),
-    }
-}
-
 /// Replace a leading home directory with `~`, for compact path labels.
 /// Accepts either separator after the home prefix, so Windows paths shorten.
 pub fn tilde(path: &str) -> String {
@@ -184,29 +274,62 @@ mod tests {
     }
 
     #[test]
-    fn state_dir_per_platform() {
-        let home = Some(PathBuf::from("/h"));
+    fn legacy_directories_follow_each_platform() {
+        let home = Path::new("/h");
         assert_eq!(
-            state_dir_from(os("/xdg"), None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/xdg/copie"))
+            legacy_state_dirs_from(Some(Path::new(r"C:\L")), home, Platform::Windows),
+            vec![
+                PathBuf::from(r"C:\L").join("copie"),
+                PathBuf::from(r"C:\L").join("pi-gui"),
+            ]
         );
         assert_eq!(
-            state_dir_from(None, os(r"C:\L"), home.clone(), Platform::Windows),
-            Some(PathBuf::from(r"C:\L").join("copie"))
+            legacy_state_dirs_from(None, home, Platform::Windows),
+            vec![
+                PathBuf::from("/h/AppData/Local/copie"),
+                PathBuf::from("/h/AppData/Local/pi-gui"),
+            ]
         );
         assert_eq!(
-            state_dir_from(None, None, home.clone(), Platform::Windows),
-            Some(PathBuf::from("/h/AppData/Local/copie"))
+            legacy_state_dirs_from(Some(Path::new("/ignored")), home, Platform::Unix),
+            vec![
+                PathBuf::from("/h/.local/state/copie"),
+                PathBuf::from("/h/.local/state/pi-gui"),
+            ]
         );
         assert_eq!(
-            state_dir_from(None, os("/ignored"), home.clone(), Platform::Unix),
-            Some(PathBuf::from("/h/.local/state/copie"))
+            legacy_state_dirs_from(None, home, Platform::MacOs),
+            vec![
+                PathBuf::from("/h/Library/Application Support/copie"),
+                PathBuf::from("/h/Library/Application Support/pi-gui"),
+            ]
         );
-        assert_eq!(
-            state_dir_from(None, None, home, Platform::MacOs),
-            Some(PathBuf::from("/h/Library/Application Support/copie"))
-        );
-        assert_eq!(state_dir_from(None, None, None, Platform::Unix), None);
+    }
+
+    #[test]
+    fn state_migration_moves_the_old_directory_and_is_idempotent() {
+        let root = std::env::temp_dir().join(format!("copie-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let old = root.join("local/copie");
+        std::fs::create_dir_all(old.join("agent/sessions")).unwrap();
+        std::fs::write(old.join("config.toml"), "[workspace]\n").unwrap();
+        std::fs::write(old.join("agent/sessions/a.jsonl"), "{}").unwrap();
+        let target = home.join(".copie");
+
+        migrate_state_dir(&target, &[old.clone()]);
+        assert_eq!(std::fs::read_to_string(target.join("config.toml")).unwrap(), "[workspace]\n");
+        assert_eq!(std::fs::read_to_string(target.join("agent/sessions/a.jsonl")).unwrap(), "{}");
+        assert!(!old.exists(), "the old directory is moved, not duplicated");
+
+        // A second call with a fresh legacy directory must not overwrite ~/.copie.
+        let other = root.join("local2/copie");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("config.toml"), "stale").unwrap();
+        migrate_state_dir(&target, &[other.clone()]);
+        assert_eq!(std::fs::read_to_string(target.join("config.toml")).unwrap(), "[workspace]\n");
+        assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
