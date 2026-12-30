@@ -117,6 +117,10 @@ mod tests {
         jcode_sdk::SessionInfo {
             user_connected: false,
             session_id: session_id.into(),
+            role: None,
+            project_id: None,
+            project_origin: None,
+            worker_function: None,
             title: None,
             working_dir: working_dir.map(str::to_owned),
             status: "idle".into(),

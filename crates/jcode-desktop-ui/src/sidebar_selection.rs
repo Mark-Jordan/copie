@@ -313,6 +313,10 @@ mod interaction_tests {
                 w.sessions.push(jcode_sdk::SessionInfo {
                     user_connected: false,
                     session_id: id.into(),
+                    role: None,
+                    project_id: None,
+                    project_origin: None,
+                    worker_function: None,
                     working_dir: None,
                     title: Some(id.into()),
                     status: "idle".into(),

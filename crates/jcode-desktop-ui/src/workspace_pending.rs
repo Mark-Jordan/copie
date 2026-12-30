@@ -116,6 +116,10 @@ impl Workspace {
             jcode_sdk::SessionInfo {
                 user_connected: false,
                 session_id: request_id.clone(),
+                role: None,
+                project_id: None,
+                project_origin: None,
+                worker_function: None,
                 title: Some(title),
                 working_dir: directory.clone(),
                 status: "starting".into(),

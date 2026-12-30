@@ -5,6 +5,10 @@ fn session(id: &str) -> jcode_sdk::SessionInfo {
     jcode_sdk::SessionInfo {
         user_connected: false,
         session_id: id.into(),
+        role: None,
+        project_id: None,
+        project_origin: None,
+        worker_function: None,
         title: Some("Remote work".into()),
         working_dir: Some("/remote/project".into()),
         status: "idle".into(),

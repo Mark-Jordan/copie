@@ -7,6 +7,7 @@
 
 mod grants;
 mod launch;
+mod memory;
 mod messages;
 mod projects;
 mod prompts;
@@ -676,6 +677,10 @@ fn session_info_from_state(session_id: &str, state: &Value, cwd: Option<&PathBuf
         user_connected: false,
         edit_stats: None,
         session_id: session_id.to_string(),
+        role: None,
+        project_id: None,
+        project_origin: None,
+        worker_function: None,
         parent_session_id: None,
         agent_label: None,
         swarm_status: None,
@@ -2013,6 +2018,163 @@ mod tests {
         assert!(content.contains("TAIL"), "{content}");
         assert!(content.contains("subagent_status"), "{content}");
         assert!(!content.contains("HEAD"), "{content}");
+    }
+
+    #[test]
+    fn a_project_lead_reports_every_settle_and_updates_the_registry() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagent_test_context(directory.path());
+        let now = subagents::now_ms();
+        ctx.projects
+            .put(projects::ProjectRecord {
+                project_id: "proj-1".into(),
+                name: "Payments".into(),
+                root: projects::canonical_root(directory.path()),
+                agent_session_id: "lead-1".into(),
+                status: projects::STATUS_WORKING.into(),
+                created_at_ms: now,
+                updated_at_ms: now,
+                ..Default::default()
+            })
+            .unwrap();
+        ctx.subagents.put(subagents::SubagentRecord {
+            session_id: "lead-1".into(),
+            parent_session_id: "personal-1".into(),
+            label: "Payments".into(),
+            task: "work".into(),
+            status: "running".into(),
+            updated_at_ms: 1,
+            role: Some("project".into()),
+            project_id: Some("proj-1".into()),
+            ..Default::default()
+        });
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+        let binding = SubagentBinding {
+            parent_session_id: "personal-1".into(),
+            label: "Payments".into(),
+            child_id: "lead-1".into(),
+            workers: ctx.workers.clone(),
+            updates: ctx.updates.clone(),
+            store: ctx.subagents.clone(),
+            ctx: ctx.clone(),
+        };
+        let mut state = WorkerState::new(
+            "lead-1".into(),
+            ctx.updates.clone(),
+            Some(binding),
+            ctx.clone(),
+        );
+        state.last_assistant = "Integrated the migration.".into();
+        // Even a ParentMessage run reports: a Project Lead always closes its
+        // turn with a result to Personal.
+        state.run_trigger = RunTrigger::ParentMessage;
+        state.handle_event(json!({"type": "agent_settled"}));
+        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
+            panic!("expected the project lead to report to Personal");
+        };
+        assert!(content.contains("[subagent \"Payments\" done]"), "{content}");
+        let project = ctx.projects.get("proj-1").unwrap();
+        assert_eq!(project.status, projects::STATUS_DONE);
+        assert_eq!(project.last_summary, "Integrated the migration.");
+    }
+
+    #[test]
+    fn an_explicit_result_report_is_not_repeated_at_settle() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagent_test_context(directory.path());
+        ctx.subagents.put(subagents::SubagentRecord {
+            session_id: "lead-1".into(),
+            parent_session_id: "personal-1".into(),
+            label: "Payments".into(),
+            status: "running".into(),
+            updated_at_ms: 1,
+            role: Some("project".into()),
+            ..Default::default()
+        });
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+        let binding = SubagentBinding {
+            parent_session_id: "personal-1".into(),
+            label: "Payments".into(),
+            child_id: "lead-1".into(),
+            workers: ctx.workers.clone(),
+            updates: ctx.updates.clone(),
+            store: ctx.subagents.clone(),
+            ctx: ctx.clone(),
+        };
+        let mut state = WorkerState::new(
+            "lead-1".into(),
+            ctx.updates.clone(),
+            Some(binding),
+            ctx.clone(),
+        );
+        state.turn_started_at_ms = subagents::now_ms() - 5;
+        subagents::handle_rpc(
+            &ctx,
+            "lead-1",
+            "report",
+            &json!({"kind": "result", "message": "explicit result"}),
+        )
+        .unwrap();
+        let first = personal_rx.try_recv().unwrap();
+        let PiSessionCommand::Inject { content, .. } = first else {
+            panic!("expected the explicit report");
+        };
+        assert!(content.contains("explicit result"), "{content}");
+        state.handle_event(json!({"type": "agent_settled"}));
+        assert!(
+            personal_rx.try_recv().is_err(),
+            "the same turn must not be reported twice"
+        );
+    }
+
+    #[test]
+    fn a_personal_settle_reminds_once_about_open_questions() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagent_test_context(directory.path());
+        projects::save_personal_at(
+            &ctx.personal_dir,
+            &projects::PersonalRecord {
+                session_id: "personal-1".into(),
+                cwd: directory.path().to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let record = ctx.questions.record_question(
+            "proj-1",
+            "lead-1",
+            "Which token format?",
+            "",
+            vec![],
+            "",
+            true,
+            subagents::now_ms(),
+        );
+        let (personal_tx, personal_rx) = channel();
+        lock_workers(&ctx.workers).insert("personal-1".into(), personal_tx);
+        let mut state = WorkerState::new(
+            "personal-1".into(),
+            ctx.updates.clone(),
+            None,
+            ctx.clone(),
+        );
+        state.handle_event(json!({"type": "agent_settled"}));
+        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
+            panic!("expected one reminder notice");
+        };
+        assert!(content.contains(&record.question_id), "{content}");
+        assert!(content.contains("Which token format?"), "{content}");
+        // The same question is never reminded twice.
+        state.handle_event(json!({"type": "agent_settled"}));
+        assert!(personal_rx.try_recv().is_err());
+        // Answering closes it; nothing is reminded afterwards.
+        ctx.questions
+            .answer(&record.question_id, "B", "personal", None, subagents::now_ms())
+            .unwrap();
+        ctx.questions.close(&record.question_id, subagents::now_ms());
+        assert!(ctx.questions.take_unreminded().is_empty());
     }
 
     #[test]

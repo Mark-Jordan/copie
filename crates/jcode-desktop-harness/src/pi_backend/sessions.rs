@@ -60,17 +60,28 @@ impl SessionMeta {
             .map(truncate_title)
     }
 
+    /// What a session looks like in the catalog. Ownership, role and project
+    /// come from Bridge metadata when present; the transcript header is the
+    /// fallback for sessions created before the registry existed.
     pub fn info(&self, status: &str) -> SessionInfo {
-        let record = self
-            .parent_session_id
-            .as_ref()
-            .and_then(|_| super::subagents::meta_for(&self.id));
+        let record = super::subagents::meta_for(&self.id);
+        let project = super::subagents::project_for_session(&self.id);
+        self.info_with(status, record.as_ref(), project.as_ref())
+    }
+
+    /// The same metadata with explicit records, so tests do not read the
+    /// machine's real state directory.
+    pub fn info_with(
+        &self,
+        status: &str,
+        record: Option<&super::subagents::SubagentRecord>,
+        project: Option<&super::projects::ProjectRecord>,
+    ) -> SessionInfo {
         let agent_label = record
-            .as_ref()
             .map(|record| record.label.clone())
             .filter(|label| !label.trim().is_empty())
             .or_else(|| self.name.clone());
-        let swarm_status = record.as_ref().map(|record| {
+        let swarm_status = record.map(|record| {
             match record.status.as_str() {
                 "running" => "running",
                 "done" => "done",
@@ -81,11 +92,31 @@ impl SessionMeta {
             }
             .to_string()
         });
+        // The Bridge's record is authoritative for ownership; a forked header
+        // is only the fallback.
+        let parent_session_id = record
+            .map(|record| record.parent_session_id.clone())
+            .filter(|parent| !parent.trim().is_empty())
+            .or_else(|| self.parent_session_id.clone());
+        let personal = super::subagents::is_personal_session(&self.id);
+        let role = if personal {
+            Some("personal".to_string())
+        } else {
+            record
+                .and_then(|record| record.role.clone())
+                .or_else(|| record.map(|_| "worker".to_string()))
+        };
+        let project_id = record
+            .and_then(|record| record.project_id.clone())
+            .or_else(|| project.map(|project| project.project_id.clone()));
+        let worker_function = record.and_then(|record| record.worker_function.clone()).or_else(|| {
+            (role.as_deref() == Some("worker")).then(|| "general".to_string())
+        });
         SessionInfo {
             user_connected: false,
             edit_stats: None,
             session_id: self.id.clone(),
-            parent_session_id: self.parent_session_id.clone(),
+            parent_session_id,
             agent_label,
             swarm_status,
             working_dir: self.cwd.clone(),
@@ -98,6 +129,10 @@ impl SessionMeta {
             last_active_at_ms: Some(self.updated_at_ms),
             archived: false,
             archived_at_ms: None,
+            role,
+            project_id,
+            project_origin: project.map(|project| project.origin.clone()),
+            worker_function,
         }
     }
 }

@@ -310,6 +310,16 @@ pub(super) fn meta_for(id: &str) -> Option<SubagentRecord> {
     read_meta_from(&metadata_dir(), id)
 }
 
+/// The project whose Project Lead session is `session_id`, if any.
+pub(super) fn project_for_session(session_id: &str) -> Option<projects::ProjectRecord> {
+    projects::ProjectStore::default().find_by_agent_session(session_id)
+}
+
+/// Whether this session id is the registered Personal Agent session.
+pub(super) fn is_personal_session(session_id: &str) -> bool {
+    projects::load_personal().is_some_and(|record| record.session_id == session_id)
+}
+
 pub(super) fn all_records() -> Vec<SubagentRecord> {
     all_records_from(&metadata_dir())
 }
@@ -1442,7 +1452,7 @@ fn respond_json(stream: &mut TcpStream, status: u16, payload: Value) {
     let _ = stream.flush();
 }
 
-fn handle_rpc(
+pub(super) fn handle_rpc(
     ctx: &BridgeContext,
     caller_session_id: &str,
     method: &str,
@@ -1481,6 +1491,12 @@ fn handle_rpc(
         }
         "cross_project_grants" => cross_project_grants(ctx, caller_session_id, params),
         "cross_project_revoke" => cross_project_revoke(ctx, caller_session_id, params),
+        // Memory tools: the caller identity comes from the Bridge's session
+        // records, never from the tool parameters.
+        "memory_search" | "memory_save" | "memory_update" | "memory_forget"
+        | "memory_read" => memory_rpc(ctx, caller_session_id, method, params),
+        "memory_candidates" | "memory_promote" | "memory_reject" | "memory_feedback"
+        | "memory_demote" => memory_promotion_rpc(ctx, caller_session_id, method, params),
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
             if caller.role != "personal" {
@@ -2025,11 +2041,29 @@ fn send_to_child(
         .ok_or_else(|| "session_id is required".to_string())?;
     let message =
         param_string(params, "message").ok_or_else(|| "message is required".to_string())?;
-    require_child_of(ctx, &child_id, &parent_id)?;
+    let record = require_child_of(ctx, &child_id, &parent_id)?;
     let mode = match param_string(params, "mode").as_deref() {
         Some("followUp" | "followup" | "follow_up") => InjectMode::FollowUp,
         Some("steer") | None => InjectMode::Steer,
-        Some(other) => return Err(format!("unknown delivery mode: {other}")),
+        Some(other) => return Err(format!("E_LIMIT: unknown delivery mode {other}")),
+    };
+    // A new task may carry a rendered task segment; the static system prompt is
+    // never rebuilt for the same session.
+    let segment = match params.get("task_brief").filter(|value| value.is_object()) {
+        Some(brief) => {
+            let function = param_string(params, "worker_function")
+                .or_else(|| record.worker_function.clone())
+                .unwrap_or_else(|| "general".to_string());
+            if prompts::WorkerFunction::parse(&function).is_none() {
+                return Err(format!("E_LIMIT: unknown worker_function {function}"));
+            }
+            Some(render_worker_brief(&function, brief)?)
+        }
+        None => None,
+    };
+    let message = match segment {
+        Some(segment) => format!("{segment}\n\n{message}"),
+        None => message,
     };
     let content = format!("[Message from parent session]\n{message}");
     inject_to_worker(ctx, &child_id, content, mode, true)?;
@@ -2173,7 +2207,7 @@ fn report_to_parent(
                 target.insert(key.clone(), value.clone());
             }
         }
-        messages::audit_test_integrity_in(&ctx.audit_dir, &entry);
+        memory::audit_test_integrity_at(&ctx.audit_dir, &entry);
     };
     // A code-writing worker's result must carry real test evidence and a
     // no-gaming declaration; rejections are audited.
@@ -2327,6 +2361,51 @@ fn require_personal(caller: &Caller, method: &str) -> Result<(), String> {
             "E_ROLE_TOOL_DENIED: {method} is only available to the Personal Agent"
         ))
     }
+}
+
+/// The memory caller bound by the Bridge for this session.
+fn memory_caller(ctx: &BridgeContext, session_id: &str) -> Result<memory::Caller, String> {
+    let caller = resolve_caller(ctx, session_id);
+    if !matches!(caller.role.as_str(), "personal" | "project" | "worker") {
+        return Err("E_SCOPE_DENIED: memory tools require an agent role".into());
+    }
+    Ok(memory::Caller {
+        role: caller.role,
+        session_id: caller.session_id,
+        project_id: caller.project_id,
+        root: caller.root,
+    })
+}
+
+fn memory_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = memory_caller(ctx, caller_session_id)?;
+    match method {
+        "memory_search" => memory::search(&caller, params),
+        "memory_save" => memory::save(&caller, params),
+        "memory_update" => memory::update(&caller, params),
+        "memory_forget" => memory::forget(&caller, params),
+        "memory_read" => memory::read(&caller, params),
+        other => Err(format!("E_LIMIT: unknown memory method {other}")),
+    }
+}
+
+fn memory_promotion_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = memory_caller(ctx, caller_session_id)?;
+    let mut args = params.clone();
+    if let Some(object) = args.as_object_mut() {
+        object.insert("action".into(), json!(method));
+    }
+    memory::promote_candidates(&caller, &args)
 }
 
 /// Where new projects are created: the Personal Agent's current directory.

@@ -24,6 +24,10 @@ fn info(id: &str) -> SessionInfo {
     SessionInfo {
         user_connected: false,
         session_id: id.into(),
+        role: None,
+        project_id: None,
+        project_origin: None,
+        worker_function: None,
         working_dir: Some("/remote/project".into()),
         title: Some("Remote test".into()),
         status: "idle".into(),

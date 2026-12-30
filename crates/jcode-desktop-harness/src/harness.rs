@@ -1929,6 +1929,10 @@ pub fn merge_persisted_sessions(
             SessionInfo {
                 user_connected: false,
                 session_id: id,
+                role: None,
+                project_id: None,
+                project_origin: None,
+                worker_function: None,
                 working_dir: record.working_dir,
                 title,
                 status,
@@ -3760,6 +3764,10 @@ mod tests {
         SessionInfo {
             user_connected: false,
             session_id: id.into(),
+            role: None,
+            project_id: None,
+            project_origin: None,
+            worker_function: None,
             working_dir: None,
             title: None,
             status: "idle".into(),

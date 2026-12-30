@@ -1417,6 +1417,10 @@ impl Workspace {
             let session = jcode_sdk::SessionInfo {
                 user_connected: false,
                 session_id: "screenshot-fixture".into(),
+                role: None,
+                project_id: None,
+                project_origin: None,
+                worker_function: None,
                 // Keep this longer than the sidebar to exercise single-line ellipsis.
                 title: Some("Review markdown rendering with a very long session title".into()),
                 working_dir: Some("/workspace/example".into()),
@@ -1595,6 +1599,10 @@ impl Workspace {
             jcode_sdk::SessionInfo {
                 user_connected: false,
                 session_id: Panel::STARTUP_SESSION_ID.into(),
+                role: None,
+                project_id: None,
+                project_origin: None,
+                worker_function: None,
                 title: Some(self.remotes.default_host.as_ref().map_or_else(
                     || crate::i18n::tr("New session").into(),
                     |host| crate::i18n::tr_fmt("Connecting to {}", &[host]),
@@ -2330,6 +2338,10 @@ impl Workspace {
                 sessions.push(jcode_sdk::SessionInfo {
                     user_connected: false,
                     session_id: panel.session_id.clone(),
+                    role: None,
+                    project_id: None,
+                    project_origin: None,
+                    worker_function: None,
                     working_dir: panel.working_dir.clone(),
                     title: Some(panel.title.to_string()),
                     status: "active".into(),
@@ -3001,6 +3013,10 @@ impl Workspace {
             .unwrap_or_else(|| jcode_sdk::SessionInfo {
                 user_connected: false,
                 session_id: unfinished.session_id,
+                role: None,
+                project_id: None,
+                project_origin: None,
+                worker_function: None,
                 working_dir: unfinished.working_dir,
                 title: Some(unfinished.title),
                 status: "idle".into(),
@@ -6207,6 +6223,10 @@ impl Workspace {
                 catalog.push(jcode_sdk::SessionInfo {
                     user_connected: false,
                     session_id: panel.session_id.clone(),
+                    role: None,
+                    project_id: None,
+                    project_origin: None,
+                    worker_function: None,
                     working_dir: panel.working_dir.clone(),
                     title: Some(panel.title.to_string()),
                     status: "active".into(),
@@ -11360,6 +11380,10 @@ mod tests {
         jcode_sdk::SessionInfo {
             user_connected: false,
             session_id: id.into(),
+            role: None,
+            project_id: None,
+            project_origin: None,
+            worker_function: None,
             working_dir: None,
             title: title.map(str::to_owned),
             status: "idle".into(),

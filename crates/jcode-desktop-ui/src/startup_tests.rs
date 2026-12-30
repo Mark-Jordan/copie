@@ -5,6 +5,10 @@ fn created(id: &str) -> jcode_sdk::SessionInfo {
     jcode_sdk::SessionInfo {
         user_connected: false,
         session_id: id.into(),
+        role: None,
+        project_id: None,
+        project_origin: None,
+        worker_function: None,
         title: None,
         working_dir: Some("/workspace".into()),
         status: "idle".into(),

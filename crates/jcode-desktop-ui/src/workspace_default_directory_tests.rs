@@ -617,6 +617,10 @@ fn directory_session(id: &str, directory: &Path) -> jcode_sdk::SessionInfo {
     jcode_sdk::SessionInfo {
         user_connected: false,
         session_id: id.into(),
+        role: None,
+        project_id: None,
+        project_origin: None,
+        worker_function: None,
         working_dir: Some(directory.to_string_lossy().into_owned()),
         title: None,
         status: "idle".into(),

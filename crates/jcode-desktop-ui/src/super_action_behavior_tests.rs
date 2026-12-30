@@ -543,6 +543,10 @@ fn super_shift_slash_creates_correlated_help_and_records_its_prompt(cx: &mut gpu
                     session: jcode_sdk::SessionInfo {
                         user_connected: false,
                         session_id: session_id.clone(),
+                        role: None,
+                        project_id: None,
+                        project_origin: None,
+                        worker_function: None,
                         title: Some("Help".into()),
                         working_dir: default_working_dir(),
                         status: "idle".into(),
