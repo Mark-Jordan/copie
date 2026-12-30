@@ -3165,6 +3165,14 @@ impl Panel {
                         *cache_creation_input,
                     ));
             }
+            // Usage from the previous request no longer describes the prompt
+            // once compaction has run; the daemon's post-compaction estimate
+            // is the only figure available until the next request reports.
+            ApiEvent::Compaction { post_tokens, .. } => {
+                if let Some(post_tokens) = post_tokens {
+                    self.context_tokens = Some(*post_tokens);
+                }
+            }
             ApiEvent::KvCacheMiss { .. } => {
                 if let Some(notice) = cache_miss::CacheMissNotice::from_event(event) {
                     // Keep the notice in order: settle text streamed so far.

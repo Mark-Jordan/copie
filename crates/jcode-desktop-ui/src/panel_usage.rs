@@ -510,6 +510,18 @@ mod tests {
                     );
                     assert_eq!(panel.context_tokens, Some(expected));
                 }
+                // Compaction replaces the stale pre-compaction figure at once,
+                // without waiting for the next request's usage report.
+                panel.apply(
+                    &ApiEvent::Compaction {
+                        session_id: "usage-session".into(),
+                        trigger: "background".into(),
+                        pre_tokens: Some(95_000),
+                        post_tokens: Some(12_000),
+                    },
+                    cx,
+                );
+                assert_eq!(panel.context_tokens, Some(12_000));
             });
             workspace
         });

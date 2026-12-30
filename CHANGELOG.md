@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- The context ring in the composer now drops to the compacted size as soon as compaction is applied, instead of staying red until the next reply reports usage.
 - Settings now has a **Terminal** section that picks the shell new terminal panels start: Auto (the default), PowerShell, Git Bash or Command Prompt, plus a custom executable path through `[terminal] shell` in `config.toml`. Auto starts Git Bash when it is installed and PowerShell otherwise, an unavailable choice falls back to Auto instead of leaving the terminal broken, and the row names the shell the next terminal will use.
 - The highlighted session row in the sidebar no longer blinks. Its raised sheet is now painted inside the sidebar's own retained subtree, so a workspace repaint that reuses the sidebar no longer clears the measured tab bounds before they are drawn again.
 - Edits and file writes made by pi's `edit` and `write` tools now show up as a diff on the tool card and in the Review panel. pi sends `path` with `oldText`/`newText` edits, and the diff parser now understands both that shape and the original `file_path`/`old_string`/`new_string` one, so changed files appear with their +/- lines instead of a plain tool row.
