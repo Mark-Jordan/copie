@@ -174,50 +174,45 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
             } => {
                 let command = PiSessionCommand::Send {
                     client_id: client_id.clone(),
-                    content: content.clone(),
-                    images: images.clone(),
+                    content,
+                    images,
                 };
-                if !route(&workers, &session_id, command) {
-                    let _ = updates.send(Update::SendFailed {
-                        session_id,
-                        client_id,
-                        reason: tr("session is not connected").into(),
-                    });
-                }
+                dispatch_or_resume(
+                    context.clone(),
+                    session_id,
+                    command,
+                    DispatchFailure::Send { client_id },
+                );
             }
             Command::Cancel { session_id } => {
                 route(&workers, &session_id, PiSessionCommand::Cancel);
             }
             Command::SetModel { session_id, model } => {
-                if !route(&workers, &session_id, PiSessionCommand::SetModel(model)) {
-                    let _ = updates.send(Update::CommandFailed {
-                        session_id,
-                        reason: tr("session is not connected").into(),
-                    });
-                }
+                dispatch_or_resume(
+                    context.clone(),
+                    session_id,
+                    PiSessionCommand::SetModel(model),
+                    DispatchFailure::Command,
+                );
             }
             Command::SessionOperation {
                 session_id,
                 operation,
             } => {
-                if !route(
-                    &workers,
-                    &session_id,
+                dispatch_or_resume(
+                    context.clone(),
+                    session_id,
                     PiSessionCommand::Operation(operation),
-                ) {
-                    let _ = updates.send(Update::CommandFailed {
-                        session_id,
-                        reason: tr("session is not connected").into(),
-                    });
-                }
+                    DispatchFailure::Command,
+                );
             }
             Command::Fork { session_id } => {
-                if !route(&workers, &session_id, PiSessionCommand::Fork) {
-                    let _ = updates.send(Update::CommandFailed {
-                        session_id,
-                        reason: tr("session is not connected").into(),
-                    });
-                }
+                dispatch_or_resume(
+                    context.clone(),
+                    session_id,
+                    PiSessionCommand::Fork,
+                    DispatchFailure::Command,
+                );
             }
             Command::SetSessionSaved { session_id, saved } => {
                 // pi has no bookmark concept; acknowledge so the sidebar settles.
@@ -234,12 +229,12 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 });
             }
             Command::RefreshRuntime { session_id } => {
-                if !route(&workers, &session_id, PiSessionCommand::RefreshRuntime) {
-                    let _ = updates.send(Update::CommandFailed {
-                        session_id,
-                        reason: tr("session is not connected").into(),
-                    });
-                }
+                dispatch_or_resume(
+                    context.clone(),
+                    session_id,
+                    PiSessionCommand::RefreshRuntime,
+                    DispatchFailure::Command,
+                );
             }
             Command::AuthChanged { .. } => {}
             Command::BackgroundTool { .. } => {}
@@ -271,15 +266,109 @@ fn lock_workers(workers: &SharedWorkers) -> std::sync::MutexGuard<'_, HashMap<St
 }
 
 fn route(workers: &SharedWorkers, session_id: &str, command: PiSessionCommand) -> bool {
+    route_command(workers, session_id, command).is_ok()
+}
+
+/// Hand a command to the session worker, or give it back when no live worker
+/// owns the session (its idle worker was reaped, or its pi process died).
+fn route_command(
+    workers: &SharedWorkers,
+    session_id: &str,
+    command: PiSessionCommand,
+) -> Result<(), PiSessionCommand> {
     let mut map = lock_workers(workers);
     let Some(worker) = map.get(session_id) else {
-        return false;
+        return Err(command);
     };
-    if worker.send(command).is_ok() {
-        true
-    } else {
-        map.remove(session_id);
-        false
+    match worker.send(command) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            map.remove(session_id);
+            Err(error.0)
+        }
+    }
+}
+
+enum DispatchFailure {
+    Send { client_id: Option<String> },
+    Command,
+}
+
+enum ResumeRouteError {
+    Missing,
+    Failed(String),
+}
+
+/// Route a command to its worker, resuming the session first when the worker
+/// is gone. Idle workers are reaped after 30 minutes, so a message sent later
+/// must reattach the session instead of failing as disconnected.
+fn dispatch_or_resume(
+    context: BridgeContext,
+    session_id: String,
+    command: PiSessionCommand,
+    failure: DispatchFailure,
+) {
+    let Err(command) = route_command(&context.workers, &session_id, command) else {
+        return;
+    };
+    let updates = context.updates.clone();
+    let _ = std::thread::Builder::new()
+        .name("pi-resume-dispatch".into())
+        .spawn(move || match resume_and_route(&context, &session_id, command) {
+            Ok(()) => {}
+            Err(ResumeRouteError::Missing) if matches!(failure, DispatchFailure::Send { .. }) => {
+                let _ = updates.send(Update::SessionMissing {
+                    session_id,
+                    reason: tr("session file not found").into(),
+                });
+            }
+            Err(error) => {
+                let reason = match error {
+                    ResumeRouteError::Missing => tr("session file not found").into(),
+                    ResumeRouteError::Failed(reason) => reason,
+                };
+                let _ = match failure {
+                    DispatchFailure::Send { client_id } => updates.send(Update::SendFailed {
+                        session_id,
+                        client_id,
+                        reason,
+                    }),
+                    DispatchFailure::Command => updates.send(Update::CommandFailed {
+                        session_id,
+                        reason,
+                    }),
+                };
+            }
+        });
+}
+
+fn resume_and_route(
+    context: &BridgeContext,
+    session_id: &str,
+    command: PiSessionCommand,
+) -> Result<(), ResumeRouteError> {
+    if sessions::find_session(session_id).is_none() {
+        return Err(ResumeRouteError::Missing);
+    }
+    subagents::start_resume(context, session_id).map_err(ResumeRouteError::Failed)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut command = command;
+    loop {
+        match route_command(&context.workers, session_id, command) {
+            Ok(()) => return Ok(()),
+            Err(returned) => {
+                command = returned;
+                if Instant::now() >= deadline {
+                    return Err(ResumeRouteError::Failed(
+                        tr("session is not connected").into(),
+                    ));
+                }
+                if !lock_workers(&context.workers).contains_key(session_id) {
+                    let _ = subagents::start_resume(context, session_id);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
     }
 }
 
@@ -1649,6 +1738,33 @@ mod tests {
             t0 + Duration::from_secs(60)
                 + WORKER_INACTIVITY_TIMEOUT
                 + WORKER_HEARTBEAT_INTERVAL
+        ));
+    }
+
+    #[test]
+    fn route_command_returns_command_when_worker_is_missing_or_closed() {
+        let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
+        assert!(matches!(
+            route_command(&workers, "missing", PiSessionCommand::Cancel),
+            Err(PiSessionCommand::Cancel)
+        ));
+        let (tx, rx) = channel();
+        lock_workers(&workers).insert("closed".into(), tx);
+        drop(rx);
+        assert!(matches!(
+            route_command(&workers, "closed", PiSessionCommand::Cancel),
+            Err(PiSessionCommand::Cancel)
+        ));
+        assert!(!lock_workers(&workers).contains_key("closed"));
+    }
+
+    #[test]
+    fn resume_and_route_reports_missing_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagent_test_context(directory.path());
+        assert!(matches!(
+            resume_and_route(&ctx, "no-such-session-id", PiSessionCommand::Cancel),
+            Err(ResumeRouteError::Missing)
         ));
     }
 

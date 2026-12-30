@@ -847,6 +847,10 @@ fn session_diagnostics(updates: &[Update], session_id: &str) -> String {
                 session_id: id,
                 reason,
             } if id == session_id => lines.push(format!("session_lost={reason:?}")),
+            Update::SessionMissing {
+                session_id: id,
+                reason,
+            } if id == session_id => lines.push(format!("session_missing={reason:?}")),
             _ => {}
         }
     }
@@ -2439,6 +2443,62 @@ fn scenario_skills_reload() -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Scenario: an idle worker reaped after the timeout reattaches on send
+// ---------------------------------------------------------------------------
+
+fn scenario_idle_worker_resumes_on_send() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        if request.last_role() == "user" && request.last_text().contains("E2E_IDLE_BEFORE") {
+            return MockReply::Text("IDLE_BEFORE_DONE".into());
+        }
+        if request.last_role() == "user" && request.last_text().contains("E2E_IDLE_RESUME") {
+            return MockReply::Text("IDLE_RESUME_DONE".into());
+        }
+        MockReply::Text("FALLBACK_IDLE".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let _timeout_guard = EnvGuard::set(&[("PI_GUI_WORKER_INACTIVITY_MS", "2000".into())]);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &session, &parent_session_prompt("E2E_IDLE_BEFORE"));
+    if !wait_update_text(
+        &bridge,
+        &mut updates,
+        "IDLE_BEFORE_DONE",
+        Duration::from_secs(30),
+    ) {
+        return Err("initial turn did not finish".into());
+    }
+    std::thread::sleep(Duration::from_millis(4000));
+    updates.clear();
+    send_prompt(&bridge, &session, &parent_session_prompt("E2E_IDLE_RESUME"));
+    if wait_updates(&bridge, &mut updates, Duration::from_secs(30), |updates| {
+        updates
+            .iter()
+            .any(|update| matches!(update, Update::SendFailed { .. }))
+    }) {
+        return Err(format!(
+            "send after the idle reap failed as disconnected: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+    if !wait_update_text(
+        &bridge,
+        &mut updates,
+        "IDLE_RESUME_DONE",
+        Duration::from_secs(30),
+    ) {
+        return Err(format!(
+            "idle worker did not resume and answer: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a local pi install; spawns real pi parent and child sessions against a local mock provider"]
 fn live_subagent_safety_e2e() {
@@ -2459,6 +2519,7 @@ fn live_subagent_safety_e2e() {
         ("skills_toggle_reload", scenario_skills_reload),
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),
+        ("idle_worker_resumes_on_send", scenario_idle_worker_resumes_on_send),
     ];
     let mut failures = Vec::new();
     let filter = std::env::var("PI_GUI_E2E_SCENARIO").ok();
