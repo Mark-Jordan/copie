@@ -555,19 +555,16 @@ struct ScenarioEnv {
     _temp: tempfile::TempDir,
     workdir: PathBuf,
     state_home: PathBuf,
-    _agent_dir: PathBuf,
-    _sessions_dir: PathBuf,
+    agent_dir: PathBuf,
     _guard: EnvGuard,
 }
 
 fn scenario_env(port: u16, subagents_enabled: bool, swarm_enabled: bool) -> ScenarioEnv {
     let temp = tempfile::tempdir().expect("tempdir");
     let agent_dir = temp.path().join("agent");
-    let sessions_dir = temp.path().join("sessions");
     let state_home = temp.path().join("state");
     let workdir = temp.path().join("work");
     std::fs::create_dir_all(&agent_dir).unwrap();
-    std::fs::create_dir_all(&sessions_dir).unwrap();
     std::fs::create_dir_all(&state_home).unwrap();
     std::fs::create_dir_all(&workdir).unwrap();
     let models = json!({
@@ -607,12 +604,8 @@ fn scenario_env(port: u16, subagents_enabled: bool, swarm_enabled: bool) -> Scen
     .unwrap();
     let guard = EnvGuard::set(&[
         (
-            "PI_CODING_AGENT_DIR",
+            "PI_GUI_AGENT_DIR",
             agent_dir.to_string_lossy().into_owned(),
-        ),
-        (
-            "PI_CODING_AGENT_SESSION_DIR",
-            sessions_dir.to_string_lossy().into_owned(),
         ),
         ("XDG_STATE_HOME", state_home.to_string_lossy().into_owned()),
         ("PI_GUI_CONFIG", config.to_string_lossy().into_owned()),
@@ -622,8 +615,7 @@ fn scenario_env(port: u16, subagents_enabled: bool, swarm_enabled: bool) -> Scen
         _temp: temp,
         workdir,
         state_home,
-        _agent_dir: agent_dir,
-        _sessions_dir: sessions_dir,
+        agent_dir,
         _guard: guard,
     }
 }
@@ -695,6 +687,22 @@ fn send_prompt(bridge: &Bridge, session_id: &str, content: &str) {
         content: content.to_string(),
         images: Vec::new(),
     });
+}
+
+fn jsonl_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(jsonl_files(&path));
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+            files.push(path);
+        }
+    }
+    files
 }
 
 fn peer_messages(updates: &[Update], session_id: &str) -> Vec<String> {
@@ -947,6 +955,16 @@ fn scenario_main_chain() -> Result<(), String> {
         return Err(format!(
             "parent did not receive the automatic final report: {}",
             session_diagnostics(&updates, &parent)
+        ));
+    }
+    let stored = jsonl_files(&env.agent_dir.join("sessions"));
+    if !stored.iter().any(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.contains(&parent))
+    }) {
+        return Err(format!(
+            "parent session {parent} was not stored under the desktop agent dir: {stored:?}"
         ));
     }
     let requests = server.requests();

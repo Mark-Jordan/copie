@@ -918,6 +918,21 @@ pub(super) fn base_options(
     session_token: &str,
 ) -> PiSpawnOptions {
     let mut options = PiSpawnOptions::default();
+    // pi must read and write only pi-gui's own agent directory, never the
+    // stock `~/.pi/agent`. Setting the variables also overrides any inherited
+    // values from the shell that launched the desktop.
+    options.env.push((
+        "PI_CODING_AGENT_DIR".into(),
+        jcode_desktop_model::providers::agent_dir()
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    options.env.push((
+        "PI_CODING_AGENT_SESSION_DIR".into(),
+        super::sessions::sessions_dir()
+            .to_string_lossy()
+            .into_owned(),
+    ));
     match ensure_extension() {
         Ok(path) => options.extension = Some(path),
         Err(error) => eprintln!("pi-gui: {error}"),
@@ -1932,6 +1947,29 @@ mod tests {
             swarm_id: None,
             task_id: None,
         }
+    }
+
+    #[test]
+    fn spawn_options_pin_the_desktop_agent_and_session_dirs() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        let options = base_options(&ctx, None, "token");
+        let value = |key: &str| {
+            options
+                .env
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        let agent_dir = jcode_desktop_model::providers::agent_dir();
+        assert_eq!(
+            value("PI_CODING_AGENT_DIR"),
+            Some(agent_dir.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            value("PI_CODING_AGENT_SESSION_DIR"),
+            Some(agent_dir.join("sessions").to_string_lossy().into_owned())
+        );
     }
 
     #[test]

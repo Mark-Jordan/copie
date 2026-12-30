@@ -97,6 +97,7 @@ pub(crate) fn spawn(requested: Option<String>) -> Bridge {
 
 fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Option<String>) {
     let _ = updates.send(Update::Status(tr("connecting to pi…").into()));
+    jcode_desktop_model::providers::ensure_agent_dir();
     subagents::reset_stale_running();
     let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
     let (control, listener) = match subagents::bind_control() {

@@ -22,24 +22,10 @@ const HEAD_WINDOW: u64 = 256 * 1024;
 const TAIL_WINDOW: u64 = 64 * 1024;
 const MAX_TITLE_CHARS: usize = 110;
 
-/// Resolve pi's agent directory, honoring `PI_CODING_AGENT_DIR`.
-pub fn agent_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    home_dir().join(".pi").join("agent")
-}
-
-/// Resolve pi's session storage, honoring `PI_CODING_AGENT_SESSION_DIR`.
+/// pi-gui's own session storage: `<desktop agent dir>/sessions`. The agent
+/// directory is the desktop's; pi's `~/.pi/agent` is never used.
 pub fn sessions_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
-        && !dir.is_empty()
-    {
-        return PathBuf::from(dir);
-    }
-    agent_dir().join("sessions")
+    jcode_desktop_model::providers::agent_dir().join("sessions")
 }
 
 pub fn home_dir() -> PathBuf {

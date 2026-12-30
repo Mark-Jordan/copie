@@ -153,6 +153,7 @@ pub(super) struct ProviderState {
 
 impl ProviderState {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self {
+        providers::ensure_agent_dir();
         Self::new_at(cx, &providers::agent_dir())
     }
 

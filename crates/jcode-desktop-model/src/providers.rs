@@ -1,10 +1,11 @@
-//! Pi provider and model settings stored in the user's Pi agent directory.
+//! Pi provider and model settings stored in pi-gui's own agent directory.
 //!
-//! The desktop edits the same files Pi itself reads: `models.json` defines
-//! custom providers and model overrides, `auth.json` stores API keys and OAuth
-//! credentials, and `pi-gui-providers.json` keeps the desktop's enable/disable
-//! choices. No secret is ever returned to the UI; views expose only whether a
-//! credential exists and where it came from.
+//! The desktop reads and writes the same file names Pi itself uses, but inside
+//! `<state-dir>/agent` so the stock pi CLI's files are never shared:
+//! `models.json` defines custom providers and model overrides, `auth.json`
+//! stores API keys and OAuth credentials, and `pi-gui-providers.json` keeps the
+//! desktop's enable/disable choices. No secret is ever returned to the UI;
+//! views expose only whether a credential exists and where it came from.
 
 use jcode_desktop_i18n::{tr, tr_fmt};
 use serde::{Deserialize, Serialize};
@@ -142,16 +143,125 @@ pub fn catalog_provider(id: &str) -> Option<&'static CatalogProvider> {
     catalog().iter().find(|provider| provider.id == id)
 }
 
-/// Resolve Pi's agent directory, honoring `PI_CODING_AGENT_DIR`.
+/// pi-gui's own pi agent directory (`<state-dir>/agent`), honoring
+/// `PI_GUI_AGENT_DIR` for isolated runs. The harness passes it to pi as
+/// `PI_CODING_AGENT_DIR` when spawning, so the stock `~/.pi/agent` is never
+/// read or written.
 pub fn agent_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PI_CODING_AGENT_DIR")
-        && !dir.is_empty()
-    {
+    agent_dir_from(
+        std::env::var_os("PI_GUI_AGENT_DIR"),
+        crate::platform_dirs::state_dir(),
+    )
+}
+
+fn agent_dir_from(
+    override_dir: Option<std::ffi::OsString>,
+    state_dir: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(dir) = override_dir.filter(|value| !value.is_empty()) {
         return PathBuf::from(dir);
     }
-    crate::platform_dirs::home_dir()
-        .map(|home| home.join(".pi").join("agent"))
-        .unwrap_or_else(|| PathBuf::from(".pi/agent"))
+    state_dir
+        .unwrap_or_else(|| PathBuf::from(".pi-gui"))
+        .join("agent")
+}
+
+/// The stock pi CLI agent directory, read only to seed pi-gui's own copy once.
+fn legacy_pi_agent_dir() -> Option<PathBuf> {
+    crate::platform_dirs::home_dir().map(|home| home.join(".pi").join("agent"))
+}
+
+const SEED_FILES: &[&str] = &[
+    "auth.json",
+    "models.json",
+    "settings.json",
+    "mcp.json",
+    "trust.json",
+    PREFERENCES_FILE,
+];
+
+/// Create pi-gui's agent directory, copying the stock pi config once when the
+/// directory does not exist yet. Sessions are never copied, and `sessionDir`
+/// is dropped from the copied settings so sessions cannot point back at pi's
+/// directory. Existing files are never overwritten.
+pub fn ensure_agent_dir() {
+    static DONE: Mutex<bool> = Mutex::new(false);
+    let mut done = DONE.lock().unwrap_or_else(|error| error.into_inner());
+    if *done {
+        return;
+    }
+    *done = true;
+    let target = agent_dir();
+    if let Some(legacy) = legacy_pi_agent_dir() {
+        seed_agent_dir(&target, &legacy);
+    }
+}
+
+fn seed_agent_dir(target: &Path, legacy: &Path) {
+    if target.exists() || !legacy.is_dir() || legacy == target {
+        return;
+    }
+    if fs::create_dir_all(target).is_err() {
+        return;
+    }
+    for name in SEED_FILES {
+        let source = legacy.join(name);
+        let destination = target.join(name);
+        if !source.is_file() || destination.exists() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&source) else {
+            continue;
+        };
+        if *name == "settings.json" {
+            let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            if let Some(object) = value.as_object_mut() {
+                object.remove("sessionDir");
+            }
+            let Ok(bytes) = serde_json::to_vec_pretty(&value) else {
+                continue;
+            };
+            write_seed_file(&destination, &bytes);
+        } else {
+            write_seed_file(&destination, &bytes);
+        }
+    }
+    copy_dir(&legacy.join("extensions"), &target.join("extensions"));
+}
+
+/// Write through a temporary sibling so an interrupted seed never leaves a
+/// half-written config file behind.
+fn write_seed_file(destination: &Path, bytes: &[u8]) {
+    let name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("seed");
+    let temporary = destination.with_file_name(format!("{name}.seed"));
+    if fs::write(&temporary, bytes).is_ok() {
+        let _ = fs::rename(&temporary, destination);
+    }
+}
+
+fn copy_dir(source: &Path, destination: &Path) {
+    if !source.is_dir() || fs::create_dir_all(destination).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(source) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir(&from, &to);
+        } else if !to.exists()
+            && let Ok(bytes) = fs::read(&from)
+        {
+            write_seed_file(&to, &bytes);
+        }
+    }
 }
 
 pub fn models_path_at(dir: &Path) -> PathBuf {
@@ -2366,6 +2476,88 @@ mod tests {
                 },
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn agent_dir_lives_under_desktop_state_unless_overridden() {
+        assert_eq!(
+            agent_dir_from(None, Some(PathBuf::from("/state/pi-gui"))),
+            PathBuf::from("/state/pi-gui").join("agent")
+        );
+        assert_eq!(
+            agent_dir_from(Some("".into()), Some(PathBuf::from("/state/pi-gui"))),
+            PathBuf::from("/state/pi-gui").join("agent")
+        );
+        assert_eq!(
+            agent_dir_from(Some("/custom/agent".into()), Some(PathBuf::from("/state"))),
+            PathBuf::from("/custom/agent")
+        );
+        assert_eq!(
+            agent_dir_from(None, None),
+            PathBuf::from(".pi-gui").join("agent")
+        );
+    }
+
+    #[test]
+    fn seeding_copies_pi_config_once_without_sessions_or_session_dir() {
+        let root = temp_dir();
+        let legacy = root.path().join("legacy");
+        let target = root.path().join("agent");
+        fs::create_dir_all(legacy.join("extensions")).unwrap();
+        fs::create_dir_all(legacy.join("sessions")).unwrap();
+        fs::write(legacy.join("models.json"), r#"{"providers":{}}"#).unwrap();
+        fs::write(
+            legacy.join("auth.json"),
+            r#"{"openai":{"type":"api_key","key":"k"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            legacy.join("settings.json"),
+            r#"{"defaultProvider":"magpie","sessionDir":"/legacy/sessions"}"#,
+        )
+        .unwrap();
+        fs::write(legacy.join("extensions").join("probe.js"), "// ext").unwrap();
+        fs::write(legacy.join("sessions").join("old.jsonl"), "{}\n").unwrap();
+        fs::write(
+            legacy.join("pi-gui-providers.json"),
+            r#"{"providers":{}}"#,
+        )
+        .unwrap();
+
+        seed_agent_dir(&target, &legacy);
+
+        assert!(target.join("models.json").is_file());
+        assert!(target.join("auth.json").is_file());
+        assert!(target.join("pi-gui-providers.json").is_file());
+        assert!(target.join("extensions").join("probe.js").is_file());
+        assert!(!target.join("sessions").exists());
+        let settings: Value =
+            serde_json::from_str(&fs::read_to_string(target.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(settings["defaultProvider"], "magpie");
+        assert!(settings.get("sessionDir").is_none());
+
+        // An existing desktop directory is never re-seeded or overwritten.
+        fs::write(
+            legacy.join("models.json"),
+            r#"{"providers":{"changed":{}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            target.join("settings.json"),
+            r#"{"defaultProvider":"desktop"}"#,
+        )
+        .unwrap();
+        seed_agent_dir(&target, &legacy);
+        assert_eq!(
+            fs::read_to_string(target.join("models.json")).unwrap(),
+            r#"{"providers":{}}"#
+        );
+        assert!(
+            fs::read_to_string(target.join("settings.json"))
+                .unwrap()
+                .contains("desktop")
         );
     }
 }
