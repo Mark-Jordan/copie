@@ -2,7 +2,8 @@
 
 ### Unreleased
 
-- Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle` and the jiti loader instead of the whole 153 MB npm package.
+- Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle`, the jiti loader and the 2.2 MB photon-node image resizer instead of the whole 153 MB npm package.
+- Release builds are smaller: the desktop binary is linked with thin LTO, one codegen unit per crate and stripped symbols (no panic-abort), and packages are compressed with deflate level 9 and `gzip -9`.
 
 ### Jcode Desktop 0.9.1
 
