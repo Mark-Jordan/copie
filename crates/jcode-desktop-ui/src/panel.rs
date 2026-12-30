@@ -518,6 +518,18 @@ pub struct Panel {
     pending_save_requests: usize,
     /// Latest provider-reported prompt occupancy, with cache accounting normalized.
     context_tokens: Option<u64>,
+    /// Session-only context window override; `None` follows the model.
+    context_window_override: Option<u64>,
+    /// Context window reported by the runtime for the active model.
+    context_window_reported: Option<u64>,
+    /// Keep only the newest N images in model context; `None` keeps all.
+    keep_recent_images: Option<u32>,
+    context_popover_open: bool,
+    context_custom_editing: bool,
+    context_custom_error: Option<String>,
+    context_meter_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    context_window_input: Entity<PromptInput>,
+    context_keep_input: Entity<PromptInput>,
     response_stats: response_stats::Tracker,
     pub items: Transcript,
     /// Streaming assistant text accumulates here until the turn ends.
@@ -919,6 +931,13 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         self.session_id = session.session_id;
+        let context_settings = usage::load_context_settings_for(&self.session_id);
+        self.context_window_override = context_settings.context_window;
+        self.keep_recent_images = context_settings.keep_recent_images;
+        self.context_window_reported = None;
+        self.context_popover_open = false;
+        self.context_custom_editing = false;
+        self.context_custom_error = None;
         if let Some(title) = session.title.filter(|title| !title.trim().is_empty()) {
             self.title = title.into();
         } else if self.items.is_empty() || self.title.as_ref() == "New session" {
@@ -948,17 +967,74 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let panel = cx.weak_entity();
+        let input_panel = panel.clone();
         let input = cx.new(|cx| {
             PromptInput::new_with_queue(
                 cx,
                 crate::i18n::tr("Type something…"),
                 move |content, images, queued, _window, app| {
-                    let _ = panel.update(app, |panel, cx| {
+                    let _ = input_panel.update(app, |panel, cx| {
                         panel.submit_or_queue(content, images, queued, cx);
                     });
                 },
             )
             .with_example_prompts()
+        });
+        let context_window_panel = panel.clone();
+        let context_window_cancel = panel.clone();
+        let context_window_input = cx.new(|cx| {
+            let mut input = PromptInput::new(
+                cx,
+                crate::i18n::tr("360K or 1M"),
+                move |content, _, window, app| {
+                    let _ = context_window_panel.update(app, |panel, cx| {
+                        panel.apply_custom_context_window(&content, window, cx);
+                    });
+                },
+            )
+            .without_command_completion()
+            .without_chrome()
+            .with_on_overlay_cancel(move |app| {
+                let mut closed = false;
+                let _ = context_window_cancel.update(app, |panel, cx| {
+                    if panel.context_popover_open {
+                        panel.close_context_popover(cx);
+                        closed = true;
+                    }
+                });
+                closed
+            });
+            input.set_submission_enabled(true, cx);
+            input
+        });
+        let context_keep_panel = panel.clone();
+        let context_keep_cancel = panel.clone();
+        let context_keep_input = cx.new(|cx| {
+            let weak = context_keep_panel.clone();
+            let mut input = PromptInput::new(cx, crate::i18n::tr("All"), |_, _, _, _| {})
+                .without_command_completion()
+                .without_chrome()
+                .with_on_change(move |text, app| {
+                    let text = text.to_owned();
+                    let weak = weak.clone();
+                    app.defer(move |app| {
+                        let _ = weak.update(app, |panel, cx| {
+                            panel.apply_keep_recent_images_text(&text, cx);
+                        });
+                    });
+                })
+                .with_on_overlay_cancel(move |app| {
+                    let mut closed = false;
+                    let _ = context_keep_cancel.update(app, |panel, cx| {
+                        if panel.context_popover_open {
+                            panel.close_context_popover(cx);
+                            closed = true;
+                        }
+                    });
+                    closed
+                });
+            input.set_submission_enabled(false, cx);
+            input
         });
         let display_title = title
             .filter(|t| !t.is_empty())
@@ -1012,6 +1088,7 @@ impl Panel {
             "idle"
         };
         let activity_owner = cx.entity();
+        let context_settings = usage::load_context_settings_for(&session_id);
         Self {
             session_id,
             title: display_title.into(),
@@ -1026,6 +1103,15 @@ impl Panel {
             pending_effort: None,
             pending_save_requests: 0,
             context_tokens: usage_fixture.then_some(100_000),
+            context_window_override: context_settings.context_window,
+            context_window_reported: None,
+            keep_recent_images: context_settings.keep_recent_images,
+            context_popover_open: false,
+            context_custom_editing: false,
+            context_custom_error: None,
+            context_meter_bounds: Default::default(),
+            context_window_input,
+            context_keep_input,
             response_stats: response_stats::Tracker::default(),
             items: demo_items(fixture.as_deref()).into(),
             streaming_text: if streaming_fixture {
@@ -1997,6 +2083,7 @@ impl Panel {
                             if (content == "/model" || content.starts_with("/model "))
                                 && !this.is_pending_session()
                             {
+                                this.close_context_popover(cx);
                                 this.model_picker_open = true;
                                 cx.notify();
                             } else if this.model_picker_open && !content.starts_with("/model ") {
@@ -2009,7 +2096,10 @@ impl Panel {
                     let mut handled = false;
                     if let Some(panel) = cancel_weak.upgrade() {
                         panel.update(app, |this, cx| {
-                            if this.recovery_picker_open {
+                            if this.context_popover_open {
+                                this.close_context_popover(cx);
+                                handled = true;
+                            } else if this.recovery_picker_open {
                                 this.recovery_picker_open = false;
                                 handled = true;
                             } else if this.model_picker_open {
@@ -3172,6 +3262,7 @@ impl Panel {
                 input,
                 cache_read_input,
                 cache_creation_input,
+                effective_budget,
                 ..
             } => {
                 self.context_tokens =
@@ -3181,6 +3272,19 @@ impl Panel {
                         *cache_read_input,
                         *cache_creation_input,
                     ));
+                if let Some(budget) = effective_budget.filter(|budget| *budget > 0) {
+                    self.context_window_reported = Some(budget as u64);
+                }
+            }
+            ApiEvent::ContextCapChanged {
+                max_context_tokens,
+                effective_budget,
+                ..
+            } => {
+                self.context_window_override = max_context_tokens.map(|window| window as u64);
+                if *effective_budget > 0 {
+                    self.context_window_reported = Some(*effective_budget as u64);
+                }
             }
             // Usage from the previous request no longer describes the prompt
             // once compaction has run; the daemon's post-compaction estimate
@@ -5527,7 +5631,11 @@ impl Render for Panel {
                 }
             }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.login.is_some() && event.keystroke.key == "escape" {
+                if this.context_popover_open && event.keystroke.key == "escape" {
+                    this.close_context_popover(cx);
+                    this.focus_input(window, cx);
+                    cx.stop_propagation();
+                } else if this.login.is_some() && event.keystroke.key == "escape" {
                     this.close_login_picker(cx);
                     this.focus_input(window, cx);
                     cx.stop_propagation();
@@ -5785,6 +5893,7 @@ impl Render for Panel {
             .children(self.render_image_preview(window, cx))
             .children(self.render_diff_review(cx))
             .children(self.render_login_picker(window, cx))
+            .children(self.render_context_popover(window, cx))
             .into_any_element();
 
         // Inline mode retains the existing chat layout and event ancestry.
@@ -6030,10 +6139,10 @@ fn pretty_auth_method(method: &str) -> String {
     }
 }
 
-fn context_usage_label(model: Option<&str>, context_tokens: Option<u64>) -> Option<String> {
+fn context_usage_label(window: Option<u64>, context_tokens: Option<u64>) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(used) = context_tokens {
-        match model.and_then(context_window_for_model) {
+        match window {
             Some(window) => {
                 let percent = (used as f64 / window as f64 * 100.0).min(100.0);
                 parts.push(format!(
@@ -8117,11 +8226,11 @@ mod tests {
         assert_eq!(account_method_label(Some(""), Some("")), "Accounts");
         assert_eq!(context_usage_label(None, None), None);
         assert_eq!(
-            context_usage_label(Some("gpt-5.6-sol"), Some(100_000)).as_deref(),
+            context_usage_label(Some(272_000), Some(100_000)).as_deref(),
             Some("100.0k / 272.0k (37%)")
         );
         assert_eq!(
-            context_usage_label(Some("mystery-model"), Some(1_500)).as_deref(),
+            context_usage_label(None, Some(1_500)).as_deref(),
             Some("1.5k tokens")
         );
     }

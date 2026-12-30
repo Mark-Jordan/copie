@@ -321,7 +321,285 @@ fn active_limits<'a>(
     active_account(accounts, provider, auth).and_then(Account::active_limits)
 }
 
+
+const CONTEXT_POPOVER_WIDTH: f32 = 300.;
+const CONTEXT_AUTO_COMPACT_PERCENT: u32 = 80;
+const CONTEXT_WINDOW_PRESETS: &[u64] = &[200_000, 400_000, 1_000_000];
+
+pub(super) fn load_context_settings_for(
+    session_id: &str,
+) -> crate::context_settings::SessionContextSettings {
+    #[cfg(test)]
+    {
+        let _ = session_id;
+        crate::context_settings::SessionContextSettings::default()
+    }
+    #[cfg(not(test))]
+    {
+        crate::context_settings::load_at(&crate::providers::agent_dir(), session_id)
+    }
+}
+
+fn format_token_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+fn format_window_short(tokens: u64) -> String {
+    if tokens >= 1_000_000 && tokens % 1_000_000 == 0 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000 && tokens % 1_000 == 0 {
+        format!("{}K", tokens / 1_000)
+    } else if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn parse_token_amount(text: &str) -> Option<u64> {
+    let cleaned: String = text
+        .chars()
+        .filter(|ch| !matches!(ch, ',' | '_' | ' ' | '\t'))
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
+    let (digits, multiplier) = if let Some(rest) = lower.strip_suffix('k') {
+        (rest, 1_000u64)
+    } else if let Some(rest) = lower.strip_suffix('m') {
+        (rest, 1_000_000u64)
+    } else {
+        (lower.as_str(), 1u64)
+    };
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(multiplier)
+}
+
+fn context_pill(
+    id: &'static str,
+    label: String,
+    selected: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .px_2()
+        .py_1()
+        .rounded_full()
+        .text_size(px(11.))
+        .cursor_pointer()
+        .when(selected, |el| {
+            el.bg(theme.TEXT.opacity(0.12))
+                .text_color(theme.TEXT)
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .when(!selected, |el| {
+            el.text_color(theme.TEXT_DIM)
+                .hover(|el| el.bg(theme.TEXT.opacity(0.06)).text_color(theme.TEXT))
+        })
+        .child(label)
+}
+
 impl Panel {
+    pub(super) fn effective_context_window(&self) -> Option<u64> {
+        self.context_window_override
+            .or(self.context_window_reported)
+            .or_else(|| self.model.as_deref().and_then(context_window_for_model))
+    }
+
+    fn persist_context_settings(&self) -> Result<(), String> {
+        #[cfg(test)]
+        {
+            let _ = self;
+            Ok(())
+        }
+        #[cfg(not(test))]
+        {
+            crate::context_settings::save_at(
+                &crate::providers::agent_dir(),
+                &self.session_id,
+                &crate::context_settings::SessionContextSettings {
+                    context_window: self.context_window_override,
+                    keep_recent_images: self.keep_recent_images,
+                },
+            )
+        }
+    }
+
+    pub(super) fn close_context_popover(&mut self, cx: &mut Context<Self>) {
+        if !self.context_popover_open
+            && !self.context_custom_editing
+            && self.context_custom_error.is_none()
+        {
+            return;
+        }
+        self.context_popover_open = false;
+        self.context_custom_editing = false;
+        self.context_custom_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_context_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_popover_open {
+            self.close_context_popover(cx);
+            return;
+        }
+        self.recovery_picker_open = false;
+        self.model_picker_open = false;
+        self.context_popover_open = true;
+        self.context_custom_editing = false;
+        self.context_custom_error = None;
+        self.sync_context_inputs(cx);
+        self.focus_input(window, cx);
+        cx.notify();
+    }
+
+    fn sync_context_inputs(&mut self, cx: &mut Context<Self>) {
+        let keep = self
+            .keep_recent_images
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        self.context_keep_input
+            .update(cx, |input, cx| input.set_content(keep, cx));
+        if self.context_custom_editing {
+            let window = self
+                .context_window_override
+                .map(format_window_short)
+                .unwrap_or_default();
+            self.context_window_input
+                .update(cx, |input, cx| input.set_content(window, cx));
+        }
+    }
+
+    pub(super) fn select_context_window(
+        &mut self,
+        value: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let value = value.filter(|window| {
+            (1..=crate::context_settings::MAX_CONTEXT_WINDOW).contains(window)
+        });
+        self.context_window_override = value;
+        self.context_custom_editing = false;
+        self.context_custom_error = None;
+        if let Err(error) = self.persist_context_settings() {
+            self.context_custom_error = Some(error);
+        }
+        if !self.is_side_document() && self.preview_state.is_none() {
+            self.bridge.send(Command::SessionOperation {
+                session_id: self.session_id.clone(),
+                operation: SessionOperation::SetContextWindow(value),
+            });
+        }
+        self.sync_context_inputs(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_custom_context_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_custom_editing = !self.context_custom_editing;
+        self.context_custom_error = None;
+        if self.context_custom_editing {
+            let text = self
+                .context_window_override
+                .filter(|value| !CONTEXT_WINDOW_PRESETS.contains(value))
+                .map(format_window_short)
+                .unwrap_or_default();
+            self.context_window_input
+                .update(cx, |input, cx| input.set_content(text, cx));
+            let focus = self.context_window_input.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn apply_custom_context_window(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(value) = parse_token_amount(text) else {
+            self.context_custom_error = Some(
+                crate::i18n::tr("Enter a context window such as 360K or 1M.").to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        if value == 0 || value > crate::context_settings::MAX_CONTEXT_WINDOW {
+            self.context_custom_error = Some(
+                crate::i18n::tr("Context window must be between 1 and 10,000,000 tokens.")
+                    .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        self.select_context_window(Some(value), cx);
+        self.focus_input(window, cx);
+    }
+
+    pub(super) fn apply_keep_recent_images_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let trimmed = text.trim();
+        let parsed = if trimmed.is_empty() {
+            None
+        } else {
+            match trimmed.parse::<u32>() {
+                Ok(value) if value <= crate::context_settings::MAX_KEEP_RECENT_IMAGES => {
+                    Some(value)
+                }
+                _ => return,
+            }
+        };
+        if self.keep_recent_images == parsed {
+            return;
+        }
+        self.keep_recent_images = parsed;
+        if let Err(error) = self.persist_context_settings() {
+            self.context_custom_error = Some(error);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn compact_context_now(&mut self, cx: &mut Context<Self>) {
+        if self.is_side_document() || self.preview_state.is_some() {
+            return;
+        }
+        self.close_context_popover(cx);
+        self.bridge.send(Command::SessionOperation {
+            session_id: self.session_id.clone(),
+            operation: SessionOperation::Compact,
+        });
+        cx.notify();
+    }
+
+    fn context_image_list(&self) -> Vec<&TranscriptImage> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Image(image) if !image.is_video() => Some(image),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Estimated session spend on a per-token route, summed from completed
     /// response stats (live and restored). `None` on subscription routes or
     /// when the model cannot be priced.
@@ -352,19 +630,19 @@ impl Panel {
 
     /// Context window ring plus percentage. Sits in the composer's bottom row
     /// right after the credential method pill.
-    pub(super) fn render_context_meter(&self) -> Option<gpui::AnyElement> {
+    pub(super) fn render_context_meter(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.model.is_none() && self.provider.is_none() {
             return None;
         }
         let theme = Theme::global();
-        let window = self.model.as_deref().and_then(context_window_for_model);
+        let window = self.effective_context_window();
         let used = self.context_tokens;
         let percent = used
             .zip(window)
             .map(|(used, window)| (used as f64 / window as f64 * 100.) as f32);
         // Unknown usage shows only the empty ring, never a placeholder dash.
         let label = percent.map(|percent| format!("{:.0}%", percent.min(100.)));
-        let detail = context_usage_label(self.model.as_deref(), self.context_tokens)
+        let detail = context_usage_label(window, self.context_tokens)
             .map(|label| {
                 crate::i18n::tr_fmt(
                     "Context window: {}. Model capacity is an estimate. Usage reflects the latest reported request.",
@@ -374,23 +652,482 @@ impl Panel {
             .unwrap_or_else(|| {
                 crate::i18n::tr("The current model did not report context usage.").into()
             });
+        let meter_bounds = self.context_meter_bounds.clone();
         Some(
             div()
                 .id("panel-context-meter")
                 .debug_selector(|| "panel-context-meter".into())
+                .relative()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap_1()
                 .h(px(22.))
                 .px_1()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|el| el.bg(theme.QUOTE_BG))
                 .text_size(px(10.5))
                 .font_family(theme.FONT_MONO)
                 .text_color(theme.TEXT_DIM)
                 .tooltip(move |_, cx| cx.new(|_| MeterTooltip(detail.clone())).into())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_context_popover(window, cx);
+                    cx.stop_propagation();
+                }))
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, _, _| meter_bounds.set(Some(bounds)),
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
                 .child(context_ring(percent))
                 .children(label)
                 .into_any_element(),
+        )
+    }
+
+    /// Click-open context panel anchored above the context meter.
+    pub(super) fn render_context_popover(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.context_popover_open {
+            return None;
+        }
+        let theme = Theme::global();
+        let viewport = window.viewport_size();
+        let meter = self.context_meter_bounds.get();
+        let meter_left = meter.map(|bounds| f32::from(bounds.left())).unwrap_or(16.);
+        let max_left = (f32::from(viewport.width) - CONTEXT_POPOVER_WIDTH - 8.).max(8.);
+        let left = meter_left.clamp(8., max_left);
+        let meter_top = meter
+            .map(|bounds| f32::from(bounds.top()))
+            .unwrap_or(f32::from(viewport.height) - 48.);
+        let bottom = (f32::from(viewport.height) - meter_top + 8.).max(8.);
+        let max_height = (meter_top - 16.).clamp(120., 520.);
+
+        let window_tokens = self.effective_context_window();
+        let used = self.context_tokens;
+        let percent = used
+            .zip(window_tokens)
+            .map(|(used, window)| (used as f64 / window as f64 * 100.) as f32);
+        let percent_label = percent
+            .map(|percent| format!("{:.0}%", percent.min(100.)))
+            .unwrap_or_else(|| "—".into());
+        let tokens_label = match (used, window_tokens) {
+            (Some(used), Some(window)) => crate::i18n::tr_fmt(
+                "{} / {} tokens",
+                &[&format_token_count(used), &format_token_count(window)],
+            ),
+            (Some(used), None) => crate::i18n::tr_fmt(
+                "{} tokens",
+                &[&format_token_count(used)],
+            ),
+            (None, Some(window)) => crate::i18n::tr_fmt(
+                "— / {} tokens",
+                &[&format_token_count(window)],
+            ),
+            (None, None) => {
+                crate::i18n::tr("The current model did not report context usage.").to_string()
+            }
+        };
+
+        let selected = self.context_window_override;
+        let mut window_pills: Vec<gpui::AnyElement> = Vec::new();
+        window_pills.push(
+            context_pill(
+                "panel-context-window-auto",
+                crate::i18n::tr("Auto").to_string(),
+                selected.is_none(),
+                &theme,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.select_context_window(None, cx);
+                this.focus_input(window, cx);
+                cx.stop_propagation();
+            }))
+            .into_any_element(),
+        );
+        for preset in CONTEXT_WINDOW_PRESETS.iter().copied() {
+            let id = match preset {
+                200_000 => "panel-context-window-200k",
+                400_000 => "panel-context-window-400k",
+                _ => "panel-context-window-1m",
+            };
+            window_pills.push(
+                context_pill(
+                    id,
+                    format_window_short(preset),
+                    selected == Some(preset),
+                    &theme,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_context_window(Some(preset), cx);
+                    this.focus_input(window, cx);
+                    cx.stop_propagation();
+                }))
+                .into_any_element(),
+            );
+        }
+        if let Some(custom) = selected.filter(|value| !CONTEXT_WINDOW_PRESETS.contains(value)) {
+            window_pills.push(
+                context_pill(
+                    "panel-context-window-custom-value",
+                    format_window_short(custom),
+                    true,
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.context_custom_editing {
+                        this.toggle_custom_context_window(window, cx);
+                    }
+                    cx.stop_propagation();
+                }))
+                .into_any_element(),
+            );
+        }
+
+        let custom_editor = self.context_custom_editing.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("panel-context-custom-input")
+                                .debug_selector(|| "panel-context-custom-input".into())
+                                .w(px(148.))
+                                .h(px(36.))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(theme.PANEL_BORDER)
+                                .bg(theme.TEXT.opacity(0.04))
+                                .child(self.context_window_input.clone()),
+                        )
+                        .child(
+                            context_pill(
+                                "panel-context-window-apply",
+                                crate::i18n::tr("Apply").to_string(),
+                                false,
+                                &theme,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let text = this.context_window_input.read(cx).content.to_string();
+                                this.apply_custom_context_window(&text, window, cx);
+                                cx.stop_propagation();
+                            })),
+                        ),
+                )
+                .children(self.context_custom_error.clone().map(|error| {
+                    div()
+                        .text_size(px(10.))
+                        .text_color(theme.ERROR)
+                        .child(error)
+                }))
+        });
+
+        let images = self.context_image_list();
+        let total_images = images.len();
+        let kept_images = self
+            .keep_recent_images
+            .map(|keep| total_images.min(keep as usize))
+            .unwrap_or(total_images);
+        let shown_images = &images[total_images.saturating_sub(kept_images)..];
+        let thumbnails = shown_images
+            .iter()
+            .enumerate()
+            .map(|(index, image)| {
+                div()
+                    .id(("panel-context-image", index))
+                    .debug_selector(move || format!("panel-context-image-{index}"))
+                    .w(px(58.))
+                    .h(px(46.))
+                    .flex_none()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(theme.PANEL_BORDER)
+                    .bg(theme.INLINE_CODE_BG)
+                    .when_some(image.preview.clone(), |el, preview| {
+                        el.child(
+                            img(crate::image_cache::source(preview))
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+
+        let compacting = self.status == "compacting";
+        let compact_button = div()
+            .id("panel-context-compact")
+            .debug_selector(|| "panel-context-compact".into())
+            .w_full()
+            .h(px(34.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .rounded_full()
+            .bg(theme.TEXT.opacity(0.06))
+            .text_size(px(12.))
+            .text_color(if compacting {
+                theme.TEXT_FAINT
+            } else {
+                theme.TEXT
+            })
+            .when(compacting, |el| el.opacity(0.6))
+            .when(!compacting, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(theme.ACCENT_DIM))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.compact_context_now(cx);
+                        cx.stop_propagation();
+                    }))
+            })
+            .child("✦")
+            .child(if compacting {
+                crate::i18n::tr("Compacting…")
+            } else {
+                crate::i18n::tr("Compact now")
+            });
+
+        let content = div()
+            .id("panel-context-popover")
+            .debug_selector(|| "panel-context-popover".into())
+            .absolute()
+            .left(px(left))
+            .bottom(px(bottom))
+            .w(px(CONTEXT_POPOVER_WIDTH))
+            .max_h(px(max_height))
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(12.))
+            .bg(theme.popover_background())
+            .border_1()
+            .border_color(theme.PANEL_BORDER)
+            .shadow_lg()
+            .text_color(theme.TEXT)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(crate::i18n::tr("Context usage")),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "panel-context-percent".into())
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .font_family(theme.FONT_MONO)
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(percent_label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(5.))
+                            .rounded_full()
+                            .bg(theme.INLINE_CODE_BG)
+                            .when_some(percent, |el, percent| {
+                                el.child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(usage_color(percent, &theme))
+                                        .w(relative((percent / 100.).clamp(0., 1.))),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(-2.))
+                                    .bottom(px(-2.))
+                                    .left(relative(CONTEXT_AUTO_COMPACT_PERCENT as f32 / 100.))
+                                    .w(px(1.5))
+                                    .bg(theme.TEXT_DIM),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "panel-context-tokens".into())
+                            .text_size(px(11.))
+                            .font_family(theme.FONT_MONO)
+                            .text_color(theme.TEXT_DIM)
+                            .child(tokens_label),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_size(px(11.))
+                            .text_color(theme.TEXT_DIM)
+                            .child(crate::i18n::tr("Context window")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .children(window_pills),
+                    )
+                    .child(
+                        div()
+                            .id("panel-context-window-custom")
+                            .debug_selector(|| "panel-context-window-custom".into())
+                            .self_start()
+                            .px_2()
+                            .py_1()
+                            .rounded_full()
+                            .text_size(px(11.))
+                            .text_color(if self.context_custom_editing {
+                                theme.TEXT
+                            } else {
+                                theme.TEXT_DIM
+                            })
+                            .cursor_pointer()
+                            .hover(|el| el.bg(theme.TEXT.opacity(0.06)).text_color(theme.TEXT))
+                            .child(crate::i18n::tr("Custom"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_custom_context_window(window, cx);
+                                cx.stop_propagation();
+                            })),
+                    )
+                    .children(custom_editor)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.TEXT_DIM)
+                            .child(crate::i18n::tr_fmt(
+                                "Auto-compacts at {}%",
+                                &[&CONTEXT_AUTO_COMPACT_PERCENT.to_string()],
+                            )),
+                    )
+                    .child(div().w_full().h(px(1.)).bg(theme.PANEL_BORDER))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(crate::i18n::tr("Images in context")),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .font_family(theme.FONT_MONO)
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(format!("{kept_images} / {total_images}")),
+                            ),
+                    )
+                    .when(total_images == 0, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.TEXT_FAINT)
+                                .child(crate::i18n::tr("No images in this conversation")),
+                        )
+                    })
+                    .when(total_images > 0, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(thumbnails),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.TEXT_DIM)
+                                        .child(crate::i18n::tr("Keep recent")),
+                                )
+                                .child(
+                                    div()
+                                        .id("panel-context-keep-input")
+                                        .debug_selector(|| "panel-context-keep-input".into())
+                                        .w(px(76.))
+                                        .h(px(36.))
+                                        .px_2()
+                                        .flex()
+                                        .items_center()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(theme.PANEL_BORDER)
+                                        .bg(theme.TEXT.opacity(0.04))
+                                        .child(self.context_keep_input.clone()),
+                                ),
+                        )
+                    })
+                    .child(div().w_full().h(px(1.)).bg(theme.PANEL_BORDER))
+                    .child(compact_button),
+            );
+
+        let overlay = div()
+            .id("panel-context-overlay")
+            .debug_selector(|| "panel-context-overlay".into())
+            .relative()
+            .w(viewport.width)
+            .h(viewport.height)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.close_context_popover(cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(content);
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(px(0.), px(0.)))
+                    .child(overlay),
+            )
+            .with_priority(120)
+            .into_any_element(),
         )
     }
 
@@ -523,6 +1260,187 @@ mod tests {
             workspace
         });
         vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn context_popover_opens_from_the_ring_and_drives_window_images_and_compaction(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (bridge, commands) = crate::harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            workspace.push_test_panel("context-panel", cx);
+            let panel = workspace.test_panel(0).unwrap();
+            panel.update(cx, |panel, _| {
+                panel.provider = Some("openai".into());
+                panel.auth_method = Some("oauth".into());
+                panel.model = Some("gpt-5.6-sol".into());
+                panel.context_tokens = Some(106_767);
+                panel.context_window_reported = Some(360_000);
+                *panel.items = (0..3)
+                    .map(|_| Item::Image(image_preview::fixture_image()))
+                    .collect();
+            });
+            workspace
+        });
+        vcx.run_until_parked();
+        let meter = vcx.debug_bounds("panel-context-meter").expect("context meter");
+        vcx.simulate_click(meter.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let popover = vcx.debug_bounds("panel-context-popover").expect("context popover");
+        assert!(popover.size.width >= px(280.));
+        assert!(popover.bottom() <= meter.top());
+        assert!(vcx.debug_bounds("panel-context-image-2").is_some());
+
+        let preset = vcx.debug_bounds("panel-context-window-200k").unwrap();
+        vcx.simulate_click(preset.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.context_window_override),
+            Some(200_000)
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SessionOperation {
+                session_id,
+                operation: SessionOperation::SetContextWindow(Some(200_000)),
+            }) if session_id == "context-panel"
+        ));
+
+        let custom = vcx.debug_bounds("panel-context-window-custom").unwrap();
+        vcx.simulate_click(custom.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let custom_input = vcx
+            .debug_bounds("panel-context-custom-input")
+            .expect("custom window input");
+        vcx.simulate_click(custom_input.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_input("360k");
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.update(vcx, |p, cx| p.context_window_input.read(cx).content.to_string()),
+            "360k"
+        );
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.context_window_override),
+            Some(360_000)
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SessionOperation {
+                operation: SessionOperation::SetContextWindow(Some(360_000)),
+                ..
+            })
+        ));
+        assert!(vcx.debug_bounds("panel-context-window-custom-value").is_some());
+
+        let custom = vcx.debug_bounds("panel-context-window-custom").unwrap();
+        vcx.simulate_click(custom.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_input("nope");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.context_window_override),
+            Some(360_000)
+        );
+        assert!(panel.read_with(vcx, |panel, _| panel.context_custom_error.is_some()));
+        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_input("500k");
+        vcx.run_until_parked();
+        let apply = vcx.debug_bounds("panel-context-window-apply").unwrap();
+        vcx.simulate_click(apply.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.context_window_override),
+            Some(500_000)
+        );
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SessionOperation {
+                operation: SessionOperation::SetContextWindow(Some(500_000)),
+                ..
+            })
+        ));
+        assert!(vcx.update(|window, cx| {
+            panel.read_with(cx, |panel, cx| panel.input.read(cx).focus_handle.is_focused(window))
+        }));
+
+        let keep_input = vcx.debug_bounds("panel-context-keep-input").unwrap();
+        vcx.simulate_click(keep_input.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_input("1");
+        vcx.run_until_parked();
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.keep_recent_images),
+            Some(1)
+        );
+        assert!(vcx.debug_bounds("panel-context-image-0").is_some());
+        assert!(vcx.debug_bounds("panel-context-image-1").is_none());
+
+        let compact = vcx.debug_bounds("panel-context-compact").unwrap();
+        vcx.simulate_click(compact.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-context-popover").is_none());
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SessionOperation {
+                operation: SessionOperation::Compact,
+                ..
+            })
+        ));
+    }
+
+    #[gpui::test]
+    fn context_popover_closes_on_escape_and_stays_inside_small_windows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.push_test_panel("context-small", cx);
+            let panel = workspace.test_panel(0).unwrap();
+            panel.update(cx, |panel, _| {
+                panel.provider = Some("openai".into());
+                panel.model = Some("gpt-5.6-sol".into());
+                panel.context_tokens = Some(50_000);
+                panel.context_window_reported = Some(360_000);
+            });
+            workspace
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(420.), px(320.)));
+        vcx.run_until_parked();
+        let meter = vcx.debug_bounds("panel-context-meter").expect("context meter");
+        vcx.simulate_click(meter.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let popover = vcx.debug_bounds("panel-context-popover").expect("context popover");
+        assert!(popover.left() >= px(0.));
+        assert!(popover.right() <= px(420.));
+        assert!(popover.top() >= px(0.));
+        assert!(popover.bottom() <= px(320.));
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        assert!(vcx.debug_bounds("panel-context-popover").is_none());
+        assert!(!panel.read_with(vcx, |panel, _| panel.context_popover_open));
+
+        let meter = vcx.debug_bounds("panel-context-meter").expect("context meter");
+        vcx.simulate_click(meter.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-context-popover").is_some());
+        let overlay = vcx.debug_bounds("panel-context-overlay").expect("context overlay");
+        vcx.simulate_click(
+            gpui::point(overlay.left() + px(2.), overlay.top() + px(2.)),
+            gpui::Modifiers::default(),
+        );
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-context-popover").is_none());
     }
 
     #[test]

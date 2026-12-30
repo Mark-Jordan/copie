@@ -1009,12 +1009,11 @@ impl WorkerState {
                 let window = window.filter(|window| *window > 0);
                 self.context_window_override = window;
                 let dir = jcode_desktop_model::providers::agent_dir();
-                let mut settings =
-                    jcode_desktop_model::context_settings::load_at(&dir, &self.session_id);
-                settings.context_window = window;
-                if let Err(error) =
-                    jcode_desktop_model::context_settings::save_at(&dir, &self.session_id, &settings)
-                {
+                if let Err(error) = jcode_desktop_model::context_settings::update_at(
+                    &dir,
+                    &self.session_id,
+                    |settings| settings.context_window = window,
+                ) {
                     let _ = self.updates.send(Update::CommandFailed {
                         session_id: self.session_id.clone(),
                         reason: error,

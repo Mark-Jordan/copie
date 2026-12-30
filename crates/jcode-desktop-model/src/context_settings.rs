@@ -95,6 +95,30 @@ pub fn save_at(
     }
     let settings = settings.clone().sanitize();
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    write_locked(dir, session_id, settings)
+}
+
+/// Update only the fields the caller touches, preserving concurrent changes
+/// from the other writer (desktop UI and session worker share this file).
+pub fn update_at(
+    dir: &Path,
+    session_id: &str,
+    update: impl FnOnce(&mut SessionContextSettings),
+) -> Result<(), String> {
+    if session_id.trim().is_empty() {
+        return Err("session id is empty".to_string());
+    }
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut settings = read_at(dir).sessions.remove(session_id).unwrap_or_default();
+    update(&mut settings);
+    write_locked(dir, session_id, settings.sanitize())
+}
+
+fn write_locked(
+    dir: &Path,
+    session_id: &str,
+    settings: SessionContextSettings,
+) -> Result<(), String> {
     let mut file = read_at(dir);
     if settings.is_empty() {
         file.sessions.remove(session_id);
@@ -180,6 +204,29 @@ mod tests {
             SessionContextSettings {
                 context_window: Some(400_000),
                 keep_recent_images: None,
+            }
+        );
+    }
+
+    #[test]
+    fn update_keeps_fields_the_caller_did_not_touch() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        save_at(
+            dir,
+            "a",
+            &SessionContextSettings {
+                context_window: None,
+                keep_recent_images: Some(2),
+            },
+        )
+        .unwrap();
+        update_at(dir, "a", |settings| settings.context_window = Some(360_000)).unwrap();
+        assert_eq!(
+            load_at(dir, "a"),
+            SessionContextSettings {
+                context_window: Some(360_000),
+                keep_recent_images: Some(2),
             }
         );
     }

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 // Built-in copie subagent bridge extension.
 //
 // Loaded into every pi process started by copie. Tools stay inactive until
@@ -77,6 +80,59 @@ function compact(text, limit = 4000) {
   return `${value.slice(0, limit)}\n… (${value.length - limit} more characters)`;
 }
 
+
+const AUTO_COMPACT_PERCENT = 80;
+const IMAGE_OMITTED_TEXT = "[Earlier image omitted by copie image retention]";
+
+function contextSettings(ctx) {
+  const dir = process.env.PI_CODING_AGENT_DIR || "";
+  const sessionId = ctx?.sessionManager?.getSessionId?.() || "";
+  if (!dir || !sessionId) return {};
+  try {
+    const text = readFileSync(join(dir, "copie-context.json"), "utf8");
+    const data = JSON.parse(text);
+    const settings = data?.sessions?.[sessionId];
+    return settings && typeof settings === "object" ? settings : {};
+  } catch {
+    return {};
+  }
+}
+
+function pruneRetainedImages(messages, keep) {
+  if (!Number.isInteger(keep) || keep < 0) return messages;
+  let total = 0;
+  for (const message of messages) {
+    if (!Array.isArray(message?.content)) continue;
+    for (const block of message.content) {
+      if (block?.type === "image") total += 1;
+    }
+  }
+  if (total <= keep) return messages;
+  const cutoff = total - keep;
+  let seen = 0;
+  let changed = false;
+  const next = messages.map((message) => {
+    if (!Array.isArray(message?.content)) return message;
+    let localChanged = false;
+    const content = message.content.map((block) => {
+      if (block?.type !== "image") return block;
+      seen += 1;
+      if (seen <= cutoff) {
+        localChanged = true;
+        return { type: "text", text: IMAGE_OMITTED_TEXT };
+      }
+      return block;
+    });
+    if (!localChanged) return message;
+    changed = true;
+    return { ...message, content };
+  });
+  return changed ? next : messages;
+}
+
+let contextCompactionPending = false;
+let lastContextCompactionTokens = null;
+
 export default function copieSubagents(pi) {
   async function syncTools() {
     let config = { subagents: false, swarm: false };
@@ -116,6 +172,41 @@ export default function copieSubagents(pi) {
 
   pi.on("session_start", async () => {
     await syncTools();
+  });
+
+  pi.on("context", async (event, ctx) => {
+    const settings = contextSettings(ctx);
+    if (!Number.isInteger(settings.keep_recent_images)) return;
+    const messages = pruneRetainedImages(event.messages || [], settings.keep_recent_images);
+    if (messages !== event.messages) return { messages };
+  });
+
+  pi.on("agent_settled", async (_event, ctx) => {
+    if (contextCompactionPending) return;
+    try {
+      const settings = contextSettings(ctx);
+      const usage = ctx.getContextUsage?.();
+      if (!usage || usage.tokens == null) return;
+      const window = Number.isFinite(settings.context_window) && settings.context_window > 0
+        ? settings.context_window
+        : usage.contextWindow;
+      if (!Number.isFinite(window) || window <= 0) return;
+      const percent = (usage.tokens / window) * 100;
+      if (percent < AUTO_COMPACT_PERCENT) return;
+      if (usage.tokens === lastContextCompactionTokens) return;
+      lastContextCompactionTokens = usage.tokens;
+      contextCompactionPending = true;
+      ctx.compact({
+        onComplete: () => {
+          contextCompactionPending = false;
+        },
+        onError: () => {
+          contextCompactionPending = false;
+        },
+      });
+    } catch {
+      contextCompactionPending = false;
+    }
   });
 
   pi.on("before_agent_start", async () => {

@@ -293,7 +293,25 @@ fn handle_mock_connection(
         .and_then(Value::as_str)
         .unwrap_or("mock-1")
         .to_string();
-    write_sse_reply(&mut stream, &model, reply, &stop, &next_call)
+    // Report usage like a real provider so context accounting and compaction
+    // see the same numbers the desktop displays.
+    let prompt_chars = serde_json::to_string(&request.body.get("messages").cloned().unwrap_or(Value::Null))
+        .map(|text| text.len())
+        .unwrap_or(0);
+    let prompt_tokens = (prompt_chars / 4).max(1);
+    let completion_tokens = match &reply {
+        MockReply::Text(text) => (text.len() / 4).max(1),
+        _ => 1,
+    };
+    write_sse_reply(
+        &mut stream,
+        &model,
+        reply,
+        &stop,
+        &next_call,
+        prompt_tokens,
+        completion_tokens,
+    )
 }
 
 fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
@@ -346,6 +364,8 @@ fn write_sse_reply(
     reply: MockReply,
     stop: &AtomicBool,
     next_call: &AtomicU64,
+    prompt_tokens: usize,
+    completion_tokens: usize,
 ) -> std::io::Result<()> {
     let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n";
     stream.write_all(header.as_bytes())?;
@@ -374,6 +394,21 @@ fn write_sse_reply(
         MockReply::Text(text) => {
             send(stream, base(json!({"role": "assistant", "content": text}), None))?;
             send(stream, base(json!({}), Some("stop")))?;
+            send(
+                stream,
+                json!({
+                    "id": "chatcmpl-e2e",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": model,
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    }
+                }),
+            )?;
         }
         MockReply::ToolCalls { calls, text } => {
             let mut delta = json!({"role": "assistant"});
@@ -2567,6 +2602,238 @@ fn scenario_watched_worker_survives_idle() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+
+/// Context-window override persistence, image retention pruning and both
+/// manual and 80%-threshold auto-compaction against a real pi process.
+fn scenario_context_controls() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        let role = request.last_role();
+        if role == "user" && last.contains("conversation to summarize") {
+            return MockReply::Text("E2E_COMPACT_SUMMARY".into());
+        }
+        if role == "user" && last.contains("E2E_CONTEXT_IMG_ONE") {
+            return MockReply::Text("CONTEXT_IMG_ONE_DONE".into());
+        }
+        if role == "user" && last.contains("E2E_CONTEXT_IMG_TWO") {
+            return MockReply::Text("CONTEXT_IMG_TWO_DONE".into());
+        }
+        if role == "user" && last.contains("E2E_CONTEXT_AUTO") {
+            return MockReply::Text("CONTEXT_AUTO_DONE".into());
+        }
+        MockReply::Text("FALLBACK_CONTEXT".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    // Accept image input on the mock model and let compaction keep a tiny tail
+    // so a small context override can exercise compaction end to end.
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.agent_dir.join("models.json")).unwrap(),
+    )
+    .unwrap();
+    let mut models = models;
+    models["providers"]["mock"]["models"][0]["input"] = json!(["text", "image"]);
+    std::fs::write(env.agent_dir.join("models.json"), models.to_string()).unwrap();
+    let settings_path = env.agent_dir.join("settings.json");
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["compaction"] = json!({"keepRecentTokens": 100, "reserveTokens": 1000});
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(15), |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event {
+                    event: ApiEvent::ContextCapChanged {
+                        max_context_tokens: None,
+                        effective_budget: 128_000,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    }) {
+        return Err(format!(
+            "initial context cap did not arrive: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+
+    bridge.send(Command::SessionOperation {
+        session_id: session.clone(),
+        operation: SessionOperation::SetContextWindow(Some(200_000)),
+    });
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(10), |updates| {
+        updates.iter().any(|update| {
+            matches!(
+                update,
+                Update::Event {
+                    event: ApiEvent::ContextCapChanged {
+                        max_context_tokens: Some(200_000),
+                        effective_budget: 200_000,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    }) {
+        return Err(format!(
+            "override cap did not arrive: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+    let stored = jcode_desktop_model::context_settings::load_at(&env.agent_dir, &session);
+    if stored.context_window != Some(200_000) {
+        return Err(format!("override was not persisted: {stored:?}"));
+    }
+    jcode_desktop_model::context_settings::update_at(&env.agent_dir, &session, |settings| {
+        settings.keep_recent_images = Some(1);
+    })
+    .map_err(|error| format!("persist keep_recent_images: {error}"))?;
+
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    for marker in ["E2E_CONTEXT_IMG_ONE", "E2E_CONTEXT_IMG_TWO"] {
+        bridge.send(Command::Send {
+            session_id: session.clone(),
+            client_id: None,
+            content: parent_session_prompt(marker),
+            images: vec![("image/png".into(), png.into())],
+        });
+        let done = format!("CONTEXT_IMG_{}_DONE", if marker.ends_with("ONE") { "ONE" } else { "TWO" });
+        if !wait_update_text(&bridge, &mut updates, &done, E2E_TIMEOUT) {
+            return Err(format!(
+                "{marker} did not finish: {}",
+                session_diagnostics(&updates, &session)
+            ));
+        }
+    }
+    let second = wait_mock_request(&server, Duration::from_secs(10), |request| {
+        request.last_role() == "user" && request.last_text().contains("E2E_CONTEXT_IMG_TWO")
+    })
+    .ok_or("second image turn never reached the provider")?;
+    let image_blocks = second
+        .messages()
+        .iter()
+        .filter_map(|message| message.get("content").and_then(Value::as_array))
+        .flatten()
+        .filter(|block| {
+            block.get("type").and_then(Value::as_str) == Some("image_url")
+                || block.get("image_url").is_some()
+        })
+        .count();
+    if image_blocks != 1 {
+        return Err(format!(
+            "expected only the newest image in context, found {image_blocks} image blocks"
+        ));
+    }
+    if !second
+        .all_text()
+        .contains("[Earlier image omitted by copie image retention]")
+    {
+        return Err("older image was not replaced with the retention notice".into());
+    }
+
+    let before_manual = updates
+        .iter()
+        .filter(|update| {
+            matches!(
+                update,
+                Update::Event {
+                    event: ApiEvent::Compaction { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    bridge.send(Command::SessionOperation {
+        session_id: session.clone(),
+        operation: SessionOperation::Compact,
+    });
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        updates
+            .iter()
+            .filter(|update| {
+                matches!(
+                    update,
+                    Update::Event {
+                        event: ApiEvent::Compaction { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+            > before_manual
+    }) {
+        return Err(format!(
+            "manual compaction did not complete: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+
+    let before_auto = updates
+        .iter()
+        .filter(|update| {
+            matches!(
+                update,
+                Update::Event {
+                    event: ApiEvent::Compaction { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    bridge.send(Command::SessionOperation {
+        session_id: session.clone(),
+        operation: SessionOperation::SetContextWindow(Some(1_500)),
+    });
+    let long = format!(
+        "E2E_CONTEXT_AUTO {}",
+        "context filler sentence. ".repeat(400)
+    );
+    send_prompt(&bridge, &session, &long);
+    if !wait_update_text(&bridge, &mut updates, "CONTEXT_AUTO_DONE", E2E_TIMEOUT) {
+        return Err(format!(
+            "auto-compaction turn did not finish: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(30), |updates| {
+        updates
+            .iter()
+            .filter(|update| {
+                matches!(
+                    update,
+                    Update::Event {
+                        event: ApiEvent::Compaction { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+            > before_auto
+    }) {
+        return Err(format!(
+            "80% auto-compaction did not run: {}",
+            session_diagnostics(&updates, &session)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local pi install; spawns real pi against a local mock provider"]
+fn live_context_controls_e2e() {
+    if let Err(error) = scenario_context_controls() {
+        panic!("context controls e2e failed: {error}");
+    }
 }
 
 #[test]

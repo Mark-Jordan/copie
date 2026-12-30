@@ -195,7 +195,7 @@ impl Panel {
                                 cx.stop_propagation();
                             })),
                     )
-                    .children(self.render_context_meter()),
+                    .children(self.render_context_meter(cx)),
             )
             .child(
                 div()
