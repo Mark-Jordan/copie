@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle` and the jiti loader instead of the whole 153 MB npm package.
+
 ### Jcode Desktop 0.9.1
 
 - Clicking a bash tool row in a conversation now expands it downward to show the command and its result. While the command is still running, the expanded row shows only the command and hides any partial output.
