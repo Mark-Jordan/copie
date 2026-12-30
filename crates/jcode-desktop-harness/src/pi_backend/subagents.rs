@@ -743,6 +743,7 @@ fn param_string(params: &Value, key: &str) -> Option<String> {
 #[derive(Clone)]
 pub(super) struct BridgeContext {
     pub workers: SharedWorkers,
+    pub watched: SharedWatched,
     pub updates: UpdateSender,
     pub subagents: Arc<SubagentStore>,
     pub control: ControlInfo,
@@ -1934,6 +1935,7 @@ mod tests {
         let updates = crate::harness::test_update_sender();
         BridgeContext {
             workers: Arc::new(Mutex::new(HashMap::new())),
+            watched: Arc::new(Mutex::new(HashSet::new())),
             updates,
             subagents: Arc::new(SubagentStore::with_directory(directory.to_path_buf())),
             control: ControlInfo::disabled(),

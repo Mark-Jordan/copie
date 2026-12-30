@@ -2499,6 +2499,76 @@ fn scenario_idle_worker_resumes_on_send() -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Scenario: an open panel keeps its pi process; a closed panel is reaped
+// ---------------------------------------------------------------------------
+
+fn scenario_watched_worker_survives_idle() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        if request.last_role() == "user" {
+            for marker in ["E2E_WATCHED_ONE", "E2E_WATCHED_TWO", "E2E_WATCHED_THREE"] {
+                if last.contains(marker) {
+                    return MockReply::Text(format!("{marker}_DONE"));
+                }
+            }
+        }
+        MockReply::Text("FALLBACK_WATCHED".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let _timeout_guard = EnvGuard::set(&[("PI_GUI_WORKER_INACTIVITY_MS", "2000".into())]);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    let turn = |bridge: &Bridge,
+                updates: &mut Vec<Update>,
+                marker: &str|
+     -> Result<Option<u32>, String> {
+        send_prompt(bridge, &session, &parent_session_prompt(marker));
+        let done = format!("{marker}_DONE");
+        if !wait_update_text(bridge, updates, &done, Duration::from_secs(30)) {
+            return Err(format!(
+                "{marker} did not finish: {}",
+                session_diagnostics(updates, &session)
+            ));
+        }
+        wait_mock_request(&server, Duration::from_secs(5), |request| {
+            request.last_role() == "user" && request.last_text().contains(marker)
+        })
+        .and_then(|request| request.pid)
+        .map(Some)
+        .ok_or_else(|| format!("{marker} provider request had no pi pid"))
+    };
+
+    let pid_one = turn(&bridge, &mut updates, "E2E_WATCHED_ONE")?
+        .ok_or("missing pid for E2E_WATCHED_ONE")?;
+    bridge.send(Command::Watch {
+        session_id: session.clone(),
+    });
+    std::thread::sleep(Duration::from_millis(4000));
+    let pid_two = turn(&bridge, &mut updates, "E2E_WATCHED_TWO")?
+        .ok_or("missing pid for E2E_WATCHED_TWO")?;
+    if pid_one != pid_two {
+        return Err(format!(
+            "watched session was reaped: pi pid changed from {pid_one} to {pid_two}"
+        ));
+    }
+
+    bridge.send(Command::Unwatch {
+        session_id: session.clone(),
+    });
+    std::thread::sleep(Duration::from_millis(4000));
+    let pid_three = turn(&bridge, &mut updates, "E2E_WATCHED_THREE")?
+        .ok_or("missing pid for E2E_WATCHED_THREE")?;
+    if pid_three == pid_two {
+        return Err(format!(
+            "unwatched session was not reaped: pi pid stayed {pid_two}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a local pi install; spawns real pi parent and child sessions against a local mock provider"]
 fn live_subagent_safety_e2e() {
@@ -2520,6 +2590,7 @@ fn live_subagent_safety_e2e() {
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),
         ("idle_worker_resumes_on_send", scenario_idle_worker_resumes_on_send),
+        ("watched_worker_survives_idle", scenario_watched_worker_survives_idle),
     ];
     let mut failures = Vec::new();
     let filter = std::env::var("PI_GUI_E2E_SCENARIO").ok();

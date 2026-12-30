@@ -50,6 +50,7 @@ fn user_message_count(data: &Value) -> usize {
 }
 
 type SharedWorkers = Arc<Mutex<HashMap<String, Sender<PiSessionCommand>>>>;
+type SharedWatched = Arc<Mutex<HashSet<String>>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InjectMode {
@@ -100,6 +101,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
     jcode_desktop_model::providers::ensure_agent_dir();
     subagents::reset_stale_running();
     let workers: SharedWorkers = Arc::new(Mutex::new(HashMap::new()));
+    let watched: SharedWatched = Arc::new(Mutex::new(HashSet::new()));
     let (control, listener) = match subagents::bind_control() {
         Ok((listener, info)) => (info, Some(listener)),
         Err(error) => {
@@ -109,6 +111,7 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
     };
     let context = BridgeContext {
         workers: workers.clone(),
+        watched,
         updates: updates.clone(),
         subagents: Arc::new(SubagentStore::default()),
         control,
@@ -158,12 +161,14 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
                 });
             }
             Command::Watch { session_id } => {
+                lock_watched(&context.watched).insert(session_id.clone());
                 if route(&workers, &session_id, PiSessionCommand::Watch) {
                     continue;
                 }
                 spawn_resume(context.clone(), session_id);
             }
             Command::Unwatch { session_id } => {
+                lock_watched(&context.watched).remove(&session_id);
                 unwatch_session(&workers, &session_id);
             }
             Command::Send {
@@ -263,6 +268,10 @@ fn run_bridge(updates: UpdateSender, commands: Receiver<Command>, _requested: Op
 
 fn lock_workers(workers: &SharedWorkers) -> std::sync::MutexGuard<'_, HashMap<String, Sender<PiSessionCommand>>> {
     workers.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn lock_watched(watched: &SharedWatched) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    watched.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 fn route(workers: &SharedWorkers, session_id: &str, command: PiSessionCommand) -> bool {
@@ -1608,7 +1617,31 @@ fn session_worker(
             activity.note_event(Instant::now());
             state.handle_event(record);
         }
-        if activity.timed_out(Instant::now()) {
+        if activity.timed_out(Instant::now())
+            && !state.streaming
+            && !lock_watched(&context.watched).contains(session_id)
+        {
+            // A command routed while we were deciding must be handled, not
+            // dropped. Holding the workers lock keeps routing out until the
+            // channel check and removal are atomic.
+            let pending = {
+                let mut map = lock_workers(&context.workers);
+                match commands.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(_) => {
+                        map.remove(session_id);
+                        None
+                    }
+                }
+            };
+            if let Some(command) = pending {
+                activity.note_event(Instant::now());
+                if state.handle_command(command, &rpc) {
+                    detached = true;
+                    break;
+                }
+                continue;
+            }
             let reason = format!(
                 "terminated after {} without activity",
                 if inactivity == WORKER_INACTIVITY_TIMEOUT {
@@ -1621,7 +1654,6 @@ fn session_worker(
                 binding.set_status("stopped", Some(reason.to_string()));
                 binding.deliver_report("stopped", &reason);
             }
-            lock_workers(&context.workers).remove(session_id);
             detached = true;
             break;
         }
@@ -1671,6 +1703,7 @@ mod tests {
         let updates = crate::harness::test_update_sender();
         BridgeContext {
             workers: Arc::new(Mutex::new(HashMap::new())),
+            watched: Arc::new(Mutex::new(HashSet::new())),
             updates,
             subagents: Arc::new(SubagentStore::with_directory(directory.to_path_buf())),
             control: subagents::disabled_control(),
