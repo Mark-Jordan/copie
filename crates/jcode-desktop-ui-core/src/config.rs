@@ -657,6 +657,15 @@ pub fn sidebar_font_size() -> f32 {
     normalize_sidebar_font_size(display().sidebar_font_size)
 }
 
+/// Project titles read two points above the session names so the grouping
+/// stays distinct at every sidebar size.
+pub const SIDEBAR_PROJECT_TITLE_OFFSET: f32 = 2.0;
+
+/// Project title size for the current sidebar font size.
+pub fn sidebar_project_title_font_size() -> f32 {
+    sidebar_font_size() + SIDEBAR_PROJECT_TITLE_OFFSET
+}
+
 /// Persist the sidebar font size and publish it immediately.
 pub fn set_sidebar_font_size(size: f32) -> Result<f32, String> {
     let size = normalize_sidebar_font_size(size);

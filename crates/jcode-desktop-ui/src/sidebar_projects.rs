@@ -325,8 +325,7 @@ impl Workspace {
             .as_deref()
             .is_some_and(|dir| Path::new(dir).join(".git").exists());
         let group: &'static str = "sidebar-project-header";
-        // Two points above the session names so the grouping reads first.
-        let label_size = crate::config::sidebar_font_size() + 2.0;
+        let label_size = crate::config::sidebar_project_title_font_size();
         div()
             .id(("sidebar-project", index))
             .debug_selector(move || format!("sidebar-project-{index}"))
