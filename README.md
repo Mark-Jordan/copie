@@ -1,8 +1,7 @@
 # copie
 
-A Windows desktop UI for the `pi` coding agent, built by forking
-[jcode-desktop](https://github.com/1jehuang/jcode-desktop) (MIT) and replacing
-its backend with a `pi --mode rpc` adapter.
+A Windows desktop UI for the `pi` coding agent, with a `pi --mode rpc`
+backend.
 
 `pi-gui` is a distinct application from the installed `jcode-desktop`: it uses
 its own instance socket/mutex, app id, state directory and config file, so both
@@ -228,4 +227,4 @@ removed from the UI.
 
 ## License
 
-MIT. Derived from [jcode-desktop](https://github.com/1jehuang/jcode-desktop).
+MIT.
