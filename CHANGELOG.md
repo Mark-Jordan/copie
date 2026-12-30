@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- The inline form for naming a new worktree now has a close button in its top right corner, so it can be dismissed with the mouse as well as Escape.
 - On Windows, opening copie no longer pops up a console window: the local speech engine warmed at startup, its archive extractor, and an interactive rebuild all start hidden.
 - Quick clicks on a session tab in another workspace now stay in that session. Panel focus is reconciled every frame so the highlight follows typing, and the panel that was just left could grab keyboard focus back as the switch settled, dragging the highlight straight back to the previous session; that outdated focus grab is now ignored for a moment after a deliberate switch.
 - Clicking the context ring in the composer now opens a context panel with the usage percentage and tokens, per-session context window choices (Auto, 200K, 400K, 1M or a custom value), the 80% auto-compaction threshold, the images in the conversation with a keep-recent limit, and a **Compact now** action. The window and image limit persist per session, and the pi extension prunes older images and triggers auto-compaction at 80%.

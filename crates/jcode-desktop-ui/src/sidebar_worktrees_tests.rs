@@ -333,6 +333,12 @@ fn worktree_form_validates_and_cancels_without_git_or_composer_submission(
     vcx.run_until_parked();
     assert!(text(vcx, "worktree-error"));
     workspace.read_with(vcx, |w, _| assert!(!w.worktrees.creating));
+    // The form's own close button dismisses it, and Escape still does too.
+    click(vcx, "worktree-create-close");
+    vcx.run_until_parked();
+    assert!(!text(vcx, "worktree-create-form"));
+    click(vcx, "sidebar-project-worktree-0");
+    assert!(text(vcx, "worktree-create-form"));
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(!text(vcx, "worktree-create-form"));
