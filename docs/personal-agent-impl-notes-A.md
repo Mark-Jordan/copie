@@ -72,3 +72,25 @@
   角色上限与活跃判定、validate_spawn_parent、project RPC 权限与幂等/回滚、project question → waiting_agent、clarify 3 轮上限与跨项目拒绝、
   ask_user/question_answer、project_answer 关闭问题、dispatch grant + revoke 级联、cross_project 请求与通知、worker result 证据校验拒绝与审计、
   项目 result 更新注册表 + 任务 grant 失效、base_options 角色环境与静态提示词、agent_settled 项目自动回报/显式去重/Personal 提醒一次。
+
+## 4. Jcode SDK 改动（需要同步到 Jcode 仓库）
+
+本机 `../jcode` 目录没有 `.git`，改动只在磁盘上；`crates/jcode-desktop-harness/Cargo.toml` 通过
+`jcode-sdk = { path = "../../../jcode/crates/jcode-sdk", features = ["local-bridge"] }` 依赖它。
+上游 Jcode 仓库需落地 `crates/jcode-harness-api/src/events.rs` 中 `SessionInfo` 的这 4 个字段，
+并给 jcode 内所有 `SessionInfo { .. }` 字面量补 `None`（本机已补 60+ 处）：
+
+```rust
+/// Agent role of this session (`personal`, `project`, or `worker`).
+#[serde(default, skip_serializing_if = "Option::is_none")]
+pub role: Option<String>,
+/// Project this session belongs to (a Project Lead or its worker).
+#[serde(default, skip_serializing_if = "Option::is_none")]
+pub project_id: Option<String>,
+/// Who registered the project: `user` or `agent`.
+#[serde(default, skip_serializing_if = "Option::is_none")]
+pub project_origin: Option<String>,
+/// Worker function (`dev`, `verify`, `review`, `research`, `docs`, `general`).
+#[serde(default, skip_serializing_if = "Option::is_none")]
+pub worker_function: Option<String>,
+```
