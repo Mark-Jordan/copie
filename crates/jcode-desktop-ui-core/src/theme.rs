@@ -96,6 +96,41 @@ impl Theme {
         color
     }
 
+    /// Composite a translucent surface tint over an opaque base so the result
+    /// paints as one solid layer. Windows accumulates destination alpha across
+    /// painted layers (`dst_a = src_a + dst_a`), so a surface drawn on top of
+    /// another translucent region must be opaque instead of translucent.
+    pub fn solid_over(top: Rgba, base: Rgba) -> Rgba {
+        let base = Self::opaque(base);
+        let a = top.a;
+        Rgba {
+            r: top.r * a + base.r * (1.0 - a),
+            g: top.g * a + base.g * (1.0 - a),
+            b: top.b * a + base.b * (1.0 - a),
+            a: 1.0,
+        }
+    }
+
+    /// Base glass surface for a translucent palette. The sidebar, the canvas
+    /// column and the focused pane each paint this one translucent layer over
+    /// the blurred desktop, so the whole window shares one tint and one alpha.
+    pub fn glass_base(&self) -> Rgba {
+        self.HEADER_BG
+    }
+
+    /// Pane background drawn on top of [`Self::glass_base`] for a translucent
+    /// palette: the focused pane shows the base itself (no second layer), an
+    /// unfocused pane paints its tint composited over the base, opaque.
+    pub fn glass_panel(&self, focused: bool) -> Rgba {
+        if focused {
+            let mut clear = self.PANEL_BG;
+            clear.a = 0.0;
+            clear
+        } else {
+            Self::solid_over(self.PANEL_BG, self.glass_base())
+        }
+    }
+
     /// A light wash of the CLI prompt-number rainbow in reverse hue order.
     /// Newest prompts start violet and older prompts move toward red, retaining
     /// the exponential fade back into the palette's card paper rather than gray.
@@ -1259,6 +1294,12 @@ mod tests {
     }
 
     fn painted_over(theme: &Theme, role: Rgba, wallpaper: Rgba) -> Rgba {
+        if theme.is_translucent() {
+            // Translucent palettes paint one alpha layer per region over the
+            // compositor-blurred desktop; nothing stacks a canvas layer under
+            // it. Measure that single layer over the wallpaper, the worst case.
+            return over(role, wallpaper);
+        }
         let canvas = over(theme.BG, wallpaper);
         if role == theme.BG {
             canvas
@@ -1466,7 +1507,19 @@ mod tests {
             );
         }
         let theme = &raw_themes()[preset.index()];
-        assert!(theme.BG.a < 0.75 && theme.PANEL_BG.a < 1.0);
+        // Still translucent, but opaque enough to carry text over a white
+        // desktop without a second layer underneath.
+        assert!(theme.BG.a < 0.8 && theme.PANEL_BG.a < 1.0);
+        for role in [theme.BG, theme.PANEL_BG, theme.HEADER_BG, theme.TOOL_BG, theme.CODE_BG, theme.INPUT_BG] {
+            assert!(
+                contrast(theme.TEXT, painted(theme, role)) >= 4.5,
+                "single-layer contrast on {role:?}"
+            );
+            assert!(
+                contrast(theme.TEXT_DIM, painted(theme, role)) >= 4.5,
+                "single-layer dim contrast on {role:?}"
+            );
+        }
         for age in [0, 1, 6, 40, usize::MAX] {
             assert_eq!(theme.prompt_background(age), theme.USER_BG);
             assert_eq!(theme.prompt_background(age).a, 1.0);
@@ -1490,6 +1543,34 @@ mod tests {
     }
 
     #[test]
+    fn translucent_glass_regions_keep_one_layer_per_region() {
+        let glass = &raw_themes()[ThemePreset::Glass.index()];
+        assert_eq!(glass.glass_base(), glass.HEADER_BG);
+        // The focused pane shows the base layer the canvas column painted, so
+        // it adds no second translucent surface.
+        assert_eq!(glass.glass_panel(true).a, 0.0);
+        // An unfocused pane composites its tint over the base, opaque, because
+        // Windows accumulates destination alpha across painted layers.
+        let unfocused = glass.glass_panel(false);
+        assert_eq!(unfocused.a, 1.0);
+        let base = Theme::opaque(glass.glass_base());
+        let tint = glass.PANEL_BG;
+        let expected = Rgba {
+            r: tint.r * tint.a + base.r * (1.0 - tint.a),
+            g: tint.g * tint.a + base.g * (1.0 - tint.a),
+            b: tint.b * tint.a + base.b * (1.0 - tint.a),
+            a: 1.0,
+        };
+        assert_eq!(unfocused, expected);
+        // Every region the translucent layout paints (sidebar, canvas column,
+        // focused pane) shares the base, so the whole window is one tint.
+        let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
+        assert_eq!(liquid.glass_base(), liquid.HEADER_BG);
+        assert_eq!(liquid.glass_panel(true).a, 0.0);
+        assert_eq!(liquid.glass_panel(false).a, 1.0);
+    }
+
+    #[test]
     fn liquid_glass_uses_one_translucent_light_glass_base_for_every_surface() {
         let preset = ThemePreset::LiquidGlass;
         assert_eq!(ThemePreset::from_id("liquid-glass"), preset);
@@ -1498,12 +1579,13 @@ mod tests {
         assert!(theme.is_translucent());
         assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");
         // Every surface role is a translucent tint, never an opaque white or
-        // black hard block.
+        // black hard block. Prompt cards are the exception: they cover
+        // transcript text, so they stay solid like the dark Glass palette.
+        assert_eq!(theme.USER_BG.a, 1.0);
         for role in [
             theme.BG,
             theme.PANEL_BG,
             theme.HEADER_BG,
-            theme.USER_BG,
             theme.TOOL_BG,
             theme.CODE_BG,
             theme.CODE_HEADER_BG,

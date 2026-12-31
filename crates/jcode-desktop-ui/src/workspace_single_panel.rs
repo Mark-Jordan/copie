@@ -152,7 +152,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .pt(px(inset))
-            .bg(Theme::global().window_root_background(false))
+            .bg(if Theme::global().is_translucent() {
+                // One glass layer for the whole window; the window root stays
+                // clear for translucent palettes so alpha is painted once.
+                Theme::global().glass_base()
+            } else {
+                Theme::global().window_root_background(false)
+            })
             .font_family(Theme::global().FONT_UI)
             .text_size(px(14.0 * crate::config::get().appearance.text_scale))
             .text_color(Theme::global().TEXT)

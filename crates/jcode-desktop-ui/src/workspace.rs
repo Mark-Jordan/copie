@@ -5323,7 +5323,14 @@ impl Workspace {
                 .h(px(panel_h - top))
                 .flex_none()
                 // Paint focus on each pane, rather than inheriting the shared sheet.
-                .bg(Theme::global().panel_background(focused))
+                // A translucent palette already painted its single glass layer
+                // on the canvas column: the focused pane shows it, and an
+                // unfocused pane composites over it so alpha never stacks.
+                .bg(if Theme::global().is_translucent() {
+                    Theme::global().glass_panel(focused)
+                } else {
+                    Theme::global().panel_background(focused)
+                })
                 .when(folders, |el| el.rounded(px(CORNER_RADIUS)))
                 .when(!folders, |el| {
                     el.rounded(px(CORNER_RADIUS))
@@ -7419,8 +7426,14 @@ impl Workspace {
                 .absolute()
                 .size_full()
             })
-            .when(!folders, |el| el.bg(Theme::global().HEADER_BG))
-            // Folder mode leaves this transparent: the native path owns its tab.
+            // Folder mode leaves this transparent for opaque palettes: the
+            // window root paints the backdrop there. A translucent palette
+            // (Glass, Liquid Glass, or background opacity below 100%) keeps
+            // the root clear so each region paints one alpha layer itself;
+            // without this the sidebar showed the raw desktop behind its ink.
+            .when(!folders || Theme::global().is_translucent(), |el| {
+                el.bg(Theme::global().glass_base())
+            })
             // The selected tab's sheet is painted here, inside the sidebar's
             // own retained subtree, so it is cleared, measured and painted in
             // the same subtree and can never outlive the rows that measured it.
@@ -10161,6 +10174,13 @@ impl Render for Workspace {
                             .min_h_0()
                             .flex()
                             .flex_col()
+                            // Translucent palettes paint their single glass
+                            // layer here: the tab strip, pane gaps and the
+                            // focused pane all share this one tint, instead of
+                            // letting the raw desktop show around the panes.
+                            .when(Theme::global().is_translucent(), |el| {
+                                el.bg(Theme::global().glass_base())
+                            })
                             .pt(px(content_top_inset))
                             .pl(px(connector_width))
                             .pr(px(right_margin))

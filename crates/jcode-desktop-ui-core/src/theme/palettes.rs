@@ -469,9 +469,12 @@ pub(super) fn pure_black() -> Theme {
 }
 
 /// Frosted glass: translucent smoky surfaces over the compositor-blurred
-/// wallpaper. Only this palette has a translucent canvas, which is what asks
-/// the window for a blurred background. Surfaces stack (canvas, then pane,
-/// then controls), so each layer adds a little tint rather than repainting.
+/// wallpaper. Translucency asks the window for a blurred background. Each
+/// region paints its surface once over the desktop (the sidebar, the canvas
+/// column and the focused pane share `HEADER_BG`), and the alphas are high
+/// enough that text keeps WCAG 4.5:1 even over a white wallpaper: the window
+/// compositor accumulates destination alpha across painted layers on Windows,
+/// so a surface cannot rely on another translucent layer underneath it.
 /// Prompt cards stay solid because sticky prompts cover transcript text.
 pub(super) fn glass() -> Theme {
     let mut theme = Palette {
@@ -491,10 +494,10 @@ pub(super) fn glass() -> Theme {
         warn: 0xf0c47e,
     }
     .theme();
-    theme.BG = rgba_c(0x0e101480);
+    theme.BG = rgba_c(0x0e1014bd);
     theme.CANVAS_DOT = rgba_c(0xffffff10);
-    theme.PANEL_BG = rgba_c(0x14161b99);
-    theme.HEADER_BG = rgba_c(0x1c1f2566);
+    theme.PANEL_BG = rgba_c(0x101217cc);
+    theme.HEADER_BG = rgba_c(0x1d222bc7);
     theme.PANEL_BORDER = rgba_c(0xffffff1f);
     theme.PANEL_BORDER_FOCUS = rgba_c(0xffffff66);
     theme.TOOL_BORDER = rgba_c(0xffffff1a);
@@ -505,12 +508,12 @@ pub(super) fn glass() -> Theme {
     theme.PROMPT_TINT_STRENGTH = 0.0;
     theme.TEXT_USER = rgb_c(0xffffff);
     theme.HEADING = rgb_c(0xffffff);
-    theme.INPUT_BG = rgba_c(0x0b0c0fa6);
-    theme.TOOL_BG = rgba_c(0xffffff0d);
-    theme.CODE_BG = rgba_c(0x0b0c0f99);
-    theme.CODE_HEADER_BG = rgba_c(0xffffff0d);
-    theme.INLINE_CODE_BG = rgba_c(0xffffff1a);
-    theme.MINIMAP_BG = rgba_c(0x14161bd9);
+    theme.INPUT_BG = rgba_c(0x0b0c0fd1);
+    theme.TOOL_BG = rgba_c(0x1a1d23cc);
+    theme.CODE_BG = rgba_c(0x0b0c0fd1);
+    theme.CODE_HEADER_BG = rgba_c(0x15171cd9);
+    theme.INLINE_CODE_BG = rgba_c(0x2a2d35d9);
+    theme.MINIMAP_BG = rgba_c(0x14161be6);
     theme.LINK = rgb_c(0x8ec2ff);
     theme.SELECTION = rgba_c(0x3a83f773);
     theme.CURSOR = theme.HEADING;
@@ -519,9 +522,9 @@ pub(super) fn glass() -> Theme {
 
 /// Liquid Glass: a light, cool-tinted glass base where every surface is a
 /// translucent wash of the same tint instead of opaque white paper. The window
-/// compositor blurs the desktop behind the translucent canvas; panels, controls
-/// and code blocks only add tinted alpha layers (no per-element blur) so the
-/// stack stays cheap and the hierarchy comes from tint strength, not hard white.
+/// compositor blurs the desktop behind the translucent surface; regions paint
+/// one layer each and the alphas are high enough that the dark ink keeps WCAG
+/// 4.5:1 even over a black wallpaper (the worst case for a light glass).
 pub(super) fn liquid_glass() -> Theme {
     let mut theme = Palette {
         bg: 0xeaf2fa,
@@ -540,10 +543,10 @@ pub(super) fn liquid_glass() -> Theme {
         warn: 0x7a5317,
     }
     .theme();
-    theme.BG = rgba_c(0xeaf2fab8);
+    theme.BG = rgba_c(0xeaf2facc);
     theme.CANVAS_DOT = rgba_c(0x1c273312);
-    theme.PANEL_BG = rgba_c(0xf3f8fed6);
-    theme.HEADER_BG = rgba_c(0xdce8f5cc);
+    theme.PANEL_BG = rgba_c(0xf3f8fecc);
+    theme.HEADER_BG = rgba_c(0xdce8f5d1);
     theme.PANEL_BORDER = rgba_c(0x46698c38);
     theme.PANEL_BORDER_FOCUS = rgba_c(0x2f5c868c);
     theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
@@ -557,21 +560,21 @@ pub(super) fn liquid_glass() -> Theme {
     theme.ACCENT_MUTED = rgb_c(0x35577a);
     theme.USER_ACCENT = rgb_c(0x2f5c86);
     theme.AI_ACCENT = rgb_c(0x35695b);
-    theme.USER_BG = rgba_c(0xe7f0fab8);
+    theme.USER_BG = rgb_c(0xe7f0fa);
     theme.PROMPT_TINT_STRENGTH = 0.04;
-    theme.TOOL_BG = rgba_c(0xd6e5f58c);
+    theme.TOOL_BG = rgba_c(0xd6e5f5cc);
     theme.TOOL_TEXT = rgb_c(0x2f4056);
     theme.TOOL_BORDER = rgba_c(0x46698c2e);
     theme.REASONING_BG = rgba_c(0x46698c12);
     theme.ERROR_BG = rgba_c(0xa336361f);
-    theme.CODE_BG = rgba_c(0xe6f0facc);
+    theme.CODE_BG = rgba_c(0xe6f0fad1);
     theme.CODE_BORDER = rgba_c(0x46698c2e);
-    theme.CODE_HEADER_BG = rgba_c(0xd4e4f4a6);
+    theme.CODE_HEADER_BG = rgba_c(0xd4e4f4d1);
     theme.CODE_GUTTER = rgb_c(0x41536a);
-    theme.INLINE_CODE_BG = rgba_c(0xcbddf0a6);
+    theme.INLINE_CODE_BG = rgba_c(0xcbddf0d9);
     theme.QUOTE_BG = rgba_c(0x46698c14);
     theme.TABLE_STRIPE = rgba_c(0x46698c0f);
-    theme.INPUT_BG = rgba_c(0xeef5fdb3);
+    theme.INPUT_BG = rgba_c(0xeef5fdd1);
     theme.INPUT_BORDER = rgba_c(0x2f5c8652);
     theme.CURSOR = theme.TEXT;
     theme.HEADING = theme.TEXT;
@@ -585,6 +588,6 @@ pub(super) fn liquid_glass() -> Theme {
     theme.MINIMAP_VIEWPORT = rgba_c(0x2f5c8666);
     theme.MINIMAP_PANEL = rgb_c(0x7c93ad);
     theme.MINIMAP_PANEL_BUSY = rgb_c(0x2f5c86);
-    theme.MINIMAP_BG = rgba_c(0xe4eef9d9);
+    theme.MINIMAP_BG = rgba_c(0xe4eef9e6);
     theme
 }

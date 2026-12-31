@@ -9,6 +9,8 @@
 
 - New **Liquid Glass / 液态玻璃** theme: a light, cool-tinted glass palette where the sidebar, panels, settings dialog, buttons, inputs, chat options and code blocks all use translucent tinted surfaces over the compositor-blurred window instead of opaque white blocks, with readable ink and tinted inline code, quotes, selections and diffs. Blur stays on the window background; inner controls only layer tint.
 
+- The frosted glass themes (Glass and Liquid Glass, and any theme with background opacity below 100%) now paint one glass layer on the sidebar and the canvas column in the default folder-tab layout, so the sidebar no longer shows the raw desktop behind white text and the left and right sides share the same tint. The focused pane sits on that layer instead of stacking a second translucent surface (Windows accumulates destination alpha across layers), unfocused panes composite over it opaquely, and the glass surface alphas are high enough that primary and secondary text keep 4.5:1 contrast over a white or black desktop.
+
 - Release packages now ship the pi coding agent and Node, so copie works on a machine with neither installed. copie starts the bundled pi next to its executable before falling back to `PI_DESKTOP_PI` or pi on `PATH`; the bundle keeps only pi's 11 MB `dist/bundle`, the jiti loader and the 2.2 MB photon-node image resizer instead of the whole 153 MB npm package.
 - Release builds are smaller: the desktop binary is linked with thin LTO, one codegen unit per crate and stripped symbols (no panic-abort), and packages are compressed with deflate level 9 and `gzip -9`.
 
