@@ -3327,6 +3327,9 @@ impl Panel {
                 if let Some(post_tokens) = post_tokens {
                     self.context_tokens = Some(*post_tokens);
                 }
+                if self.status == "compacting" {
+                    self.status = "idle".into();
+                }
             }
             ApiEvent::KvCacheMiss { .. } => {
                 if let Some(notice) = cache_miss::CacheMissNotice::from_event(event) {

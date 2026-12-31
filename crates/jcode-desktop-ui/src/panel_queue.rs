@@ -267,11 +267,17 @@ impl Panel {
                     let _ = panel.update(cx, |this, cx| this.send_queued_prompts(cx));
                 });
             }
+            ApiEvent::Compaction { .. } => {
+                let panel = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = panel.update(cx, |this, cx| this.send_queued_prompts(cx));
+                });
+            }
             _ => {}
         }
     }
 
-    pub(super) fn send_queued_prompts(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn send_queued_prompts(&mut self, cx: &mut Context<Self>) {
         if !self.prompt_session_ready() {
             return;
         }

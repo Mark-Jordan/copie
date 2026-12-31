@@ -2295,6 +2295,11 @@ impl Workspace {
         self.bridge = bridge;
     }
 
+    #[cfg(test)]
+    pub fn set_test_sessions(&mut self, sessions: Vec<jcode_sdk::SessionInfo>) {
+        self.sessions = sessions;
+    }
+
     /// Seed accounts for tests, bypassing the CLI.
     #[cfg(test)]
     pub fn set_test_accounts(&mut self, accounts: Vec<accounts::Account>) {
@@ -2834,10 +2839,18 @@ impl Workspace {
                 for slot in &self.slots {
                     if slot.panel.read(cx).session_id == session_id {
                         slot.panel.update(cx, |panel, cx| {
+                            let was_compacting = panel.status == "compacting";
+                            if was_compacting {
+                                panel.status = "idle".into();
+                                panel.connection_phase.clear();
+                            }
                             if panel.is_pending_session() {
                                 panel.status = crate::i18n::tr("Session creation failed · draft retained").into();
                             }
                             panel.items.push(crate::panel::Item::Error(reason.clone()));
+                            if was_compacting {
+                                panel.send_queued_prompts(cx);
+                            }
                             crate::sounds::play(crate::sounds::Cue::Error, cx);
                             cx.notify();
                         });

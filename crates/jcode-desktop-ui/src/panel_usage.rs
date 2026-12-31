@@ -583,6 +583,11 @@ impl Panel {
             return;
         }
         self.close_context_popover(cx);
+        // Compaction can block the backend for a while before its events
+        // arrive. Show the activity immediately so the turn and sidebar carry
+        // a loading mark and prompts typed meanwhile queue instead of looking
+        // ignored.
+        self.status = "compacting".into();
         self.bridge.send(Command::SessionOperation {
             session_id: self.session_id.clone(),
             operation: SessionOperation::Compact,
@@ -1683,6 +1688,112 @@ mod tests {
         assert_eq!(metered_source_key(Some("openai"), Some("oauth")), None);
         assert_eq!(metered_source_key(Some("copilot"), None), None);
         assert_eq!(metered_source_key(None, Some("api key")), None);
+    }
+
+    #[gpui::test]
+    fn manual_compaction_shows_activity_and_flushes_a_queued_prompt(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (bridge, commands) = crate::harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            workspace.push_test_panel("compaction-ui", cx);
+            workspace.set_test_sessions(vec![
+                serde_json::from_value(serde_json::json!({
+                    "session_id": "compaction-ui",
+                    "title": "Compaction UI",
+                    "status": "idle"
+                }))
+                .unwrap(),
+            ]);
+            let panel = workspace.test_panel(0).unwrap();
+            panel.update(cx, |panel, _| {
+                panel.provider = Some("openai".into());
+                panel.auth_method = Some("oauth".into());
+                panel.model = Some("gpt-5.6-sol".into());
+                panel.context_tokens = Some(106_767);
+                panel.context_window_reported = Some(360_000);
+                panel.history_loaded = true;
+                *panel.items = vec![
+                    Item::User("Earlier prompt".into()),
+                    Item::Assistant("Earlier reply".into()),
+                ];
+            });
+            workspace
+        });
+        vcx.run_until_parked();
+        let meter = vcx.debug_bounds("panel-context-meter").expect("context meter");
+        vcx.simulate_click(meter.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let compact = vcx.debug_bounds("panel-context-compact").expect("compact button");
+        vcx.simulate_click(compact.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SessionOperation {
+                operation: SessionOperation::Compact,
+                ..
+            })
+        ));
+
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        panel.read_with(vcx, |panel, _| {
+            assert_eq!(panel.status, "compacting");
+            assert!(panel.activity_active());
+            assert_eq!(panel.status_line(), "Compacting context");
+            assert!(panel.sidebar_activity().is_some());
+        });
+        assert!(vcx.debug_bounds("transcript-activity").is_some());
+        assert!(vcx.debug_bounds("panel-activity-spinner").is_some());
+        assert!(vcx.debug_bounds("panel-activity-label").is_some());
+        assert!(
+            vcx.debug_bounds("sidebar-session-spinner-0").is_some(),
+            "the sidebar session row shows a loading mark while compacting"
+        );
+
+        vcx.update(|window, cx| {
+            let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+            window.focus(&handle, cx);
+        });
+        vcx.simulate_input("follow up after compaction");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(
+            commands.try_recv().is_err(),
+            "a prompt typed while compacting must wait instead of vanishing"
+        );
+        panel.read_with(vcx, |panel, cx| {
+            assert!(panel.has_queued_prompts());
+            assert!(panel.input.read(cx).content.is_empty());
+        });
+
+        panel.update(vcx, |panel, cx| {
+            panel.apply(
+                &ApiEvent::Compaction {
+                    session_id: "compaction-ui".into(),
+                    trigger: "manual".into(),
+                    pre_tokens: Some(106_767),
+                    post_tokens: Some(12_000),
+                },
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::Send { content, .. }) if content == "follow up after compaction"),
+            "the queued prompt sends once compaction completes"
+        );
+        panel.read_with(vcx, |panel, _| {
+            assert_eq!(panel.context_tokens, Some(12_000));
+            assert!(!panel.activity_active());
+            assert_eq!(panel.status_line(), "Ready");
+            assert!(panel.sidebar_activity().is_none());
+            assert!(!panel.has_queued_prompts());
+        });
+        assert!(vcx.debug_bounds("transcript-activity").is_none());
+        assert!(vcx.debug_bounds("sidebar-session-spinner-0").is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- Manual context compaction now shows its activity immediately: the transcript tail shows a loading indicator beside “Compacting context”, the sidebar session row shows its loading mark, and prompts typed while compaction runs wait in the queue and send when it finishes instead of appearing to disappear.
 - Editing or resending a sent prompt now puts its attached images and videos back in the composer (and on the resent turn) instead of only recalling the text.
 - A queued prompt above the composer no longer breaks the glass edge: the attached input's flowing outline now runs cleanly down both sides and around the bottom instead of cutting a diagonal chord across the box, and the queue shares the composer's translucent surface in glass themes (render with `python3 scripts/screenshot.py --theme liquid-glass --transcript streaming --queue-preview`).
 - Light Glass / 亮色玻璃 now uses a bright pure-white body (neutral gray ink and borders, no warm yellow cast) with the same partial transparency instead of the warm beige tint; the background opacity setting now reaches fully opaque at 100% for the glass themes too, and the glass window uses plain transparency instead of the tinted acrylic backdrop (render with `python3 scripts/screenshot.py --theme light-glass`).
