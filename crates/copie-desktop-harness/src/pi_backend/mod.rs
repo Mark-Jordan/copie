@@ -42,17 +42,42 @@ const STATE_TIMEOUT: Duration = Duration::from_secs(15);
 const REWIND_POLL_ATTEMPTS: usize = 60;
 const REWIND_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Number of user prompts in a pi `get_messages` reply.
-fn user_message_count(data: &Value) -> usize {
-    data.get("messages")
-        .and_then(Value::as_array)
-        .map(|messages| {
-            messages
-                .iter()
-                .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-                .count()
+/// User prompts on the active branch of a pi `get_entries` reply, oldest
+/// first. Compaction summaries and other non-user entries are skipped, and
+/// abandoned branches are ignored, so the list matches the desktop's prompt
+/// numbering even after compaction or an earlier rewind.
+fn active_user_prompts(data: &Value) -> Vec<&Value> {
+    let Some(entries) = data.get("entries").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let by_id: HashMap<&str, &Value> = entries
+        .iter()
+        .filter_map(|entry| Some((entry.get("id")?.as_str()?, entry)))
+        .collect();
+    let mut chain = Vec::new();
+    let mut leaf = data.get("leafId").and_then(Value::as_str);
+    while let Some(id) = leaf {
+        let Some(entry) = by_id.get(id) else {
+            break;
+        };
+        chain.push(*entry);
+        leaf = entry.get("parentId").and_then(Value::as_str);
+    }
+    chain.reverse();
+    chain
+        .into_iter()
+        .filter(|entry| {
+            if entry.get("type").and_then(Value::as_str) != Some("message") {
+                return false;
+            }
+            let message = &entry["message"];
+            if message.get("role").and_then(Value::as_str) != Some("user") {
+                return false;
+            }
+            let (text, images) = sessions::content_text_and_images(&message["content"]);
+            !text.trim().is_empty() || !images.is_empty()
         })
-        .unwrap_or(0)
+        .collect()
 }
 
 type SharedWorkers = Arc<Mutex<HashMap<String, Sender<PiSessionCommand>>>>;
@@ -1417,15 +1442,20 @@ impl WorkerState {
     /// that message's parent, so the prompt and everything after it leave the
     /// context while the session file and id stay the same.
     fn rewind_before_prompt(&mut self, rpc: &PiRpc, ordinal: usize) -> Result<(), String> {
-        let data = rpc.request_default(json!({ "type": "get_fork_messages" }))?;
-        let entry_id = data
-            .get("messages")
-            .and_then(Value::as_array)
-            .and_then(|messages| messages.get(ordinal))
-            .and_then(|message| message.get("entryId"))
+        let data = rpc.request_default(json!({ "type": "get_entries" }))?;
+        let prompts = active_user_prompts(&data);
+        let target = prompts
+            .get(ordinal)
+            .ok_or_else(|| tr("could not find that message in the pi session"))?;
+        let entry_id = target
+            .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| tr("could not find that message in the pi session"))?
             .to_string();
+        let parent_id = target
+            .get("parentId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         rpc.request(
             json!({
                 "type": "prompt",
@@ -1434,10 +1464,10 @@ impl WorkerState {
             Duration::from_secs(15),
         )?;
         // `prompt` answers on preflight, before the command handler finishes,
-        // so wait for the context to actually shrink before the resend lands.
+        // so wait for the leaf to actually move before the resend lands.
         for _ in 0..REWIND_POLL_ATTEMPTS {
-            let messages = rpc.request_default(json!({ "type": "get_messages" }))?;
-            if user_message_count(&messages) == ordinal {
+            let entries = rpc.request_default(json!({ "type": "get_entries" }))?;
+            if entries.get("leafId").and_then(Value::as_str) == parent_id.as_deref() {
                 return Ok(());
             }
             std::thread::sleep(REWIND_POLL_INTERVAL);
@@ -3085,5 +3115,38 @@ mod tests {
         let unused = routes[1].usage.as_ref().expect("usage history is available");
         assert_eq!(unused.count, 0);
         assert!(unused.tracking_started_unix_secs.is_some());
+    }
+
+    #[test]
+    fn active_user_prompts_follow_the_branch_through_compaction() {
+        let data = json!({
+            "leafId": "change",
+            "entries": [
+                {"type": "message", "id": "first", "parentId": null,
+                 "message": {"role": "user", "content": "one"}},
+                {"type": "message", "id": "kept", "parentId": "first",
+                 "message": {"role": "assistant", "content": []}},
+                {"type": "compaction", "id": "compact", "parentId": "kept",
+                 "firstKeptEntryId": "kept", "summary": "old"},
+                {"type": "message", "id": "failed", "parentId": "compact",
+                 "message": {"role": "user", "content": "two"}},
+                {"type": "message", "id": "err", "parentId": "failed",
+                 "message": {"role": "assistant", "content": [], "stopReason": "error"}},
+                {"type": "context_edit", "id": "edit", "parentId": "err",
+                 "targetId": "err", "replacement": null},
+                {"type": "model_change", "id": "change", "parentId": "edit"},
+                // Abandoned branch from an earlier rewind must not shift the
+                // numbering.
+                {"type": "message", "id": "stale", "parentId": "compact",
+                 "message": {"role": "user", "content": "abandoned"}},
+            ]
+        });
+        let prompts = active_user_prompts(&data);
+        let ids: Vec<&str> = prompts
+            .iter()
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(ids, vec!["first", "failed"]);
+        assert_eq!(prompts[1].get("parentId").and_then(Value::as_str), Some("compact"));
     }
 }
