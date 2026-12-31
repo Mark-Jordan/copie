@@ -115,13 +115,61 @@ pub struct SoundsConfig {
     pub enabled: bool,
 }
 
-/// Built-in pi agents. Both switches are off until the user enables them in
-/// Settings. `swarm` is reserved for the multi-agent orchestration layer.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+/// Built-in pi agents. `subagents` and `swarm` are off until the user enables
+/// them in Settings. The Personal Agent is on by default: its switch, self-wake
+/// and the assistant limits below are read by the Bridge from the same file.
+pub const PROJECT_WORKERS_DEFAULT: u32 = 3;
+pub const PROJECT_WORKERS_MIN: u32 = 1;
+pub const PROJECT_WORKERS_MAX: u32 = 4;
+pub const COMPACT_PERCENT_DEFAULT: u32 = 80;
+pub const CLARIFY_ROUNDS_DEFAULT: u32 = 3;
+pub const CLARIFY_TIMEOUT_MIN_DEFAULT: u32 = 30;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AgentsConfig {
     pub subagents: bool,
     pub swarm: bool,
+    /// Personal Agent enabled and opened at startup.
+    pub personal: bool,
+    /// Self-wake an idle parent for terminal, question and blocked reports.
+    pub background_wake: bool,
+    /// Active workers a Project Lead may run (1..=4).
+    pub project_workers: u32,
+    /// Context percentage at which the extension compacts a session.
+    pub compact_percent: u32,
+    /// Clarify rounds allowed per question (1..=3).
+    pub clarify_rounds: u32,
+    /// Minutes before a waiting question is treated as timed out.
+    pub clarify_timeout_min: u32,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            subagents: false,
+            swarm: false,
+            personal: true,
+            background_wake: true,
+            project_workers: PROJECT_WORKERS_DEFAULT,
+            compact_percent: COMPACT_PERCENT_DEFAULT,
+            clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
+            clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
+        }
+    }
+}
+
+impl AgentsConfig {
+    /// Clamp the numeric limits to the ranges the Bridge enforces.
+    pub fn normalized(mut self) -> Self {
+        self.project_workers = self
+            .project_workers
+            .clamp(PROJECT_WORKERS_MIN, PROJECT_WORKERS_MAX);
+        self.compact_percent = self.compact_percent.clamp(50, 95);
+        self.clarify_rounds = self.clarify_rounds.clamp(1, CLARIFY_ROUNDS_DEFAULT);
+        self.clarify_timeout_min = self.clarify_timeout_min.clamp(5, 240);
+        self
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -315,6 +363,7 @@ impl DesktopConfig {
         if self.terminal.shell.is_empty() {
             self.terminal.shell = jcode_desktop_model::terminal_shell::AUTO.into();
         }
+        self.agents = self.agents.normalized();
         self
     }
 
@@ -450,26 +499,38 @@ pub fn agents() -> AgentsConfig {
         .clone()
 }
 
-/// Persist the built-in agent switches, then publish them to the running UI.
-pub fn set_agents(subagents: bool, swarm: bool) -> Result<AgentsConfig, String> {
+/// Write every `[agents]` key so the file matches the returned config.
+fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), String> {
+    let values = toml::Value::try_from(next).map_err(|error| error.to_string())?;
+    for key in [
+        "subagents",
+        "swarm",
+        "personal",
+        "background_wake",
+        "project_workers",
+        "compact_percent",
+        "clarify_rounds",
+        "clarify_timeout_min",
+    ] {
+        persist_value_at(path, true, "agents", key, &values[key].to_string()).map_err(|error| {
+            crate::i18n::tr_fmt(
+                "Could not save Desktop agent setting: {}",
+                &[&error.to_string()],
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Persist the agent switches, then publish them to the running UI.
+pub fn set_agents(next: AgentsConfig) -> Result<AgentsConfig, String> {
     let state = AGENTS.get_or_init(|| std::sync::RwLock::new(get().agents.clone()));
     let mut state = state
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let next = AgentsConfig { subagents, swarm };
+    let next = next.normalized();
     #[cfg(not(any(test, feature = "test-support")))]
-    {
-        let values = toml::Value::try_from(&next).map_err(|error| error.to_string())?;
-        for key in ["subagents", "swarm"] {
-            persist_value_at(&path(), true, "agents", key, &values[key].to_string())
-                .map_err(|error| {
-                    crate::i18n::tr_fmt(
-                        "Could not save Desktop agent setting: {}",
-                        &[&error.to_string()],
-                    )
-                })?;
-        }
-    }
+    persist_agents_at(&path(), &next)?;
     *state = next.clone();
     Ok(next)
 }
@@ -1281,8 +1342,11 @@ fn load() -> DesktopConfig {
     {
         return DesktopConfig::default();
     }
-    let path = path();
-    match fs::read_to_string(&path) {
+    load_from(&path())
+}
+
+fn load_from(path: &std::path::Path) -> DesktopConfig {
+    match fs::read_to_string(path) {
         Ok(text) => match parse(&text, true) {
             Ok(config) => config.normalize(),
             Err(error) => {
@@ -1390,6 +1454,12 @@ mod tests {
         let defaults = super::DesktopConfig::default();
         assert!(!defaults.agents.subagents);
         assert!(!defaults.agents.swarm);
+        assert!(defaults.agents.personal);
+        assert!(defaults.agents.background_wake);
+        assert_eq!(defaults.agents.project_workers, 3);
+        assert_eq!(defaults.agents.compact_percent, 80);
+        assert_eq!(defaults.agents.clarify_rounds, 3);
+        assert_eq!(defaults.agents.clarify_timeout_min, 30);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(&path, "[appearance]\ntheme = \"pure_black\"\n").unwrap();
@@ -1400,6 +1470,61 @@ mod tests {
         let config = super::parse(&text, true).unwrap();
         assert!(config.agents.subagents);
         assert!(!config.agents.swarm);
+    }
+
+    #[test]
+    fn agent_settings_round_trip_through_the_config_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        std::fs::write(&path, "[appearance]\ntheme = \"pure_black\"\n").unwrap();
+        let next = super::AgentsConfig {
+            subagents: true,
+            swarm: true,
+            personal: false,
+            background_wake: false,
+            project_workers: 4,
+            compact_percent: 75,
+            clarify_rounds: 2,
+            clarify_timeout_min: 45,
+        };
+        super::persist_agents_at(&path, &next).unwrap();
+        // A second save must replace the same keys instead of duplicating them.
+        super::persist_agents_at(&path, &next).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("project_workers").count(), 1);
+        assert_eq!(text.matches("personal").count(), 1);
+        let parsed = super::parse(&text, true).unwrap();
+        assert_eq!(parsed.agents, next);
+        assert_eq!(parsed.appearance.theme, "pure_black");
+        // Reopening the app reads the same values back from disk.
+        let reopened = super::load_from(&path);
+        assert_eq!(reopened.agents, next);
+    }
+
+    #[test]
+    fn agent_limits_clamp_when_loaded_or_saved() {
+        let clamped = super::AgentsConfig {
+            project_workers: 9,
+            compact_percent: 10,
+            clarify_rounds: 0,
+            clarify_timeout_min: 1,
+            ..super::AgentsConfig::default()
+        }
+        .normalized();
+        assert_eq!(clamped.project_workers, super::PROJECT_WORKERS_MAX);
+        assert_eq!(clamped.compact_percent, 50);
+        assert_eq!(clamped.clarify_rounds, 1);
+        assert_eq!(clamped.clarify_timeout_min, 5);
+        let zero = super::AgentsConfig {
+            project_workers: 0,
+            clarify_rounds: 9,
+            clarify_timeout_min: 999,
+            ..super::AgentsConfig::default()
+        }
+        .normalized();
+        assert_eq!(zero.project_workers, super::PROJECT_WORKERS_MIN);
+        assert_eq!(zero.clarify_rounds, super::CLARIFY_ROUNDS_DEFAULT);
+        assert_eq!(zero.clarify_timeout_min, 240);
     }
 
     #[test]

@@ -1021,7 +1021,14 @@ mod tests {
             ("sound", "settings-sounds"),
             ("terminal", "settings-terminal-shell"),
             ("voice", "settings-voice-toggle"),
+            ("agents", "settings-personal"),
             ("agents", "settings-subagents"),
+            ("agents", "settings-swarm"),
+            ("agents", "settings-background-wake"),
+            ("agents", "settings-project-workers"),
+            ("agents", "settings-clarify-rounds"),
+            ("agents", "settings-clarify-timeout"),
+            ("agents", "settings-compact-percent"),
             ("skills", "settings-skills"),
         ] {
             let navigation = vcx

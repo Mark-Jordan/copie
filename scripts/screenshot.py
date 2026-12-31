@@ -79,6 +79,7 @@ def main():
     parser.add_argument("--collections", nargs="?", const="1", choices=("1", "menu", "form"),
                         help="show user-created collections above project groups (menu: a row's Move menu open, form: the editor)")
     parser.add_argument("--swarm", action="store_true", help="load nested swarm fixtures (children remain hidden in the sidebar)")
+    parser.add_argument("--personal", action="store_true", help="show the pinned Personal Agent and an agent-created project with a Project Lead and every worker function")
     parser.add_argument("--swarm-interact", action="store_true",
                         help="verify swarm showcase stays absent and lead selection remains stable (implies --swarm)")
     parser.add_argument("--notification", action="store_true", help="show the shortcut notification design fixture")
@@ -172,7 +173,7 @@ def main():
                      if key.endswith("_interact") and key != "onboarding_interact")
         if (others or args.preview_state or args.account_sign_in or args.beta_notice
                 or args.panels != 1 or args.learn_stage is not None or args.focus_panel is not None
-                or args.changelog or args.notification or args.swarm or args.worktrees
+                or args.changelog or args.notification or args.swarm or args.worktrees or args.personal
                 or args.cloud_startup or args.release_status or args.mermaid_source
                 or args.transcript != "all" or args.theme != "warm-neutral"
                 or args.layout_mode != "folder_tabs" or args.ai_font or args.scroll_up):
@@ -230,7 +231,7 @@ def main():
                 or args.size != "1440x1000" or args.theme != "warm-neutral"
                 or args.layout_mode != "folder_tabs" or args.focus_panel is not None
                 or args.learn_stage is not None or args.preview_state is not None
-                or args.changelog or args.notification or args.swarm or args.worktrees
+                or args.changelog or args.notification or args.swarm or args.worktrees or args.personal
                 or args.account_sign_in):
             parser.error("pending-interact requires --transcript empty and the default single-panel fixture without overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
@@ -249,7 +250,7 @@ def main():
                 or args.theme != "warm-neutral" or args.layout_mode != "folder_tabs"
                 or args.transcript != "empty" or args.focus_panel is not None
                 or args.learn_stage is not None or args.preview_state is not None
-                or args.changelog or args.notification or args.swarm):
+                or args.changelog or args.notification or args.swarm or args.personal):
             parser.error("rename-interact requires --transcript empty, one panel, default size/theme/layout, and no other interactions or overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("rename-interact requires xdotool and tesseract")
@@ -260,7 +261,7 @@ def main():
                 or args.theme != "warm-neutral" or args.layout_mode != "folder_tabs"
                 or args.transcript != "empty" or args.focus_panel is not None
                 or args.learn_stage is not None or args.preview_state is not None
-                or args.changelog or args.notification or args.swarm):
+                or args.changelog or args.notification or args.swarm or args.personal):
             parser.error("tab-actions-interact requires --transcript empty and the default single-tab fixture")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("tab-actions-interact requires xdotool and tesseract")
@@ -277,7 +278,7 @@ def main():
         if (others or args.panels != 1 or args.size != "1440x1000"
                 or args.theme != "warm-neutral" or args.transcript != "empty"
                 or args.layout_mode != "folder_tabs" or args.focus_panel is not None
-                or args.learn_stage is not None or getattr(args, "changelog", False) or args.notification or args.swarm):
+                or args.learn_stage is not None or getattr(args, "changelog", False) or args.notification or args.swarm or args.personal):
             parser.error("slash-interact requires --transcript empty, one panel, default size/theme/layout, and no other interactions")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("slash-interact requires xdotool and tesseract")
@@ -289,7 +290,7 @@ def main():
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("sounds-interact requires xdotool and tesseract")
     if args.preview_state is not None:
-        if (args.panels != 1 or args.transcript != "all" or args.swarm
+        if (args.panels != 1 or args.transcript != "all" or args.swarm or args.personal
                 or args.notification or args.changelog or args.learn_stage is not None
                 or args.focus_panel is not None
                 or any(value for key, value in vars(args).items()
@@ -321,7 +322,7 @@ def main():
                      if key.endswith("_interact") and key != "roller_interact")
         if (others or args.size != "1440x1000" or args.layout_mode != "folder_tabs"
                 or args.learn_stage is not None or args.focus_panel is not None
-                or args.swarm or args.notification or args.transcript != "all"):
+                or args.swarm or args.notification or args.personal or args.transcript != "all"):
             parser.error("roller-interact requires default size/folder layout/transcript and no other interactions or overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("roller-interact requires xdotool and tesseract")
@@ -484,6 +485,8 @@ def main():
             env["JCODE_DESKTOP_SCREENSHOT_COLLECTIONS"] = args.collections
         if args.swarm:
             env["JCODE_DESKTOP_SCREENSHOT_SWARM"] = "1"
+        if args.personal:
+            env["JCODE_DESKTOP_SCREENSHOT_PERSONAL"] = "1"
         if args.changelog:
             env["JCODE_DESKTOP_SCREENSHOT_CHANGELOG"] = "1"
         if args.accounts:

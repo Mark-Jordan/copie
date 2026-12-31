@@ -296,9 +296,11 @@ impl Workspace {
         collapsed: bool,
         branch: Option<String>,
         focused: bool,
+        agent_created: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = Theme::global();
+        let agent_style = agent_created.then(sidebar_personal::agent_project_style);
         let sessions = if count == 1 {
             crate::i18n::tr_fmt("{} session", &[&count.to_string()])
         } else {
@@ -343,6 +345,11 @@ impl Workspace {
             .cursor_pointer()
             // A wash states which project holds focus without moving any row.
             .when(focused, |el| el.bg(focused_project_fill()))
+            // Agent-created projects wear their own wash so they read apart
+            // from the user's own projects at a glance.
+            .when(!focused && agent_style.is_some(), |el| {
+                el.bg(agent_style.expect("checked").wash)
+            })
             .hover(|el| el.bg(theme.TOOL_BG))
             .tooltip(move |_, cx| {
                 cx.new(|_| remotes::HeaderTooltip(tooltip.clone().into()))
@@ -375,9 +382,20 @@ impl Workspace {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     // The focused session's project reads brighter than its
                     // neighbours, so the drawer names where focus lives.
-                    .text_color(if focused { theme.TEXT } else { theme.TEXT_DIM })
+                    .text_color(match agent_style {
+                        Some(style) => style.text,
+                        None if focused => theme.TEXT,
+                        None => theme.TEXT_DIM,
+                    })
                     .child(project.label.clone()),
             )
+            .when_some(agent_style, |el, style| {
+                el.child(
+                    sidebar_personal::render_pill(style, move || {
+                        format!("sidebar-project-agent-{index}")
+                    }),
+                )
+            })
             .children(branch.map(|branch| {
                 div()
                     .debug_selector(move || format!("sidebar-project-branch-{index}"))

@@ -82,6 +82,10 @@ mod sidebar_projects;
 mod sidebar_selection;
 #[path = "sidebar_swarm.rs"]
 mod sidebar_swarm;
+#[path = "sidebar_personal.rs"]
+mod sidebar_personal;
+#[path = "workspace_personal.rs"]
+mod personal;
 #[path = "sidebar_worktrees.rs"]
 mod sidebar_worktrees;
 #[path = "workspace_stream_fixture.rs"]
@@ -752,6 +756,8 @@ pub struct WorkspaceSnapshot {
     #[serde(default)]
     folder_picker_sets_default: bool,
     #[serde(default)]
+    folder_picker_relocates_personal: bool,
+    #[serde(default)]
     folder_picker_computer: bool,
     folder_picker_dir: Option<PathBuf>,
     folder_picker_error: Option<String>,
@@ -998,6 +1004,8 @@ pub struct Workspace {
     scroll_snap: scroll_snap::ScrollSnap,
     /// Saving a preference rather than opening a new session.
     folder_picker_sets_default: bool,
+    /// Choosing a new directory for the Personal Agent instead of a session.
+    folder_picker_relocates_personal: bool,
     /// Showing the drive list instead of the contents of `folder_picker_dir`.
     folder_picker_computer: bool,
     /// The panel whose location pill opened the browser, if any. Its folder
@@ -1336,6 +1344,7 @@ impl Workspace {
             gesture_seen: None,
             scroll_snap: Default::default(),
             folder_picker_sets_default: false,
+            folder_picker_relocates_personal: false,
             folder_picker_computer: false,
             folder_picker_source: None,
             folder_picker_dir: None,
@@ -1445,6 +1454,9 @@ impl Workspace {
             workspace.sessions = vec![session.clone()];
             workspace.active = workspace.open_session(session, cx);
             workspace.init_worktree_fixture(cx);
+            if std::env::var_os("JCODE_DESKTOP_SCREENSHOT_PERSONAL").is_some() {
+                workspace.init_personal_fixture(cx);
+            }
             if std::env::var_os("JCODE_DESKTOP_SCREENSHOT_SWARM").is_some() {
                 for (index, (label, status)) in [
                     ("API reviewer", "working"),
@@ -1765,6 +1777,7 @@ impl Workspace {
             gesture_seen: None,
             scroll_snap: Default::default(),
             folder_picker_sets_default: false,
+            folder_picker_relocates_personal: false,
             folder_picker_computer: false,
             folder_picker_source: None,
             folder_picker_dir: None,
@@ -1908,6 +1921,7 @@ impl Workspace {
             overview: self.overview,
             hints_overlay: self.hints_overlay,
             folder_picker_sets_default: self.folder_picker_sets_default,
+            folder_picker_relocates_personal: self.folder_picker_relocates_personal,
             folder_picker_computer: self.folder_picker_computer,
             folder_picker_dir: self.folder_picker_dir.clone(),
             folder_picker_error: self.folder_picker_error.clone(),
@@ -2159,6 +2173,7 @@ impl Workspace {
             transition::policy(Transition::Hints).duration,
         );
         self.folder_picker_sets_default = snapshot.folder_picker_sets_default;
+        self.folder_picker_relocates_personal = snapshot.folder_picker_relocates_personal;
         self.folder_picker_computer = snapshot.folder_picker_computer;
         self.folder_picker_dir = snapshot.folder_picker_dir;
         self.folder_picker_error = snapshot.folder_picker_error;
@@ -2191,6 +2206,8 @@ impl Workspace {
                 cx,
                 if self.folder_picker_sets_default {
                     crate::i18n::tr("enter a directory path, then press enter to set default")
+                } else if self.folder_picker_relocates_personal {
+                    crate::i18n::tr("enter a directory path, then press enter to move the Personal Agent")
                 } else {
                     crate::i18n::tr("type a folder name, or a path then enter to go there")
                 },
@@ -2413,7 +2430,9 @@ impl Workspace {
                     .get(self.active)
                     .is_some_and(|slot| slot.panel.read(cx).is_startup_draft())
                 {
-                    self.start_default_startup(cx);
+                    if !self.maybe_open_personal_on_startup(cx) {
+                        self.start_default_startup(cx);
+                    }
                 }
             }
             Update::Sessions { sessions } => {
@@ -2479,6 +2498,9 @@ impl Workspace {
                 }
                 self.reveal_open_sidebar_sessions(cx);
                 self.sessions = sessions;
+                // The fixed Personal Agent replaces the empty startup draft as
+                // soon as the catalog lists it.
+                self.maybe_open_personal_on_startup(cx);
                 // Composer examples come from todos left in closed sessions.
                 // Reading every todo file belongs off the UI thread, and unit
                 // tests must not pick up the developer's own sessions.
@@ -2565,6 +2587,12 @@ impl Workspace {
                 let inserted = self.open_session(session, cx);
                 self.set_active(inserted, cx);
                 self.focus_pending = true;
+            }
+            Update::PersonalRelocated {
+                session,
+                previous_session_id,
+            } => {
+                self.apply_personal_relocated(session, previous_session_id, cx);
             }
             Update::SessionForked { session } => {
                 let session_id = session.session_id.clone();
@@ -4169,6 +4197,7 @@ impl Workspace {
     fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
         self.remove_default_directory_panel(cx);
         self.folder_picker_sets_default = false;
+        self.folder_picker_relocates_personal = false;
         self.folder_picker_computer = false;
         self.folder_picker_source = None;
         self.folder_picker_dir = Some(
@@ -4366,6 +4395,25 @@ impl Workspace {
             }
             return;
         }
+        if self.folder_picker_relocates_personal {
+            if query.is_empty() {
+                if let Some(path) = self.folder_picker_dir.clone() {
+                    self.finish_relocate_personal(path, cx);
+                }
+            } else {
+                match self.resolve_folder_input(&query) {
+                    Ok(path) => {
+                        self.folder_picker_dir = Some(path);
+                        self.choose_browsed_folder(cx);
+                    }
+                    Err(error) => {
+                        self.folder_picker_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
         if self.folder_picker_computer {
             self.folder_picker_error =
                 Some(crate::i18n::tr("Choose a drive or folder first.").into());
@@ -4392,6 +4440,12 @@ impl Workspace {
         if self.folder_picker_sets_default {
             if let Some(path) = self.folder_picker_dir.clone() {
                 self.set_default_directory(path, cx);
+            }
+            return;
+        }
+        if self.folder_picker_relocates_personal {
+            if let Some(path) = self.folder_picker_dir.clone() {
+                self.finish_relocate_personal(path, cx);
             }
             return;
         }
@@ -4425,6 +4479,7 @@ impl Workspace {
     fn close_folder_picker(&mut self, cx: &mut Context<Self>) {
         self.remove_default_directory_panel(cx);
         self.folder_picker_sets_default = false;
+        self.folder_picker_relocates_personal = false;
         self.folder_picker_computer = false;
         self.folder_picker_source = None;
         self.folder_picker_dir = None;
@@ -6259,6 +6314,7 @@ impl Workspace {
             .filter(|session| {
                 open_marks.contains_key(&session.session_id)
                     || session.user_connected
+                    || sidebar_personal::is_pinned_personal(session)
                     || self.sidebar_closed_sessions.contains(&session.session_id)
             })
             .map(|session| session.session_id.clone())
@@ -6295,6 +6351,16 @@ impl Workspace {
         let mut nested = HashSet::new();
         let mut nested_children: HashMap<String, Vec<sidebar_swarm::Child>> = HashMap::new();
         for (root, children) in &swarm.children {
+            // The Personal Agent pins alone; nothing nests under it.
+            if original_catalog
+                .as_ref()
+                .unwrap_or(&ordered_sessions)
+                .iter()
+                .find(|session| &session.session_id == root)
+                .is_some_and(sidebar_personal::is_pinned_personal)
+            {
+                continue;
+            }
             let root_checkout = original_catalog
                 .as_ref()
                 .unwrap_or(&ordered_sessions)
@@ -6372,6 +6438,10 @@ impl Workspace {
         let mut group_indices: HashMap<String, usize> = HashMap::new();
         let mut members: Vec<Vec<SidebarRow>> = Vec::new();
         let mut project_checkouts: Vec<Vec<sidebar_projects::Checkout>> = Vec::new();
+        // Agent-created projects wear their own group header treatment.
+        let mut group_agent: Vec<bool> = Vec::new();
+        // The Personal Agent pins above every project group with no children.
+        let mut pinned_personal: Vec<(bool, jcode_sdk::SessionInfo)> = Vec::new();
         let grouped = open_sessions
             .into_iter()
             .map(|session| (true, session))
@@ -6379,18 +6449,26 @@ impl Workspace {
         for (live, session) in grouped {
             // open_marks contains exactly the non-closing local panel ids.
             let open = open_marks.contains_key(&session.session_id);
+            if sidebar_personal::is_pinned_personal(&session) {
+                pinned_personal.push((live, session));
+                continue;
+            }
             let (project, subdirectory) = self.sidebar_projects.project(&session);
             if hidden_projects.contains(&project.key) && !open {
                 continue;
             }
             let checkout = self.sidebar_projects.checkout(&session);
             let index = match group_indices.get(&project.key).copied() {
-                Some(index) => index,
+                Some(index) => {
+                    group_agent[index] |= sidebar_personal::is_agent_project(&session);
+                    index
+                }
                 None => {
                     group_indices.insert(project.key.clone(), groups.len());
                     groups.push((project, 0, 0));
                     members.push(Vec::new());
                     project_checkouts.push(Vec::new());
+                    group_agent.push(sidebar_personal::is_agent_project(&session));
                     groups.len() - 1
                 }
             };
@@ -6561,7 +6639,30 @@ impl Workspace {
                 });
             }
         }
-        let ordered_sessions = ordered_sessions_with_children;
+        let mut ordered_sessions = ordered_sessions_with_children;
+        if !pinned_personal.is_empty() {
+            let mut pinned = Vec::with_capacity(pinned_personal.len());
+            for (live, session) in pinned_personal {
+                let open = open_marks.contains_key(&session.session_id);
+                pinned.push(SidebarRow {
+                    open,
+                    live,
+                    session,
+                    project: personal::PERSONAL_GROUP,
+                    subdirectory: None,
+                    header: false,
+                    collapsed: false,
+                    divider: false,
+                    checkout: None,
+                    checkout_header: false,
+                    section: None,
+                    agents: (0, 0),
+                    depth: 0,
+                });
+            }
+            pinned.append(&mut ordered_sessions);
+            ordered_sessions = pinned;
+        }
         // The project that owns the focused session reads brighter in the
         // drawer, while rows that only happen to be open stay quiet.
         let focused_project = active_id.as_deref().and_then(|id| {
@@ -6710,6 +6811,7 @@ impl Workspace {
                                     collapsed_projects[row.project],
                                     project_branches[row.project].clone(),
                                     focused_project == Some(row.project),
+                                    group_agent[row.project],
                                     cx,
                                 );
                                 list = list
@@ -6726,7 +6828,11 @@ impl Workspace {
                                 list = list.child(
                                     div()
                                         .debug_selector(move || format!("sidebar-section-{sidebar_index}"))
-                                        .ml(px(if checkout_rows[row.project] { 30.0 } else { 20.0 }))
+                                        .ml(px(if checkout_rows.get(row.project).copied().unwrap_or(false) {
+                                            30.0
+                                        } else {
+                                            20.0
+                                        }))
                                         .mt(px(2.0))
                                         .mb(px(2.0))
                                         .text_size(px((sidebar_font_size - 3.0).max(8.0)))
@@ -6749,6 +6855,10 @@ impl Workspace {
                             let selected =
                                 active_id.as_deref() == Some(session.session_id.as_str());
                             let is_child = row.depth > 0;
+                            // Personal, Project Lead and worker rows wear their role
+                            // color, wash and text pill from the theme tokens.
+                            let role = sidebar_personal::role(session);
+                            let role_style = role.map(sidebar_personal::style);
                             let child_status = if is_child {
                                 Some(match sidebar_swarm::status(session).0 {
                                     "working" => "working",
@@ -6815,7 +6925,8 @@ impl Workspace {
 
                             let group_selected = is_open && this.sidebar_selection.contains(&session.session_id);
                             let (agent_total, agent_working) = row.agents;
-                            let under_checkout = checkout_rows[row.project];
+                            let under_checkout =
+                                checkout_rows.get(row.project).copied().unwrap_or(false);
                             let close_id = session.session_id.clone();
                             let delete_id = session.session_id.clone();
                             let pin_id = session.session_id.clone();
@@ -6925,12 +7036,17 @@ impl Workspace {
                                         folder_frame.clone(), folder_surface::Region::SelectedTab,
                                     )))
                                     // The focused row wears the accent wash instead of the
-                                    // plain panel tone, so it never reads as a hover.
-                                    .when(!folders, |el| el.mr_2().rounded_lg().bg(if selected {
-                                        Theme::global().ACCENT_DIM
-                                    } else {
-                                        Theme::global().HEADER_BG
-                                    }))
+                                    // plain panel tone, so it never reads as a hover. A role
+                                    // row keeps its own subtle wash while unselected.
+                                    .when(!folders, |el| {
+                                        el.mr_2().rounded_lg().bg(if selected {
+                                            Theme::global().ACCENT_DIM
+                                        } else {
+                                            role_style
+                                                .map(|style| style.wash)
+                                                .unwrap_or_else(|| Theme::global().HEADER_BG)
+                                        })
+                                    })
                                     .border_l_1()
                                     .border_t_1()
                                     .border_b_1()
@@ -6985,7 +7101,9 @@ impl Workspace {
                                                     .text_size(px(title_size))
                                                     .line_height(relative(1.5))
                                                     // Past sessions stay listed but read dimmer than live ones.
-                                                    .when(!live, |el| el.text_color(Theme::global().TEXT_DIM))
+                                                    .when(!live && role_style.is_none(), |el| el.text_color(Theme::global().TEXT_DIM))
+                                                    // A role row names itself in its own color.
+                                                    .when_some(role_style, |el, style| el.text_color(style.text))
                                                     // The focused session reads at full strength.
                                                     .when(selected, |el| el.text_color(Theme::global().TEXT));
                                                 // A working session's title breathes in step
@@ -6996,6 +7114,11 @@ impl Workspace {
                                                     Some(pulse) => container.child(pulse),
                                                     None => container.child(title),
                                                 }
+                                            })
+                                            .when_some(role_style, |row, style| {
+                                                row.child(sidebar_personal::render_pill(style, move || {
+                                                    format!("sidebar-role-pill-{sidebar_index}")
+                                                }))
                                             })
                                             .when_some(child_status, |row, status| row.child(
                                                 div()
@@ -7045,6 +7168,39 @@ impl Workspace {
                                             // swaps any spinner for the pin and close actions, so the
                                             // title can use the full width the rest of the time.
                                             .when(hovered || (pinned && !working), |row| row
+                                                // The Personal Agent is the only row that can
+                                                // choose a new directory; projects stay put.
+                                                .when(hovered && role == Some(sidebar_personal::Role::Personal), |row| row.child(
+                                                    div()
+                                                        .id(("sidebar-personal-relocate", sidebar_index))
+                                                        .debug_selector(move || format!("sidebar-personal-relocate-{sidebar_index}"))
+                                                        .flex_none()
+                                                        .size(px(18.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .rounded_full()
+                                                        .cursor_pointer()
+                                                        .hover(|el| el.bg(Theme::global().TOOL_BG))
+                                                        .tooltip(|_, cx| {
+                                                            cx.new(|_| remotes::HeaderTooltip(
+                                                                crate::i18n::tr("Change Personal Agent directory").into(),
+                                                            ))
+                                                            .into()
+                                                        })
+                                                        .child(
+                                                            gpui::svg()
+                                                                .data(sidebar_worktrees::FOLDER_ICON)
+                                                                .size(px(11.0))
+                                                                .text_color(Theme::global().TEXT_DIM),
+                                                        )
+                                                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                                            window.prevent_default();
+                                                            cx.stop_propagation();
+                                                            this.sidebar_gesture = None;
+                                                            this.begin_relocate_personal(window, cx);
+                                                        })),
+                                                ))
                                                 // Pinning is /save: pinned sessions sort to the top.
                                                 .child(
                                                     div()
@@ -8150,10 +8306,86 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Built-in pi agents are opt-in. The pi backend reads the same config
-    /// file before each turn, so toggling this takes effect on the next turn.
+    /// Built-in pi agents. The pi backend reads the same config file before
+    /// each turn, so toggling this takes effect on the next turn. The Personal
+    /// Agent is on by default; the assistant limits clamp to the ranges the
+    /// Bridge enforces.
     fn render_agent_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let agents = crate::config::agents();
+        let toggle = |id: &'static str,
+                      label: &'static str,
+                      value: bool,
+                      apply: fn(crate::config::AgentsConfig) -> crate::config::AgentsConfig|
+         -> gpui::AnyElement {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .px_3()
+                .py_2()
+                .rounded_full()
+                .flex()
+                .justify_between()
+                .gap_2()
+                .cursor_pointer()
+                .bg(Theme::global().PANEL_BG)
+                .hover(|el| el.bg(Theme::global().TOOL_BG))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |_this, _, _, cx| {
+                        let next = apply(crate::config::agents());
+                        if let Err(error) = crate::config::set_agents(next) {
+                            eprintln!("failed to persist agent settings: {error}");
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child(crate::i18n::tr(label))
+                .child(
+                    div()
+                        .text_color(if value {
+                            Theme::global().ACCENT
+                        } else {
+                            Theme::global().TEXT_DIM
+                        })
+                        .child(if value {
+                            crate::i18n::tr("On")
+                        } else {
+                            crate::i18n::tr("Off")
+                        }),
+                )
+                .into_any_element()
+        };
+        let choice = |id: &'static str,
+                      label: &'static str,
+                      value: String,
+                      apply: fn(crate::config::AgentsConfig) -> crate::config::AgentsConfig|
+         -> gpui::AnyElement {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .px_3()
+                .py_2()
+                .rounded_full()
+                .flex()
+                .justify_between()
+                .gap_2()
+                .cursor_pointer()
+                .bg(Theme::global().PANEL_BG)
+                .hover(|el| el.bg(Theme::global().TOOL_BG))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |_this, _, _, cx| {
+                        let next = apply(crate::config::agents());
+                        if let Err(error) = crate::config::set_agents(next) {
+                            eprintln!("failed to persist agent settings: {error}");
+                        }
+                        cx.notify();
+                    }),
+                )
+                .child(crate::i18n::tr(label))
+                .child(div().text_color(Theme::global().TEXT).child(value))
+                .into_any_element()
+        };
         div()
             .id("settings-agents")
             .debug_selector(|| "settings-agents".into())
@@ -8165,85 +8397,105 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_DIM)
                     .child(crate::i18n::tr("Agents")),
             )
+            .child(toggle(
+                "settings-personal",
+                "Personal Agent",
+                agents.personal,
+                |mut next| {
+                    next.personal = !next.personal;
+                    next
+                },
+            ))
+            .child(toggle(
+                "settings-subagents",
+                "Built-in subagents",
+                agents.subagents,
+                |mut next| {
+                    next.subagents = !next.subagents;
+                    next
+                },
+            ))
+            .child(toggle(
+                "settings-swarm",
+                "Swarm mode",
+                agents.swarm,
+                |mut next| {
+                    next.swarm = !next.swarm;
+                    next
+                },
+            ))
+            .child(toggle(
+                "settings-background-wake",
+                "Background wake",
+                agents.background_wake,
+                |mut next| {
+                    next.background_wake = !next.background_wake;
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-project-workers",
+                "Workers per project",
+                agents.project_workers.to_string(),
+                |mut next| {
+                    next.project_workers = if next.project_workers >= crate::config::PROJECT_WORKERS_MAX
+                    {
+                        crate::config::PROJECT_WORKERS_MIN
+                    } else {
+                        next.project_workers + 1
+                    };
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-clarify-rounds",
+                "Clarify rounds",
+                agents.clarify_rounds.to_string(),
+                |mut next| {
+                    next.clarify_rounds = if next.clarify_rounds >= crate::config::CLARIFY_ROUNDS_DEFAULT
+                    {
+                        1
+                    } else {
+                        next.clarify_rounds + 1
+                    };
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-clarify-timeout",
+                "Clarify timeout (minutes)",
+                agents.clarify_timeout_min.to_string(),
+                |mut next| {
+                    next.clarify_timeout_min = match next.clarify_timeout_min {
+                        ..=15 => 30,
+                        16..=30 => 60,
+                        31..=60 => 120,
+                        _ => 15,
+                    };
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-compact-percent",
+                "Compact at (%)",
+                agents.compact_percent.to_string(),
+                |mut next| {
+                    next.compact_percent = match next.compact_percent {
+                        ..=75 => 80,
+                        76..=80 => 85,
+                        81..=85 => 90,
+                        _ => 75,
+                    };
+                    next
+                },
+            ))
             .child(
                 div()
-                    .id("settings-subagents")
-                    .debug_selector(|| "settings-subagents".into())
-                    .px_2()
-                    .py_2()
-                    .rounded_sm()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(Theme::global().PANEL_BG)
-                    .hover(|el| el.bg(Theme::global().TOOL_BG))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|_this, _, _, cx| {
-                            let current = crate::config::agents();
-                            if let Err(error) =
-                                crate::config::set_agents(!current.subagents, current.swarm)
-                            {
-                                eprintln!("failed to persist agent settings: {error}");
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(crate::i18n::tr("Built-in subagents"))
-                    .child(
-                        div()
-                            .text_color(if agents.subagents {
-                                Theme::global().ACCENT
-                            } else {
-                                Theme::global().TEXT_DIM
-                            })
-                            .child(if agents.subagents {
-                                crate::i18n::tr("On")
-                            } else {
-                                crate::i18n::tr("Off")
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("settings-swarm")
-                    .debug_selector(|| "settings-swarm".into())
-                    .px_2()
-                    .py_2()
-                    .rounded_sm()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .cursor_pointer()
-                    .bg(Theme::global().PANEL_BG)
-                    .hover(|el| el.bg(Theme::global().TOOL_BG))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|_this, _, _, cx| {
-                            let current = crate::config::agents();
-                            if let Err(error) =
-                                crate::config::set_agents(current.subagents, !current.swarm)
-                            {
-                                eprintln!("failed to persist agent settings: {error}");
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(crate::i18n::tr("Swarm mode"))
-                    .child(
-                        div()
-                            .text_color(if agents.swarm {
-                                Theme::global().ACCENT
-                            } else {
-                                Theme::global().TEXT_DIM
-                            })
-                            .child(if agents.swarm {
-                                crate::i18n::tr("On")
-                            } else {
-                                crate::i18n::tr("Off")
-                            }),
-                    ),
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "The Personal Agent opens at startup and pins above your projects; it routes work to one Project Lead per project.",
+                    )),
             )
             .child(
                 div()
@@ -8259,6 +8511,14 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
                         "Swarm starts several subagents in parallel under the parent session.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Background wake lets the Personal Agent resume an idle Project Lead for results, questions and blocked reports.",
                     )),
             )
             .into_any_element()
@@ -9160,6 +9420,7 @@ impl Workspace {
         }
 
         let inline = self.folder_picker_sets_default;
+        let relocate = self.folder_picker_relocates_personal;
         div()
             .id(if inline {
                 "default-directory-panel"
@@ -9193,6 +9454,16 @@ impl Workspace {
                 }),
             )
             .when(inline, |el| el.size_full())
+            .when(relocate, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(0.0))
+                        .debug_selector(|| "folder-picker-relocate-personal".into()),
+                )
+            })
             .when(!inline, |el| {
                 // A modal must block hitboxes behind it. Without this the
                 // panel's capture-phase wheel handler still sees the strip
@@ -9232,6 +9503,8 @@ impl Workspace {
                             .child(div().text_size(px(14.0)).child(
                                 if self.folder_picker_sets_default {
                                     crate::i18n::tr("Default directory")
+                                } else if self.folder_picker_relocates_personal {
+                                    crate::i18n::tr("Personal Agent directory")
                                 } else if self.folder_picker_source.is_some() {
                                     crate::i18n::tr("switch folder")
                                 } else {
@@ -9262,12 +9535,21 @@ impl Workspace {
                                 if self.folder_picker_sets_default {
                                     crate::i18n::tr("Choose a drive or folder to set as the default directory.")
                                         .to_string()
+                                } else if self.folder_picker_relocates_personal {
+                                    crate::i18n::tr("Choose a drive or folder for the Personal Agent. Projects keep their own folders.")
+                                        .to_string()
                                 } else {
                                     crate::i18n::tr("Choose a drive, click folders to browse, then select the project folder.")
                                         .to_string()
                                 }
                             } else if self.folder_picker_sets_default {
                                 self.default_directory_description(&directory)
+                            } else if self.folder_picker_relocates_personal {
+                                format!(
+                                    "{} · {}",
+                                    directory.display(),
+                                    crate::i18n::tr("The Personal Agent forks into this directory and stays pinned above every project.")
+                                )
                             } else {
                                 directory.display().to_string()
                             }),
@@ -9371,6 +9653,8 @@ impl Workspace {
                                 }))
                                 .child(if self.folder_picker_sets_default {
                                     crate::i18n::tr("Set as default")
+                                } else if self.folder_picker_relocates_personal {
+                                    crate::i18n::tr("Move Personal Agent here")
                                 } else {
                                     crate::i18n::tr("open this folder")
                                 }),
@@ -10600,8 +10884,10 @@ fn sidebar_past_seed(sessions: &[jcode_sdk::SessionInfo], open: &HashSet<&str>) 
 
 fn sort_sidebar_sessions(ordered: &mut [jcode_sdk::SessionInfo]) {
     ordered.sort_by(|a, b| {
-        b.saved
-            .cmp(&a.saved)
+        // The fixed Personal Agent stays ahead of every other session.
+        sidebar_personal::is_pinned_personal(b)
+            .cmp(&sidebar_personal::is_pinned_personal(a))
+            .then_with(|| b.saved.cmp(&a.saved))
             .then_with(|| sidebar_session_recency_ms(b).cmp(&sidebar_session_recency_ms(a)))
     });
 }
@@ -11329,6 +11615,7 @@ mod tests {
             overview: true,
             hints_overlay: true,
             folder_picker_sets_default: false,
+            folder_picker_relocates_personal: false,
             folder_picker_computer: false,
             folder_picker_dir: Some(PathBuf::from("/workspace/src")),
             folder_picker_error: Some("example".into()),
@@ -11578,6 +11865,7 @@ mod tests {
                     overview: false,
                     hints_overlay: false,
                     folder_picker_sets_default: false,
+                    folder_picker_relocates_personal: false,
                     folder_picker_computer: false,
                     folder_picker_dir: None,
                     folder_picker_error: None,

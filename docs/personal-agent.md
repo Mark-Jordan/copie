@@ -1,0 +1,85 @@
+# Personal Agent（默认会话窗口）— 用户可见行为
+
+> 设计定稿：`docs/personal-agent-design.md`（v19）。接口/数据契约：`docs/personal-agent-contract.md`。
+> 记忆系统：`docs/personal-agent-memory.md`。本文只写桌面端用户能看到、能操作的部分。
+
+## 1. 启动与固定会话
+
+- 打开 copie 时，如果 `[agents] personal = true`（默认开启）且本机已经有 Personal Agent 会话，
+  启动草稿会被它替换并自动打开；没有任何 Personal 会话时保持原来的启动草稿行为。
+- Personal Agent 会话的标题是 `Personal Agent`，角色为 `personal`，目录默认是家目录（`~`）。
+  它在 pi 会话文件里的 `cwd` 永不改写：切换目录是通过 `pi --fork` 在新目录建一个新会话，
+  旧会话原样保留在侧栏历史里，不再置顶。
+- 设置里关掉 **Personal Agent** 后，启动不再自动打开它，侧栏也不再置顶显示。
+
+## 2. 侧栏（v16）
+
+- **Personal Agent 独立置顶**：左侧会话栏最上方单独一行，底纹与标题用 Personal 角色色，
+  右侧有文字 pill `Personal`。它下面不挂任何子会话、不属于任何项目组、切换目录也不会移动。
+- **每个项目总管都是自己项目组里的 root**：Personal 派发的 Project Lead 用自己的项目根
+  （cwd）归入项目组，行上带角色色、底纹和文字 pill `Project Lead`，标题是项目名。
+  它不再嵌套在 Personal 行下；回报/归属关系（控制元数据）不变。
+- **worker 嵌套在项目总管下方**：用缩进（不使用左侧竖线、树轨或装饰性状态点），
+  按 `worker_function` 上色并带文字 pill：`dev`→`Dev`、`verify`→`Verify`、
+  `research`→`Research`、`review`→`Review`、`docs`→`Docs`、`general`→`General`
+  （pill 文本走 i18n，英文为默认；中文翻译可在 i18n 表补充）。
+  同一功能多个 worker 同色系，靠标题与 pill 文字区分。折叠项目时只显示项目总管行。
+- **Agent 创建的项目 vs 用户项目**：`project_create` 由 Agent 创建的项目（`origin=agent`）
+  组头带不同底纹/标题色和文字 pill `Agent created`；用户手动创建的项目保持默认标题样式。
+- **状态**：`waiting_agent`（等 Personal）与 `waiting_user`（等用户）在侧栏按「需要处理」
+  显示，不显示为活跃工作；`running`/`idle`/`blocked` 沿用原有状态映射。
+- 颜色全部从当前主题的语义 token 派生（角色色是主题 accent 的色相偏移，底纹是 6–7% 的
+  低饱和叠加；`verify`/`research`/`review` 分别取主题的 OK / WARN / ERROR），
+  不硬编码 hex，因此浅色/深色主题各自保持原有对比度；每个角色/功能都带文字 pill，
+  不只靠颜色区分。
+
+## 3. 切换 Personal Agent 目录
+
+1. 把鼠标移到侧栏的 Personal 行上，点右侧的文件夹按钮（tooltip `Change Personal Agent directory`）。
+2. 在应用内文件夹选择器里选好目录后点 **Move Personal Agent here**（或输入路径回车）。
+   选择器标题是 `Personal Agent directory`，会说明 Personal 会 fork 到该目录、仍独立置顶于所有项目。
+3. 界面发出 `Command::RelocatePersonal { working_dir }`；Bridge 用 `pi --fork` 在新目录建新
+   Personal 会话、重挂 Project Lead 的控制归属、迁移 pending 并更新 `~/.copie/personal.json`。
+4. Bridge 回 `Update::PersonalRelocated` 后，当前 Personal 面板原地换成新会话（保持打开），
+   旧会话作为普通历史留在侧栏，不再带 Personal 角色/置顶。
+5. 选到当前目录不会发送命令；项目根、项目组、Project Lead 与 worker 的目录都不变。
+
+## 4. 设置开关（Settings → Agents，写入 `config.toml` 的 `[agents]`）
+
+| 设置项 | 配置键 | 默认 | 说明 |
+|---|---|---|---|
+| Personal Agent | `personal` | `true` | 启动自动打开并置顶 Personal 会话 |
+| Built-in subagents | `subagents` | `false` | 原有子会话开关 |
+| Swarm mode | `swarm` | `false` | 原有并行 swarm 开关 |
+| Background wake | `background_wake` | `true` | 空闲 Project Lead 收到终态/提问/阻塞回报时自动唤醒；关闭后退化为下次打开补投 |
+| Workers per project | `project_workers` | `3` | 每个项目总管可同时活跃的 worker 数，范围 1..=4（硬上限 4） |
+| Clarify rounds | `clarify_rounds` | `3` | 每个问题的澄清轮数上限，范围 1..=3（Bridge 硬上限仍是 3） |
+| Clarify timeout (minutes) | `clarify_timeout_min` | `30` | 等待问题超时时间，范围 5..=240 分钟 |
+| Compact at (%) | `compact_percent` | `80` | 扩展触发上下文压缩的阈值，范围 50..=95（Personal 推荐 75） |
+
+- 所有开关与数值改动立即写入 `[agents]` 并生效（Bridge 每回合读同一份 `config.toml`），
+  重启后保持；越界数值在读取和保存时都会被夹到上述范围。
+- 开关是 pill 行：左边是名称，右边显示 `On` / `Off` 或当前数值；点一下切换（数值按档循环）。
+
+## 5. 事件与命令（桌面 UI ↔ Bridge）
+
+- UI 消费 `SessionInfo` 的 `role` / `project_id` / `project_origin` / `worker_function`：
+  侧栏分组与配色只读这些元数据，不推断角色；旧记录缺省（`role=None`、`origin=""`）
+  一律当普通会话 / 用户项目处理。
+- UI 发送 `Command::RelocatePersonal { working_dir, request_id? }`；
+  接收 `Update::PersonalRelocated { session, previous_session_id }`。
+- 回报、提问、跨项目授权、记忆等都在 Bridge 与扩展里完成；侧栏只读取会话状态
+  （`waiting_agent` / `waiting_user` 等）显示「需要处理」。
+
+## 6. 离线截图 fixture
+
+`python3 scripts/screenshot.py target/ui-review.png --personal`（headless Xvfb，离线数据）会渲染：
+置顶的 Personal 行（无子行）、Agent 创建的项目组（Project Lead + 6 种 worker 功能各自的
+颜色与 pill）、以及用户自己的项目组。用于检查 v16 侧栏的配色、底纹与分组。
+
+## 7. MVP 未包含（阶段 2/3）
+
+- Personal transcript 里的项目总览/回报卡片、交互式问题卡片、问题中心、代答记录查看。
+- 面板头部的目录徽标点击切换（当前入口在侧栏 Personal 行的悬停动作）。
+- 每项目模型/预算设置 UI、用量/成本看板、跨项目授权查看与撤销 UI、记忆管理 UI。
+- 项目重命名/归档/删除 UI、`@项目名` 等快捷方式。

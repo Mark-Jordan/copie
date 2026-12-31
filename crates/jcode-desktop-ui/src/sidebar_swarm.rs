@@ -22,11 +22,15 @@ pub(super) fn groups(sessions: &[SessionInfo]) -> Groups {
     let mut children_by_parent = HashMap::<&str, Vec<&SessionInfo>>::new();
     let mut roots = Vec::new();
     for session in sessions {
-        if let Some(parent) = session
+        // The Personal Agent pins alone with no child rows, and a Project Lead
+        // is the root of its own project group even though it reports to
+        // Personal. Workers still nest under their own Project Lead.
+        let parent = session
             .parent_session_id
             .as_deref()
             .filter(|parent| by_id.contains(parent))
-        {
+            .filter(|_| session.role.as_deref() != Some("project"));
+        if let Some(parent) = parent {
             children_by_parent.entry(parent).or_default().push(session);
         } else {
             roots.push(session);
@@ -37,6 +41,10 @@ pub(super) fn groups(sessions: &[SessionInfo]) -> Groups {
     // Leaving those nodes unvisited preserves their independent sidebar rows.
     // Missing-parent sessions are roots, so their valid descendants still nest.
     for root in roots {
+        // A Personal Agent row never carries children in the sidebar.
+        if root.role.as_deref() == Some("personal") {
+            continue;
+        }
         let Some(first_children) = children_by_parent.get(root.session_id.as_str()) else {
             continue;
         };
@@ -77,6 +85,9 @@ pub(super) fn status(session: &SessionInfo) -> (&str, bool) {
         "running" | "working" | "active" | "busy" | "thinking" | "streaming" => ("working", true),
         "waiting_network" => ("blocked", false),
         "blocked" => ("blocked", false),
+        // A Project Lead waiting on the Personal Agent or on the user still
+        // reads as needing attention, never as active work.
+        "waiting_agent" | "waiting_user" => ("blocked", false),
         "completed" | "done" => ("done", false),
         "failed" | "error" | "crashed" => ("failed", false),
         "stopped" | "closed" | "aborted" => ("stopped", false),
@@ -221,12 +232,38 @@ mod tests {
     }
 
     #[test]
+    fn personal_has_no_children_and_project_leads_root_their_own_group() {
+        let mut personal = session("personal", None);
+        personal.role = Some("personal".into());
+        let mut lead = session("lead", Some("personal"));
+        lead.role = Some("project".into());
+        let mut worker = session("worker", Some("lead"));
+        worker.role = Some("worker".into());
+        let legacy = session("legacy", Some("personal"));
+        let groups = groups(&[personal, lead, worker, legacy]);
+        assert!(!groups.children.contains_key("personal"));
+        assert!(!groups.nested.contains("lead"), "a Project Lead roots its own group");
+        assert!(!groups.nested.contains("legacy"));
+        assert_eq!(
+            groups.children["lead"]
+                .iter()
+                .map(|child| (child.session.session_id.as_str(), child.depth))
+                .collect::<Vec<_>>(),
+            [("worker", 1)]
+        );
+    }
+
+    #[test]
     fn blocked_swarm_status_maps_to_blocked() {
         let mut child = session("child", Some("root"));
         child.swarm_status = Some("blocked".into());
         assert_eq!(status(&child), ("blocked", false));
         child.swarm_status = Some("crashed".into());
         assert_eq!(status(&child), ("failed", false));
+        for waiting in ["waiting_agent", "waiting_user"] {
+            child.swarm_status = Some(waiting.into());
+            assert_eq!(status(&child), ("blocked", false), "{waiting}");
+        }
     }
 
     #[test]
