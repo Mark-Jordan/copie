@@ -1761,15 +1761,16 @@ mod tests {
     }
 
     #[test]
-    fn light_glass_is_a_warm_light_glass_with_readable_ink() {
+    fn light_glass_is_a_neutral_a4_paper_glass_with_readable_ink() {
         let preset = ThemePreset::LightGlass;
         assert_eq!(ThemePreset::from_id("light-glass"), preset);
         assert_eq!(preset.label(), "Light Glass");
         let theme = &raw_themes()[preset.index()];
         assert!(theme.is_translucent());
         assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");
-        // Warm white glass, distinct from the cool blue Liquid Glass.
-        assert!(theme.PANEL_BG.r > theme.PANEL_BG.b);
+        // Neutral A4 paper white, neither warm beige nor the cool blue Liquid Glass.
+        assert!(theme.PANEL_BG.r >= theme.PANEL_BG.b);
+        assert!(theme.PANEL_BG.r - theme.PANEL_BG.b <= 0.02);
         let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
         assert!(liquid.PANEL_BG.b > liquid.PANEL_BG.r);
         // Dark ink, not light ink, on every light surface.

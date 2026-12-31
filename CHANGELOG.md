@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Light Glass / 亮色玻璃 now uses a neutral A4-paper white body with the same partial transparency instead of the warm beige tint (render with `python3 scripts/screenshot.py --theme light-glass`).
+
 ### copie 0.9.3
 
 - Glass themes (Glass, Liquid Glass, Light Glass) now give the composer box a flowing light edge: a top-lit accent ring that clearly separates the input from the glass around it, a soft halo, and a highlight band that glides across the edge with a fainter band trailing it (held still when reduced motion is on). The edge strengthens while the composer is focused and stays out of the way in every other theme.

@@ -592,18 +592,18 @@ pub(super) fn liquid_glass() -> Theme {
     theme
 }
 
-/// Light Glass: the warm light counterpart of the dark Glass palette — a
-/// milky, warm-white glass instead of the cool blue Liquid Glass. Same
+/// Light Glass: a neutral A4-paper light counterpart of the dark Glass palette —
+/// translucent paper-white glass instead of the cool blue Liquid Glass. Same
 /// single-layer rule: every region paints one translucent tint, and the alphas
 /// keep the dark ink at WCAG 4.5:1 over both a white and a black wallpaper.
 pub(super) fn light_glass() -> Theme {
     let mut theme = Palette {
-        bg: 0xf7f2ea,
-        panel: 0xfdfaf4,
-        raised: 0xe9e0d2,
-        border: 0x8a7b66,
-        text: 0x211c15,
-        muted: 0x4a4034,
+        bg: 0xf5f5f2,
+        panel: 0xfafaf8,
+        raised: 0xe8e8e4,
+        border: 0x7c7c77,
+        text: 0x1f1f1d,
+        muted: 0x4b4b47,
         accent: 0x8a5a2b,
         secondary: 0x2f6b62,
         keyword: 0x8a4b12,
@@ -614,38 +614,38 @@ pub(super) fn light_glass() -> Theme {
         warn: 0x8a5a1a,
     }
     .theme();
-    theme.BG = rgba_c(0xf7f2eacc);
-    theme.CANVAS_DOT = rgba_c(0x211c1512);
-    theme.PANEL_BG = rgba_c(0xfdfaf4cc);
-    theme.HEADER_BG = rgba_c(0xf0e8dbd1);
-    theme.PANEL_BORDER = rgba_c(0x8a7b6638);
+    theme.BG = rgba_c(0xf5f5f2cc);
+    theme.CANVAS_DOT = rgba_c(0x1f1f1d12);
+    theme.PANEL_BG = rgba_c(0xfafaf8cc);
+    theme.HEADER_BG = rgba_c(0xefefebd1);
+    theme.PANEL_BORDER = rgba_c(0x7c7c7738);
     theme.PANEL_BORDER_FOCUS = rgba_c(0x8a5a2b8c);
     theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
-    theme.TEXT = rgb_c(0x1f1a14);
-    theme.TEXT_DIM = rgb_c(0x4a4034);
-    theme.TEXT_FAINT = rgb_c(0x54483a);
-    theme.TEXT_USER = rgb_c(0x1a150f);
+    theme.TEXT = rgb_c(0x1c1c1a);
+    theme.TEXT_DIM = rgb_c(0x4a4a46);
+    theme.TEXT_FAINT = rgb_c(0x555550);
+    theme.TEXT_USER = rgb_c(0x181816);
     theme.REASONING = theme.TEXT_DIM;
     theme.ACCENT = rgb_c(0x8a5a2b);
     theme.ACCENT_DIM = rgba_c(0x8a5a2b1f);
     theme.ACCENT_MUTED = rgb_c(0x7a5228);
     theme.USER_ACCENT = rgb_c(0x8a5a2b);
     theme.AI_ACCENT = rgb_c(0x2f6b62);
-    theme.USER_BG = rgb_c(0xf1e9dc);
+    theme.USER_BG = rgb_c(0xf0f0ec);
     theme.PROMPT_TINT_STRENGTH = 0.04;
-    theme.TOOL_BG = rgba_c(0xe9e0d2cc);
-    theme.TOOL_TEXT = rgb_c(0x3d3428);
-    theme.TOOL_BORDER = rgba_c(0x8a7b662e);
-    theme.REASONING_BG = rgba_c(0x8a7b6612);
+    theme.TOOL_BG = rgba_c(0xe8e8e4cc);
+    theme.TOOL_TEXT = rgb_c(0x3a3a36);
+    theme.TOOL_BORDER = rgba_c(0x7c7c772e);
+    theme.REASONING_BG = rgba_c(0x7c7c7712);
     theme.ERROR_BG = rgba_c(0xa336361f);
-    theme.CODE_BG = rgba_c(0xf2ebe0d1);
-    theme.CODE_BORDER = rgba_c(0x8a7b662e);
-    theme.CODE_HEADER_BG = rgba_c(0xe7dfd1d1);
-    theme.CODE_GUTTER = rgb_c(0x54483a);
-    theme.INLINE_CODE_BG = rgba_c(0xe3d9c8d9);
-    theme.QUOTE_BG = rgba_c(0x8a7b6614);
-    theme.TABLE_STRIPE = rgba_c(0x8a7b660f);
-    theme.INPUT_BG = rgba_c(0xfaf6efd1);
+    theme.CODE_BG = rgba_c(0xf2f2efd1);
+    theme.CODE_BORDER = rgba_c(0x7c7c772e);
+    theme.CODE_HEADER_BG = rgba_c(0xe6e6e2d1);
+    theme.CODE_GUTTER = rgb_c(0x555550);
+    theme.INLINE_CODE_BG = rgba_c(0xe1e1ddd9);
+    theme.QUOTE_BG = rgba_c(0x7c7c7714);
+    theme.TABLE_STRIPE = rgba_c(0x7c7c770f);
+    theme.INPUT_BG = rgba_c(0xf8f8f6d1);
     theme.INPUT_BORDER = rgba_c(0x8a5a2b52);
     theme.CURSOR = theme.TEXT;
     theme.HEADING = theme.TEXT;
@@ -654,11 +654,11 @@ pub(super) fn light_glass() -> Theme {
     theme.OK = rgb_c(0x2f6b3a);
     theme.WARN = rgb_c(0x8a5a1a);
     theme.ERROR = rgb_c(0xa33636);
-    theme.MINIMAP_TRACK = rgba_c(0x211c150f);
-    theme.MINIMAP_TRACK_ACTIVE = rgba_c(0x211c151f);
+    theme.MINIMAP_TRACK = rgba_c(0x1f1f1d0f);
+    theme.MINIMAP_TRACK_ACTIVE = rgba_c(0x1f1f1d1f);
     theme.MINIMAP_VIEWPORT = rgba_c(0x8a5a2b66);
-    theme.MINIMAP_PANEL = rgb_c(0xb0a290);
+    theme.MINIMAP_PANEL = rgb_c(0xa9a9a4);
     theme.MINIMAP_PANEL_BUSY = rgb_c(0x8a5a2b);
-    theme.MINIMAP_BG = rgba_c(0xf4efe6e6);
+    theme.MINIMAP_BG = rgba_c(0xf2f2efe6);
     theme
 }
