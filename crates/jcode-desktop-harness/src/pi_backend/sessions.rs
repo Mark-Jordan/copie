@@ -5,16 +5,16 @@
 //! `<agent-dir>/sessions/--<encoded-cwd>--/<timestamp>_<session-id>.jsonl`.
 //! Each file starts with a session header and continues with tree entries.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use jcode_sdk::{
-    HistoryMessage, HistoryTool, RenderedImage, RenderedImageAnchor, RenderedImageSource,
-    SessionInfo,
+    HistoryMessage, HistoryTool, ModelUsage, RenderedImage, RenderedImageAnchor,
+    RenderedImageSource, SessionInfo,
 };
 use serde_json::Value;
 
@@ -769,6 +769,260 @@ pub fn usage_counters(usage: &Value) -> (u64, u64, u64, u64) {
     (input, output, cache_read, cache_write)
 }
 
+/// Route identity in pi sessions: serving provider, model id, and API kind.
+pub(super) type ModelUsageKey = (String, String, String);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct RouteUsage {
+    pub count: u64,
+    pub last_used_unix_secs: Option<u64>,
+}
+
+/// Aggregated tracked turns from pi session files, shared by every model picker.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ModelUsageSummary {
+    entries: HashMap<ModelUsageKey, RouteUsage>,
+    started_unix_secs: Option<u64>,
+}
+
+impl ModelUsageSummary {
+    pub fn usage(&self, provider: &str, model: &str, api: &str) -> ModelUsage {
+        let key = (
+            provider.trim().to_string(),
+            model.trim().to_string(),
+            api.trim().to_string(),
+        );
+        let route = self.entries.get(&key);
+        ModelUsage {
+            count: route.map_or(0, |route| route.count),
+            last_used_unix_secs: route.and_then(|route| route.last_used_unix_secs),
+            tracking_started_unix_secs: Some(self.started_unix_secs.unwrap_or_else(now_unix_secs)),
+            selection_count: 0,
+            last_selected_unix_secs: None,
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        for (key, usage) in &other.entries {
+            let entry = self.entries.entry(key.clone()).or_default();
+            entry.count = entry.count.saturating_add(usage.count);
+            entry.last_used_unix_secs = max_timestamp(entry.last_used_unix_secs, usage.last_used_unix_secs);
+        }
+        if let Some(started) = other.started_unix_secs {
+            self.started_unix_secs = Some(
+                self.started_unix_secs.map_or(started, |current| current.min(started)),
+            );
+        }
+    }
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn max_timestamp(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.max(right)),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
+}
+
+type UsageFileCache = Mutex<HashMap<PathBuf, (u64, Option<SystemTime>, ModelUsageSummary)>>;
+
+fn usage_cache() -> &'static UsageFileCache {
+    static CACHE: OnceLock<UsageFileCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Usage aggregated across every stored pi session. Files are parsed once per
+/// size/mtime change so a live picker refresh only rereads the active session.
+pub fn model_usage_at(root: &Path) -> ModelUsageSummary {
+    let files = session_files(root);
+    let mut cache = usage_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut summary = ModelUsageSummary::default();
+    let mut live_paths = HashSet::with_capacity(files.len());
+    for path in files {
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let (bytes, modified) = (metadata.len(), metadata.modified().ok());
+        let usage = match cache.get(&path) {
+            Some((cached_bytes, cached_modified, cached))
+                if (*cached_bytes, *cached_modified) == (bytes, modified) =>
+            {
+                cached.clone()
+            }
+            _ => {
+                let parsed = parse_session_usage(&path).unwrap_or_default();
+                cache.insert(path.clone(), (bytes, modified, parsed.clone()));
+                parsed
+            }
+        };
+        summary.merge(&usage);
+        live_paths.insert(path);
+    }
+    cache.retain(|path, _| live_paths.contains(path));
+    summary
+}
+
+pub fn model_usage() -> ModelUsageSummary {
+    model_usage_at(&sessions_dir())
+}
+
+fn parse_session_usage(path: &Path) -> Option<ModelUsageSummary> {
+    let file = File::open(path).ok()?;
+    let reader = BufReader::new(file);
+    let mut summary = ModelUsageSummary::default();
+    let mut turn_routes: HashMap<ModelUsageKey, Option<u64>> = HashMap::new();
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            continue;
+        };
+        let Ok(entry) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if entry.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let message = entry.get("message").unwrap_or(&Value::Null);
+        match message.get("role").and_then(Value::as_str) {
+            Some("user") => flush_turn_usage(&mut summary, &mut turn_routes),
+            Some("assistant") => {
+                let Some(key) = response_route(message) else {
+                    continue;
+                };
+                let timestamp = entry_timestamp_secs(&entry, message);
+                if let Some(timestamp) = timestamp {
+                    summary.started_unix_secs = Some(
+                        summary
+                            .started_unix_secs
+                            .map_or(timestamp, |current| current.min(timestamp)),
+                    );
+                }
+                let slot = turn_routes.entry(key).or_default();
+                *slot = max_timestamp(*slot, timestamp);
+            }
+            _ => {}
+        }
+    }
+    flush_turn_usage(&mut summary, &mut turn_routes);
+    Some(summary)
+}
+
+fn flush_turn_usage(
+    summary: &mut ModelUsageSummary,
+    turn_routes: &mut HashMap<ModelUsageKey, Option<u64>>,
+) {
+    for (key, timestamp) in turn_routes.drain() {
+        let entry = summary.entries.entry(key).or_default();
+        entry.count = entry.count.saturating_add(1);
+        entry.last_used_unix_secs = max_timestamp(entry.last_used_unix_secs, timestamp);
+    }
+}
+
+/// A persisted response-bearing assistant message. Failed and aborted requests
+/// with no recorded tokens are not a served turn.
+fn response_route(message: &Value) -> Option<ModelUsageKey> {
+    let provider = message
+        .get("provider")
+        .and_then(Value::as_str)?
+        .trim();
+    let model = message.get("model").and_then(Value::as_str)?.trim();
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    let api = message
+        .get("api")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let stop = message
+        .get("stopReason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if matches!(stop, "error" | "aborted") {
+        let usage = message.get("usage").unwrap_or(&Value::Null);
+        let (input, output, cache_read, cache_write) = usage_counters(usage);
+        if input + output + cache_read + cache_write == 0 {
+            return None;
+        }
+    }
+    Some((
+        provider.to_string(),
+        model.to_string(),
+        api.to_string(),
+    ))
+}
+
+fn entry_timestamp_secs(entry: &Value, message: &Value) -> Option<u64> {
+    entry
+        .get("timestamp")
+        .and_then(timestamp_secs)
+        .or_else(|| message.get("timestamp").and_then(timestamp_secs))
+}
+
+fn timestamp_secs(value: &Value) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return Some(if number > 10_000_000_000 {
+            number / 1000
+        } else {
+            number
+        });
+    }
+    let text = value.as_str()?.trim();
+    if text.len() < 19 {
+        return None;
+    }
+    let year: i64 = text.get(0..4)?.parse().ok()?;
+    let month: u32 = text.get(5..7)?.parse().ok()?;
+    let day: u32 = text.get(8..10)?.parse().ok()?;
+    let hour: i64 = text.get(11..13)?.parse().ok()?;
+    let minute: i64 = text.get(14..16)?.parse().ok()?;
+    let second: i64 = text.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let mut secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    // Ignore fractional seconds and apply a numeric UTC offset when present.
+    let zone = text
+        .get(19..)
+        .unwrap_or("")
+        .trim_start_matches(|character: char| character == '.' || character.is_ascii_digit());
+    if !zone.is_empty() && !zone.eq_ignore_ascii_case("Z") {
+        let sign = match zone.as_bytes().first() {
+            Some(b'+') => 1,
+            Some(b'-') => -1,
+            _ => return None,
+        };
+        let raw = &zone[1..];
+        let (hours, minutes) = raw
+            .split_once(':')
+            .or_else(|| (raw.len() == 4).then(|| raw.split_at(2)))?;
+        let hours: i64 = hours.parse().ok()?;
+        let minutes: i64 = minutes.parse().ok()?;
+        secs -= sign * (hours * 3_600 + minutes * 60);
+    }
+    Some(secs.max(0) as u64)
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian civil date.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_index = (i64::from(month) + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,5 +1265,72 @@ mod tests {
         assert_eq!(plain.role, None);
         assert_eq!(plain.project_id, None);
         assert_eq!(plain.parent_session_id.as_deref(), Some("old-parent"));
+    }
+
+    #[test]
+    fn session_usage_counts_one_turn_per_route_and_skips_unserved_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let entries = [
+            json!({"type":"session","id":"s1","timestamp":"2026-12-31T00:00:00.000Z"}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"one"}]}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:02.000Z","message":{"role":"assistant","provider":"p","model":"m1","api":"a1","stopReason":"toolUse","usage":{"input":1}}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:03.000Z","message":{"role":"assistant","provider":"p","model":"m1","api":"a1","stopReason":"toolUse","usage":{"input":1}}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:04.000Z","message":{"role":"assistant","provider":"p","model":"m2","api":"a1","stopReason":"stop","usage":{"input":1}}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:05.000Z","message":{"role":"user","content":[{"type":"text","text":"two"}]}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:06.000Z","message":{"role":"assistant","provider":"p","model":"m1","api":"a1","stopReason":"stop","usage":{"input":1}}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:07.000Z","message":{"role":"assistant","provider":"p","model":"m1","api":"a1","stopReason":"error","usage":{"input":0}}}),
+        ];
+        let file = root.join("s1.jsonl");
+        std::fs::write(
+            &file,
+            entries
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        let summary = model_usage_at(root);
+        let m1 = summary.usage("p", "m1", "a1");
+        let m2 = summary.usage("p", "m2", "a1");
+        let unused = summary.usage("p", "m3", "a1");
+        assert_eq!(m1.count, 2);
+        assert_eq!(m2.count, 1);
+        assert_eq!(unused.count, 0);
+        assert!(m1.tracking_started_unix_secs.is_some());
+        assert!(m1.last_used_unix_secs > m2.last_used_unix_secs);
+
+        // Appending another served turn is picked up after the file changes.
+        let mut updated = entries.to_vec();
+        updated.push(json!({"type":"message","timestamp":"2026-12-31T00:00:08.000Z","message":{"role":"user","content":[{"type":"text","text":"three"}]}}));
+        updated.push(json!({"type":"message","timestamp":"2026-12-31T00:00:09.000Z","message":{"role":"assistant","provider":"p","model":"m2","api":"a1","stopReason":"stop","usage":{"input":1}}}));
+        std::fs::write(
+            &file,
+            updated
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(model_usage_at(root).usage("p", "m2", "a1").count, 2);
+    }
+
+    #[test]
+    fn timestamp_parses_pi_iso_dates_and_offsets() {
+        assert_eq!(
+            timestamp_secs(&json!("1970-01-01T00:00:00Z")),
+            Some(0)
+        );
+        assert_eq!(
+            timestamp_secs(&json!("2026-12-31T08:00:00.000Z")),
+            timestamp_secs(&json!("2026-12-31T08:00:00+00:00"))
+        );
+        assert_eq!(
+            timestamp_secs(&json!("2026-12-31T16:00:00+08:00")),
+            timestamp_secs(&json!("2026-12-31T08:00:00Z"))
+        );
+        assert_eq!(timestamp_secs(&json!(1_798_707_302_422u64)), Some(1_798_707_302));
     }
 }

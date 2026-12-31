@@ -620,6 +620,15 @@ fn scenario_env(port: u16, subagents_enabled: bool, swarm_enabled: bool) -> Scen
         }
     });
     std::fs::write(agent_dir.join("models.json"), models.to_string()).unwrap();
+    // Keep the real `~/.pi/agent/models.json` startup sync from replacing the
+    // isolated mock catalog on developer machines that have one.
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        && let Ok(bytes) = std::fs::read(home.join(".pi").join("agent").join("models.json"))
+    {
+        let _ = std::fs::write(agent_dir.join(".pi-models-sync"), bytes);
+    }
     let settings = json!({
         "defaultProvider": "mock",
         "defaultModel": "mock-1",
@@ -2826,6 +2835,89 @@ fn scenario_context_controls() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn latest_runtime_routes(updates: &[Update], session_id: &str) -> Option<Vec<ModelRouteInfo>> {
+    updates.iter().rev().find_map(|update| match update {
+        Update::Event {
+            session_id: id,
+            event: ApiEvent::RuntimeInfo { routes, .. },
+        } if id == session_id => Some(routes.clone()),
+        _ => None,
+    })
+}
+
+fn scenario_model_usage() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        if request.last_role() == "user" {
+            let text = request.last_text();
+            if text.contains("E2E_MODEL_USAGE_ONE") {
+                return MockReply::Text("USAGE_ONE_DONE".into());
+            }
+            if text.contains("E2E_MODEL_USAGE_TWO") {
+                return MockReply::Text("USAGE_TWO_DONE".into());
+            }
+        }
+        MockReply::Text("FALLBACK_USAGE".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        latest_runtime_routes(updates, &session).is_some()
+    }) {
+        return Err("initial RuntimeInfo did not arrive".into());
+    }
+    let routes = latest_runtime_routes(&updates, &session).unwrap();
+    if routes.is_empty() || routes.iter().any(|route| route.usage.is_none()) {
+        return Err(format!(
+            "every pi route must carry usable usage metadata: {routes:?}"
+        ));
+    }
+    let initial = routes
+        .iter()
+        .find(|route| route.model == "mock/mock-1")
+        .and_then(|route| route.usage.clone())
+        .ok_or_else(|| format!("mock/mock-1 missing from initial routes: {routes:?}"))?;
+    if initial.count != 0 {
+        return Err(format!("new session started with usage count {}", initial.count));
+    }
+    for (marker, done, expected) in [
+        ("E2E_MODEL_USAGE_ONE", "USAGE_ONE_DONE", 1),
+        ("E2E_MODEL_USAGE_TWO", "USAGE_TWO_DONE", 2),
+    ] {
+        send_prompt(&bridge, &session, &parent_session_prompt(marker));
+        if !wait_update_text(&bridge, &mut updates, done, E2E_TIMEOUT) {
+            return Err(format!("{marker} did not finish"));
+        }
+        let matched = wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+            latest_runtime_routes(updates, &session)
+                .and_then(|routes| {
+                    routes
+                        .into_iter()
+                        .find(|route| route.model == "mock/mock-1")
+                })
+                .and_then(|route| route.usage)
+                .is_some_and(|usage| usage.count == expected)
+        });
+        if !matched {
+            return Err(format!(
+                "picker usage did not reach {expected} after {marker}: {:?}",
+                latest_runtime_routes(&updates, &session)
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local pi install; spawns real pi against a local mock provider"]
+fn live_model_usage_e2e() {
+    if let Err(error) = scenario_model_usage() {
+        panic!("model usage e2e failed: {error}");
+    }
 }
 
 #[test]

@@ -889,6 +889,32 @@ struct WorkerState {
     run_trigger: RunTrigger,
 }
 
+fn model_routes(
+    models: &[Value],
+    usage: &sessions::ModelUsageSummary,
+) -> Vec<ModelRouteInfo> {
+    models
+        .iter()
+        .filter_map(|model| {
+            let id = model.get("id").and_then(Value::as_str)?;
+            let provider = model.get("provider").and_then(Value::as_str).unwrap_or("");
+            let api = model.get("api").and_then(Value::as_str).unwrap_or("");
+            Some(ModelRouteInfo {
+                model: WorkerState::model_key(provider, id),
+                provider: provider.to_string(),
+                api_method: api.to_string(),
+                available: true,
+                detail: model
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                usage: Some(usage.usage(provider, id, api)),
+            })
+        })
+        .collect()
+}
+
 impl WorkerState {
     fn new(
         session_id: String,
@@ -986,30 +1012,12 @@ impl WorkerState {
             auth_method: None,
             account_label: None,
         });
-        let routes = self
-            .models
-            .iter()
-            .filter_map(|model| {
-                let id = model.get("id").and_then(Value::as_str)?;
-                let provider = model.get("provider").and_then(Value::as_str).unwrap_or("");
-                Some(ModelRouteInfo {
-                    model: Self::model_key(provider, id),
-                    provider: provider.to_string(),
-                    api_method: model
-                        .get("api")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    available: true,
-                    detail: model
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    usage: None,
-                })
-            })
-            .collect();
+        let usage = if self.models.is_empty() {
+            sessions::ModelUsageSummary::default()
+        } else {
+            sessions::model_usage()
+        };
+        let routes = model_routes(&self.models, &usage);
         self.emit(ApiEvent::RuntimeInfo {
             session_id: self.session_id.clone(),
             provider: self.provider.clone(),
@@ -1580,6 +1588,9 @@ impl WorkerState {
                     pending_soft_interrupts: Some(0),
                 });
                 self.emit_status("idle");
+                // Refresh picker usage after a completed turn so the label and
+                // ordering reflect the response just persisted in the session.
+                self.emit_identity();
                 if let Some(binding) = self.subagent.clone() {
                     let status = if aborted {
                         "aborted"
@@ -2970,5 +2981,37 @@ mod tests {
         // A later settle or unrelated event cannot replay the same error.
         state.handle_event(json!({"type": "agent_settled", "aborted": false}));
         assert!(emitted_errors(&updates.take_pending_for_test()).is_empty());
+    }
+
+    #[test]
+    fn runtime_routes_carry_available_model_usage_for_every_route() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("session.jsonl");
+        let entries = [
+            json!({"type":"session","id":"s1"}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:01.000Z","message":{"role":"user","content":"hi"}}),
+            json!({"type":"message","timestamp":"2026-12-31T00:00:02.000Z","message":{"role":"assistant","provider":"magpie","model":"m1","api":"openai-completions","stopReason":"stop","usage":{"input":1}}}),
+        ];
+        std::fs::write(
+            &file,
+            entries
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        let usage = sessions::model_usage_at(directory.path());
+        let models = vec![
+            json!({"id":"m1","provider":"magpie","api":"openai-completions","name":"M1"}),
+            json!({"id":"m2","provider":"magpie","api":"openai-completions","name":"M2"}),
+        ];
+        let routes = model_routes(&models, &usage);
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes[0].model, "magpie/m1");
+        assert_eq!(routes[0].usage.as_ref().unwrap().count, 1);
+        let unused = routes[1].usage.as_ref().expect("usage history is available");
+        assert_eq!(unused.count, 0);
+        assert!(unused.tracking_started_unix_secs.is_some());
     }
 }

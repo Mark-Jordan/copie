@@ -13,9 +13,11 @@ list without dropping commands behind an arbitrary result limit.
 - **Current** identifies the session's active model, independently of the row
   highlighted for selection.
 
-Usage is supplied by the shared Jcode runtime, not inferred from token totals or
-locally counted picker clicks. A turn with a persisted model response counts once
-per serving route, including turns that later stop before the task is finished.
+Usage is supplied by the runtime, not inferred from token totals or locally
+counted picker clicks. The pi backend derives it from persisted pi session
+responses: each user turn with an assistant response counts once per serving
+route (provider, model id and API), including turns that later stop before the
+task is finished, and every pi route reports usage metadata.
 Historical TUI picker choices are displayed separately as **prior selections**, with their
 selection time, until tracked-turn data exists. They are not relabeled as turns.
 A model without history says **No recorded usage yet**. Older daemons that omit
@@ -29,9 +31,11 @@ model even if the model's position changes, so Enter does not unexpectedly choos
 a different model.
 
 Tracking persists across restarts, and its start time is carried in the SDK's
-`ModelUsage` metadata. Older sessions do not retain reliable per-turn serving-model
-history, so counts are not presented as lifetime totals. A daemon built before
-model-usage tracking must be safely reloaded before it can supply these fields.
+`ModelUsage` metadata. Pi usage is read back from the persisted session files, so
+history recorded before this build is included and no separate usage ledger is
+required. Older daemons that do not retain reliable per-turn serving-model
+history do not show counts as lifetime totals; a daemon built before model-usage
+tracking must be safely reloaded before it can supply these fields.
 
 ## Verification
 
