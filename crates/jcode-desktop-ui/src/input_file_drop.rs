@@ -72,6 +72,9 @@ impl PromptInput {
                         label: name.into_owned().into(),
                         preview: None,
                         bounds: Default::default(),
+                        aspect: 1.0,
+                        annotations: Vec::new(),
+                        overall_note: String::new(),
                     });
                 }
                 PromptFile::RejectedVideo(reason) => {

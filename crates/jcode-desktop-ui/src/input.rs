@@ -38,6 +38,8 @@ mod model_picker;
 mod model_search;
 #[path = "input_paste_preview.rs"]
 mod paste_preview;
+#[path = "image_annotator.rs"]
+mod annotator;
 
 use crate::commands::registered_command_entries;
 use crate::theme::{Theme, to_hsla};
@@ -192,6 +194,11 @@ pub struct PromptInput {
     /// thumbnail. The index keeps simultaneous attachments independent.
     attachment_preview: Option<paste_preview::Preview>,
     preview_panel_bounds: paste_preview::MeasuredBounds,
+    /// Open image annotation overlay for one attachment, if any.
+    annotator: Option<annotator::Annotator>,
+    /// Sends an annotated attachment straight to the session without
+    /// consuming the composer draft or its remaining attachments.
+    on_annotation_send: Option<std::rc::Rc<dyn Fn(String, Vec<(String, String)>, &mut Window, &mut App)>>,
     on_submit: Box<dyn Fn(String, Vec<(String, String)>, bool, &mut Window, &mut App)>,
     on_change: Option<Box<dyn Fn(&str, &mut App)>>,
     on_overlay_cancel: Option<Box<dyn Fn(&mut App) -> bool>>,
@@ -400,6 +407,13 @@ struct Attachment {
     label: SharedString,
     preview: Option<Arc<gpui::Image>>,
     bounds: paste_preview::MeasuredBounds,
+    /// Width / height of the encoded image, used to map screen coordinates
+    /// to normalized annotation rectangles.
+    aspect: f32,
+    /// Region boxes drawn in the image annotator, in draw order.
+    annotations: Vec<annotator::RegionAnnotation>,
+    /// Overall note typed under the image annotator.
+    overall_note: String,
 }
 
 fn preview_image(media_type: &str, bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
@@ -437,6 +451,7 @@ impl Attachment {
             encoded,
             label,
         } = snapshot;
+        let mut aspect = 1.0;
         let preview = if media_type.starts_with("video/") {
             let max = jcode_desktop_model::prompt_media::MAX_VIDEO_BYTES as usize;
             if encoded.is_empty() || encoded.len() > base64::encoded_len(max, true)? {
@@ -453,6 +468,7 @@ impl Attachment {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&encoded)
                 .ok()?;
+            aspect = annotator::image_aspect(&bytes);
             Some(preview_image(&media_type, bytes)?)
         };
         Some(Self {
@@ -461,6 +477,9 @@ impl Attachment {
             label: label.into(),
             preview,
             bounds: Default::default(),
+            aspect,
+            annotations: Vec::new(),
+            overall_note: String::new(),
         })
     }
 }
@@ -539,6 +558,7 @@ impl PromptInput {
             .filter_map(Attachment::restore)
             .collect();
         self.attachment_preview = None;
+        self.annotator = None;
         self.update_attachment_count();
         self.marked_range = None;
         self.undo.clear();
@@ -552,6 +572,11 @@ impl PromptInput {
         }
         self.attachments.remove(index);
         self.attachment_preview = None;
+        match self.annotator.as_mut() {
+            Some(annotator) if annotator.attachment == index => self.annotator = None,
+            Some(annotator) if annotator.attachment > index => annotator.attachment -= 1,
+            _ => {}
+        }
         self.update_attachment_count();
         cx.notify();
     }
@@ -599,6 +624,8 @@ impl PromptInput {
             transient_notice_generation: 0,
             attachment_preview: None,
             preview_panel_bounds: Default::default(),
+            annotator: None,
+            on_annotation_send: None,
             on_submit: Box::new(on_submit),
             on_change: None,
             on_overlay_cancel: None,
@@ -776,6 +803,15 @@ impl PromptInput {
 
     pub fn with_on_overlay_cancel(mut self, cancel: impl Fn(&mut App) -> bool + 'static) -> Self {
         self.on_overlay_cancel = Some(Box::new(cancel));
+        self
+    }
+
+    /// Send an annotated image as its own user message through `send`.
+    pub(crate) fn with_annotation_send(
+        mut self,
+        send: impl Fn(String, Vec<(String, String)>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_annotation_send = Some(std::rc::Rc::new(send));
         self
     }
 
@@ -1045,6 +1081,7 @@ impl PromptInput {
             .collect();
         self.attachment_notice = None;
         self.attachment_preview = None;
+        self.annotator = None;
         self.content = "".into();
         self.expanded_model_groups.clear();
         self.suggestions_revision += 1;
@@ -1172,6 +1209,9 @@ impl PromptInput {
             label: label.into(),
             preview: Some(preview),
             bounds: Default::default(),
+            aspect: image.width.max(1) as f32 / image.height.max(1) as f32,
+            annotations: Vec::new(),
+            overall_note: String::new(),
         });
         self.attachment_preview = Some(paste_preview::Preview::new(self.attachments.len() - 1));
         self.update_attachment_count();
@@ -1306,6 +1346,10 @@ impl PromptInput {
     }
 
     fn clear(&mut self, _: &Clear, _: &mut Window, cx: &mut Context<Self>) {
+        if self.annotator.is_some() {
+            self.close_annotator(cx);
+            return;
+        }
         if let Some(cancel) = &self.on_overlay_cancel {
             if cancel(cx) {
                 return;
@@ -2412,10 +2456,13 @@ impl Render for PromptInput {
                     .when_some(attachment.preview.clone(), |el, preview| {
                         el.rounded_md().child(
                             div()
+                                .id(("attachment-open", index))
+                                .debug_selector(move || format!("attachment-open-{index}"))
                                 .relative()
                                 .flex_none()
                                 .w(px(64.0))
                                 .h(px(52.0))
+                                .cursor_pointer()
                                 .child(
                                     img(crate::image_cache::source(preview))
                                         .size_full()
@@ -2427,7 +2474,14 @@ impl Render for PromptInput {
                                         .object_fit(gpui::ObjectFit::Contain)
                                         .rounded_sm(),
                                 )
-                                .child(paste_preview::bounds_marker(attachment.bounds.clone())),
+                                .child(paste_preview::bounds_marker(attachment.bounds.clone()))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_annotator(index, window, cx);
+                                    }),
+                                ),
                         )
                     })
                     .child(
@@ -2701,6 +2755,7 @@ impl Render for PromptInput {
                         preview.clone()
                     }))
             }))
+            .children(self.render_annotator(window, cx))
     }
 }
 
@@ -2951,6 +3006,9 @@ mod tests {
                     label: "4×3".into(),
                     preview: preview_image("image/png", Vec::new()),
                     bounds: Default::default(),
+                    aspect: 4.0 / 3.0,
+                    annotations: Vec::new(),
+                    overall_note: String::new(),
                 });
                 let previous_edits = input.undo.len();
                 input.append_dictation("first line\nsecond line", cx);
@@ -2985,6 +3043,9 @@ mod tests {
                 label: "4×3".into(),
                 preview: preview_image("image/png", Vec::new()),
                 bounds: Default::default(),
+                aspect: 4.0 / 3.0,
+                annotations: Vec::new(),
+                overall_note: String::new(),
             });
             for selected in [false, true] {
                 input.open_model_menu(Vec::new(), cx);
@@ -3459,6 +3520,9 @@ mod tests {
                 label: "4×3".into(),
                 preview: preview_image("image/png", Vec::new()),
                 bounds: Default::default(),
+                aspect: 4.0 / 3.0,
+                annotations: Vec::new(),
+                overall_note: String::new(),
             });
             input.set_submission_enabled(false, cx);
         });
@@ -3696,6 +3760,9 @@ mod tests {
                     label: "4×3".into(),
                     preview: preview_image("image/png", Vec::new()),
                     bounds: Default::default(),
+                    aspect: 4.0 / 3.0,
+                    annotations: Vec::new(),
+                    overall_note: String::new(),
                 });
                 window.focus(&input.focus_handle, cx);
             })
@@ -3730,6 +3797,9 @@ mod tests {
                         label: label.into(),
                         preview: preview_image("image/png", Vec::new()),
                         bounds: Default::default(),
+                        aspect: 4.0 / 3.0,
+                        annotations: Vec::new(),
+                        overall_note: String::new(),
                     });
                 }
                 input.remove_attachment(0, cx);

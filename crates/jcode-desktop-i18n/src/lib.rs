@@ -753,6 +753,11 @@ zh_hans_table! {
     // Account onboarding.
     "Sending code…" => "正在发送验证码…",
     "Verify" => "验证",
+    "Annotate image" => "标注图片",
+    "Send" => "发送",
+    "Overall note" => "整体说明",
+    "Describe this image…" => "描述这张图片…",
+    "Describe this region…" => "描述这个区域…",
     "Personal Assistant" => "个人助理",
     "Project Lead" => "项目总管",
     "Agent created" => "智能体创建",

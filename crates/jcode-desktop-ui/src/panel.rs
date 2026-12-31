@@ -974,6 +974,7 @@ impl Panel {
     ) -> Self {
         let panel = cx.weak_entity();
         let input_panel = panel.clone();
+        let annotation_panel = panel.clone();
         let input = cx.new(|cx| {
             PromptInput::new_with_queue(
                 cx,
@@ -984,6 +985,11 @@ impl Panel {
                     });
                 },
             )
+            .with_annotation_send(move |content, images, _window, app| {
+                let _ = annotation_panel.update(app, |panel, cx| {
+                    panel.submit_or_queue(content, images, false, cx);
+                });
+            })
             .with_example_prompts()
         });
         let context_window_panel = panel.clone();
@@ -2045,6 +2051,7 @@ impl Panel {
         panel.update(cx, |this, cx| {
             let cancel_weak = weak.clone();
             let change_weak = weak.clone();
+            let annotation_weak = weak.clone();
             this.input = cx.new(|cx| {
                 PromptInput::new_with_queue(
                     cx,
@@ -2084,6 +2091,13 @@ impl Panel {
                         }
                     },
                 )
+                .with_annotation_send(move |content, images, _window, app| {
+                    if let Some(panel) = annotation_weak.upgrade() {
+                        panel.update(app, |panel, cx| {
+                            panel.submit_or_queue(content, images, false, cx);
+                        });
+                    }
+                })
                 .with_example_prompts()
                 .with_on_change(move |content, app| {
                     if let Some(panel) = change_weak.upgrade() {
@@ -7011,6 +7025,9 @@ fn clip_lines(text: &str, max_lines: usize) -> String {
     kept
 }
 
+#[cfg(test)]
+#[path = "panel_annotator_tests.rs"]
+mod annotator_tests;
 #[cfg(test)]
 #[path = "panel_fresh_session_tests.rs"]
 mod fresh_session_tests;
