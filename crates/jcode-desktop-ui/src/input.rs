@@ -243,6 +243,8 @@ pub struct PromptInput {
     /// retains views between frames and builds again a view whose entities
     /// were updated.
     motion: std::rc::Rc<std::cell::RefCell<MotionState>>,
+    /// Flowing light edge painted around the composer in glass themes.
+    glass_edge: gpui::Entity<crate::composer_border::ComposerBorder>,
 }
 
 /// Example prompts chosen for one seed, project and personalized catalog.
@@ -596,6 +598,8 @@ impl PromptInput {
         placeholder: impl Into<SharedString>,
         on_submit: impl Fn(String, Vec<(String, String)>, bool, &mut Window, &mut App) + 'static,
     ) -> Self {
+        let input = cx.entity();
+        let glass_edge = cx.new(|cx| crate::composer_border::ComposerBorder::new(input, cx));
         Self {
             focus_handle: cx.focus_handle(),
             content: "".into(),
@@ -654,6 +658,7 @@ impl PromptInput {
             example_prompts: false,
             working_dir: None,
             motion: Default::default(),
+            glass_edge,
         }
     }
 
@@ -764,6 +769,20 @@ impl PromptInput {
             self.attached_above = attached;
             cx.notify();
         }
+    }
+
+    /// Glass themes paint their own flowing edge around a chrome input, so
+    /// the flat border steps aside for it.
+    fn glass_edge_visible(&self) -> bool {
+        self.chrome && Theme::global().is_translucent()
+    }
+
+    /// Focus and queue-attachment state the glass edge paints from.
+    pub(crate) fn glass_edge_state(&self, window: &Window) -> (bool, bool) {
+        (
+            self.focus_handle.is_focused(window),
+            self.attached_above,
+        )
     }
 
     /// The host draws the fill, border and corners around this field.
@@ -2531,6 +2550,9 @@ impl Render for PromptInput {
                 .left_0()
                 .size_full()
             })
+            // Glass themes leave the flat border too faint to read as a
+            // boundary, so the composer paints its own flowing edge instead.
+            .when(self.glass_edge_visible(), |el| el.child(self.glass_edge.clone()))
             .when(command_visible, |el| {
                 el.child(
                     gpui::deferred(popup::Popup::new(
@@ -2655,7 +2677,8 @@ impl Render for PromptInput {
             .when(self.chrome, |el| el.bg(Theme::global().input_background()))
             .border_1()
             .when(self.attached_above, |el| el.border_t_0())
-            .border_color(if !self.chrome {
+            .border_color(if !self.chrome || self.glass_edge_visible() {
+                // The painted glass edge owns the border there.
                 gpui::transparent_black().into()
             } else if focused {
                 Theme::global().PANEL_BORDER_FOCUS

@@ -15,6 +15,7 @@
 
 pub mod animation_clock;
 pub mod config;
+pub mod glass_edge;
 // The translation table lives in its own GPUI-free crate so the runtime crates
 // (harness, model, updater) can translate the diagnostics they produce too.
 pub use jcode_desktop_i18n as i18n;

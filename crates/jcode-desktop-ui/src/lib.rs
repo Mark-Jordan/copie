@@ -11,6 +11,7 @@ mod bundled_applets;
 mod changelog;
 mod clipboard_image;
 mod commands;
+mod composer_border;
 mod diff_block;
 mod diff_review_content;
 mod diff_view;
@@ -64,8 +65,8 @@ pub(crate) use jcode_desktop_model::{
 // The shared UI foundation every view uses, in its own crate so feature view
 // crates can depend on it without the whole UI.
 pub(crate) use jcode_desktop_ui_core::{
-    animation_clock, config, i18n, image_cache, prompt_background, pulse_text, render_stats,
-    scrollbar, text_selection, theme, transition,
+    animation_clock, config, glass_edge, i18n, image_cache, prompt_background, pulse_text,
+    render_stats, scrollbar, text_selection, theme, transition,
 };
 // Feature leaves with no Panel/Workspace involvement, in their own crates.
 pub use jcode_desktop_accounts_ui::login_input;

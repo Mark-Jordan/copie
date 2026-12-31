@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Glass themes (Glass, Liquid Glass, Light Glass) now give the composer box a flowing light edge: a top-lit accent ring that clearly separates the input from the glass around it, a soft halo, and a highlight band that glides across the edge with a fainter band trailing it (held still when reduced motion is on). The edge strengthens while the composer is focused and stays out of the way in every other theme.
+
 ### copie 0.9.2
 
 - Clicking anywhere outside the composer now dismisses the slash-command panel — the command palette, the `/model` list and the effort list — and clears the command from the input, instead of leaving the panel open until the command is deleted by hand. Toggling the model or effort pill still closes its own list, and a draft stashed by either pill comes back when the panel closes this way.
