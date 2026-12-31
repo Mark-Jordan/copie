@@ -1,6 +1,6 @@
 [package]
 name = "copie-desktop-model"
-version = "0.9.3"
+version = "0.9.4"
 edition.workspace = true
 license.workspace = true
 description = "copie desktop's GPUI-free models: diff previews, the learning coach, Todoist and PDF rendering"

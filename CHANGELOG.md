@@ -2,6 +2,10 @@
 
 ### Unreleased
 
+### copie 0.9.4
+
+- Editing or resending a prompt after a failed turn no longer shows a false "pi did not rewind the session" error when the session was compacted: the rewind now verifies that pi moved the active leaf to the prompt's parent instead of comparing current-context user message counts, and it picks the prompt from the active branch so earlier rewinds cannot shift the numbering.
+
 - Images returned by pi tools, such as a screenshot or reading an image file, now appear inline in the conversation right after their tool row while the turn is still running, instead of staying hidden until the session is reopened and then collecting at the end of the transcript.
 
 - The composer input background is opaque again in glass themes and at any background-opacity setting, so transcript rows scrolling behind the floating composer can no longer show through the input field.

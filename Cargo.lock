@@ -1756,7 +1756,7 @@ dependencies = [
 
 [[package]]
 name = "copie"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-accounts-ui"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "copie-desktop-harness",
  "copie-desktop-ui-core",
@@ -1793,14 +1793,14 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-api"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "copie-desktop-harness"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "async-channel",
  "base64",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-model"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "base64",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-motion"
-version = "0.9.3"
+version = "0.9.4"
 
 [[package]]
 name = "copie-desktop-sys"
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-ui"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1915,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-ui-core"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "copie-desktop-api",
  "copie-desktop-harness",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-voice"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "async-io",
