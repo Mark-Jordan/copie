@@ -211,12 +211,14 @@ fn paint_edge(
                 continue;
             }
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                // gpui maps path gradient stops onto the path's clipped bounds,
+                // which here is exactly the slice, so the ramp spans 0 → 1.
                 window.paint_path(
                     ring.clone(),
                     linear_gradient(
                         90.,
-                        linear_color_stop(ramp.from, ramp.u0),
-                        linear_color_stop(ramp.to, ramp.u1),
+                        linear_color_stop(ramp.from, 0.0),
+                        linear_color_stop(ramp.to, 1.0),
                     ),
                 );
             });

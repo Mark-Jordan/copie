@@ -116,16 +116,17 @@ pub fn flow_center(phase: f32, width: f32, half: f32) -> f32 {
 
 /// One half of a soft band: a linear ramp of `color` clipped to the visible
 /// part of the box, ready to be painted as a gradient on the ring path.
+///
+/// gpui maps a path's gradient stops onto the path's *clipped* bounds, and a
+/// ramp is painted under a content mask that is exactly this slice, so the
+/// gradient always runs `from` → `to` across the slice (stops 0 → 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandRamp {
     /// Left edge of the slice to paint, in pixels from the box's left edge.
     pub left: f32,
     /// Width of the slice to paint, in pixels.
     pub width: f32,
-    /// Gradient stop positions as fractions of the full box width.
-    pub u0: f32,
-    pub u1: f32,
-    /// Colour at `u0` and at `u1`.
+    /// Colour at the slice's left edge and at its right edge.
     pub from: Rgba,
     pub to: Rgba,
 }
@@ -156,8 +157,6 @@ pub fn band_ramps(center: f32, half: f32, width: f32, peak: Rgba) -> [Option<Ban
         Some(BandRamp {
             left: visible_left,
             width: visible_right - visible_left,
-            u0: visible_left / width,
-            u1: visible_right / width,
             from: mix(t0),
             to: mix(t1),
         })
@@ -268,8 +267,6 @@ mod tests {
         let right = right.expect("right ramp");
         assert_eq!(left.left, 300.0);
         assert_eq!(left.width, 100.0);
-        assert!((left.u0 - 300.0 / 800.0).abs() < 1e-5);
-        assert!((left.u1 - 0.5).abs() < 1e-5);
         assert_eq!(left.from.a, 0.0);
         assert!((left.to.a - peak.a).abs() < 1e-5);
         assert_eq!(right.left, 400.0);
@@ -284,7 +281,6 @@ mod tests {
         let right = right.expect("entering ramp");
         assert_eq!(right.left, 0.0);
         assert_eq!(right.width, 60.0);
-        assert!((right.u1 - 60.0 / 800.0).abs() < 1e-5);
         assert!(right.from.a > 0.0 && right.from.a < peak.a);
         assert_eq!(right.to.a, 0.0);
 
