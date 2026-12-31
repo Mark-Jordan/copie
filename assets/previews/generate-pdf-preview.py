@@ -26,7 +26,7 @@ def page(heading, width, height, subtitle):
         y = height - 355 - row * 40
         out += f"{'0.86 0.9 0.96' if row % 2 == 0 else '1 1 1'} rg 40 {y-12} {width-80} 38 re f\n"
         out += "0.12 0.20 0.40 rg\n" + text(50, y, 14, label) + text(190, y, 14, value)
-    out += text(40, 35, 12, "Jcode Desktop | supplied PDF payload | offline acceptance fixture")
+    out += text(40, 35, 12, "copie | supplied PDF payload | offline acceptance fixture")
     return out.encode("ascii")
 
 

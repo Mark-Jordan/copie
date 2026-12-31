@@ -98,7 +98,7 @@ impl JcodeAccount {
             .filter(|_| self.signed_in && show_email)
             .and_then(|email| email.chars().next())
             .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "J".into())
+            .unwrap_or_else(|| "C".into())
     }
 }
 
@@ -303,7 +303,7 @@ mod tests {
             plan: Some("Pro"),
         };
         assert_eq!(account.title(false), "copie account");
-        assert_eq!(account.initial(false), "J");
+        assert_eq!(account.initial(false), "C");
         assert!(
             !crate::config::DesktopConfig::default()
                 .workspace
@@ -320,6 +320,6 @@ mod tests {
         };
         assert_eq!(account.title(true), "Sign in to copie");
         assert_eq!(account.detail(), "Not signed in");
-        assert_eq!(account.initial(true), "J");
+        assert_eq!(account.initial(true), "C");
     }
 }

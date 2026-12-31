@@ -43,7 +43,7 @@ fn support_draft(provider: &str, model: &str) -> (String, String) {
         model
     );
     let url = format!(
-        "mailto:support@jcode.sh?subject=jcode%20Desktop%20support&body={}",
+        "mailto:support@jcode.sh?subject=copie%20support&body={}",
         percent_encode(&body)
     );
     (body, url)

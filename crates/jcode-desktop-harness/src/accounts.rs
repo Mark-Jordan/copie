@@ -495,9 +495,15 @@ pub fn parse(json: &str) -> Option<Vec<Account>> {
                     .unwrap_or_default()
                     .to_owned()
             };
+            let id = text("id");
+            let display_name = if id == "jcode" {
+                display_label(&text("display_name"))
+            } else {
+                text("display_name")
+            };
             let account = Account {
-                id: text("id"),
-                display_name: text("display_name"),
+                id,
+                display_name,
                 status: text("status"),
                 auth_kind: text("auth_kind"),
                 method: text("method"),
@@ -564,8 +570,13 @@ fn merge_usage(accounts: &mut [Account], json: &str) {
         if let Some(error) = provider.get("error").and_then(|value| value.as_str()) {
             extra_info.push((USAGE_ERROR_KEY.into(), error.trim().to_owned()));
         }
+        let provider_name = if account.id == "jcode" {
+            display_label(provider_name)
+        } else {
+            provider_name.to_owned()
+        };
         account.usage_reports.push(UsageReport {
-            provider_name: provider_name.to_owned(),
+            provider_name,
             account_label,
             banked_reset: provider.get("banked_reset").and_then(BankedReset::parse),
             limits: Vec::new(),
@@ -656,6 +667,22 @@ pub fn logo(provider_id: &str) -> Option<&'static [u8]> {
     }
 }
 
+/// Runtime and usage payloads still call the subscription "Jcode"; desktop
+/// displays use the copie brand while keeping the stable `jcode` provider id.
+pub fn display_label(label: &str) -> String {
+    let lower = label.to_ascii_lowercase();
+    if lower == "jcode" {
+        "copie".into()
+    } else if lower.starts_with("jcode ")
+        || lower.starts_with("jcode-")
+        || lower.starts_with("jcode_")
+    {
+        format!("copie{}", &label[5..])
+    } else {
+        label.to_owned()
+    }
+}
+
 /// Provider display name without redundant credential words. The runtime may
 /// report a canonical id (`anthropic`, `claude-api`) or a display name that
 /// already names the method (`Anthropic API`). The method pill says how you
@@ -681,6 +708,7 @@ pub fn pretty_provider_name(provider: &str) -> String {
         "bedrock" | "aws bedrock" | "aws-bedrock" => "Bedrock".into(),
         "xai" | "grok" => "xAI".into(),
         "jcode" => "copie".into(),
+        "jcode subscription" | "jcode router" => display_label(&provider[..base.len()]),
         _ => {
             // Keep unknown names readable, but drop the credential suffix.
             let len = base.len().min(provider.len());
@@ -1030,14 +1058,15 @@ mod tests {
     fn jcode_subscription_usage_attaches_daily_limits_and_upgrade_hint() {
         let mut accounts = parse(
             r#"{"any_available": true, "providers": [
-                {"id": "jcode", "display_name": "copie", "status": "available",
+                {"id": "jcode", "display_name": "Jcode", "status": "available",
                  "method": "API key", "auth_kind": "API key"}
             ]}"#,
         )
         .unwrap();
+        assert_eq!(accounts[0].display_name, "copie");
         merge_usage(
             &mut accounts,
-            r#"{"providers":[{"provider_name":"copie subscription","limits":[
+            r#"{"providers":[{"provider_name":"Jcode subscription","limits":[
                 {"name":"Memory recall (daily)","usage_percent":100.0,"reset_in":"20h 21m"},
                 {"name":"Browser automation (daily)","usage_percent":0.05,"reset_in":"20h 21m"}
               ],"extra_info":[["Plan","Plus"],["Upgrade","Pro raises daily limits: https://jcode.sh/pricing"]]}]}"#,
@@ -1046,6 +1075,7 @@ mod tests {
         assert_eq!(jcode.limits.len(), 2);
         assert_eq!(jcode.limits[0].usage_percent, 100.0);
         let report = &jcode.usage_reports[0];
+        assert_eq!(report.provider_name, "copie subscription");
         assert!(
             report
                 .extra_info
@@ -1057,7 +1087,7 @@ mod tests {
     #[test]
     fn upgrade_offer_only_for_jcode_with_jcode_sh_links() {
         let mut accounts = parse(
-            r#"{"providers":[{"id":"jcode","display_name":"copie","status":"available","auth_kind":"API key"},
+            r#"{"providers":[{"id":"jcode","display_name":"Jcode","status":"available","auth_kind":"API key"},
                              {"id":"openrouter","display_name":"OpenRouter","status":"available","auth_kind":"API key"}]}"#,
         )
         .unwrap();
@@ -1065,7 +1095,7 @@ mod tests {
         let other = accounts.iter().position(|a| a.id == "openrouter").unwrap();
         for index in [jcode, other] {
             accounts[index].usage_reports.push(UsageReport {
-                provider_name: "copie subscription".into(),
+                provider_name: "Jcode subscription".into(),
                 account_label: None,
                 banked_reset: None,
                 limits: Vec::new(),

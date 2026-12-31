@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Sheets tool cards for Jcode Desktop.
+"""Google Sheets tool cards for copie.
 
 Speaks `jcode.applet/1` newline-delimited JSON on stdio. The manifest claims
 the Sheets MCP server's tool calls (`mcp__sheets__*`, and `mcp_call` with

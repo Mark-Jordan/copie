@@ -2,7 +2,7 @@
 
 ### Unreleased
 
-- Rebranded legacy Jcode strings in the desktop app: visible window, menu, account, update and diagnostics copy, terminal identity and internal thread/temp names now read copie. External service identifiers (jcode.sh URLs, Jcode CLI/companion paths, .jcode paths, JCODE_* environment variables, applet/plugin protocol names) stay unchanged for compatibility.
+- Rebranded legacy Jcode strings in the desktop app: visible window, menu, account, update, diagnostics, bundled applet and packaging copy, terminal identity and internal thread/temp names now read copie. Runtime account and login payloads still identify the subscription as `jcode`; their displayed labels are normalized to copie at the desktop boundary. External service identifiers (jcode.sh URLs, Jcode CLI/companion paths, .jcode paths, JCODE_* environment variables, applet/plugin protocol names, updater archive protocol) stay unchanged for compatibility.
 
 - Startup no longer shows the top-right “Jcode Desktop is in beta testing” notification with its countdown; the workspace opens directly.
 - Manual context compaction now shows its activity immediately: the transcript tail shows a loading indicator beside “Compacting context”, the sidebar session row shows its loading mark, and prompts typed while compaction runs wait in the queue and send when it finishes instead of appearing to disappear.

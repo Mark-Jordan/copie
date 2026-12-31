@@ -341,7 +341,7 @@ const PRESET_WIDTHS: [f32; 3] = [0.25, 0.5, 0.75];
 const DEFAULT_WIDTH: f32 = 0.5;
 const HELP_SESSION_PROMPT: &str = r#"Act as the in-app copie guide. Use the bundled copie documentation before answering questions about copie features or behavior.
 
-The jcode-desktop shortcuts are:
+The copie shortcuts are:
 - Super+H/J/K/L: navigate panels
 - Super+Shift+H/J/K/L: move panels
 - Super+Enter: open a session to the right
@@ -13835,7 +13835,7 @@ mod tests {
                 },
                 accounts::Account {
                     id: "jcode".into(),
-                    display_name: "Jcode".into(),
+                    display_name: "copie".into(),
                     status: "expired".into(),
                     auth_kind: "API key".into(),
                     method: "API key (`JCODE_API_KEY`)".into(),

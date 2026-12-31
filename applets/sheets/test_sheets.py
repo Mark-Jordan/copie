@@ -100,7 +100,7 @@ class Env:
         self.store.write_text(
             json.dumps(
                 {
-                    "title": "Jcode CRM",
+                    "title": "copie CRM",
                     "tabs": {
                         "Contacts": [
                             ["Company", "Name", "Stage"],
@@ -248,7 +248,7 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(table["columns"], ["#", "A", "B", "C"])
         self.assertEqual(table["rows"][1], ["2", "SUSE", "Rhys Oxenham", "Not contacted"])
         self.assertTrue(all(len(r) == len(table["columns"]) for r in table["rows"]))
-        self.assertEqual(view["title"], "Jcode CRM · Contacts")
+        self.assertEqual(view["title"], "copie CRM · Contacts")
         chips = [n["label"] for n in walk(view) if n["type"] == "chip"]
         self.assertIn("Accounts", chips)
         opens = [n for n in walk(view) if n.get("label") == "Open in Sheets"]

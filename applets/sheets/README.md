@@ -1,12 +1,12 @@
 # Google Sheets applet
 
-Google Sheets access for the agent, shown to you as live tables in Jcode Desktop.
+Google Sheets access for the agent, shown to you as live tables in copie.
 
 The folder holds two pieces that share `gsheets.py`:
 
 - **`mcp_server.py`**, a stdio MCP server. It gives the agent `info`, `read`, `write`,
   `append`, `clear`, `create` and `add_tab`. Spreadsheets can be named by id or by URL. It's an
-  MCP server, not a native Jcode tool, so any MCP client can use it.
+  MCP server, not a native copie tool, so any MCP client can use it.
 - **`provider.py`**, the Desktop applet. Its manifest claims the server's tool calls
   (`mcp__sheets__*`, and `mcp_call` with server `sheets`). Each call is replaced by a card:
   - While the call runs, the card shows progress.

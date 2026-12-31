@@ -3,7 +3,7 @@
 
 Register it in ~/.jcode/mcp.json as server "sheets". Tools then appear to the
 agent as mcp__sheets__<tool>, and the Sheets applet renders each call as a
-live table card in Jcode Desktop. Standard library only.
+live table card in copie. Standard library only.
 """
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ def handle(message: dict) -> None:
             "protocolVersion": message.get("params", {}).get("protocolVersion") or PROTOCOL,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "jcode-sheets", "version": "1.0.0"},
-            "instructions": "Read and edit the user's Google Sheets. Jcode Desktop shows each call as a table.",
+            "instructions": "Read and edit the user's Google Sheets. copie shows each call as a table.",
         }
     elif method == "ping":
         result = {}

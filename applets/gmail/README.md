@@ -1,12 +1,12 @@
 # Gmail applet
 
-Your Gmail inbox in a Jcode Desktop panel.
+Your Gmail inbox in a copie panel.
 
 - Tabs: **Inbox** (unread count), **Unread**, **Starred**, **Important**, and free **Search** using
   Gmail search syntax (`from:alice has:attachment`).
 - Detail view: sender, recipients, date, labels and the message body (plain text, or HTML
   stripped to text). Opening a message marks it read.
-- Actions: open in Gmail, **Ask Jcode** (starts a chat that summarizes the email and drafts a
+- Actions: open in Gmail, **Ask copie** (starts a chat that summarizes the email and drafts a
   reply), star, mark read or unread, archive, delete (moves to Trash, with confirmation), and
   **Save reply draft** (a threaded reply saved to Gmail Drafts, never sent).
 - Refreshes every 5 minutes while the inbox is open.

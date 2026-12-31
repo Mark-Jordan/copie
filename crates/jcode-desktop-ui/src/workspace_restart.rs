@@ -270,8 +270,9 @@ fn is_desktop_process(pid: u32) -> bool {
     {
         fs::read_link(format!("/proc/{pid}/exe"))
             .map(|exe| {
-                let exe = exe.to_string_lossy();
-                exe.contains("copie") || exe.contains("jcode-desktop")
+                exe.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "copie" || name == "jcode-desktop")
             })
             .unwrap_or(false)
     }

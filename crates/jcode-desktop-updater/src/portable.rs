@@ -20,7 +20,7 @@ use crate::{
 
 /// Infix of a file set aside by an update: `<name>.jcode-old-<token>`.
 pub(crate) const OLD_INFIX: &str = ".jcode-old-";
-const VERSION_FILE: &str = ".copie-desktop-version";
+const VERSION_FILE: &str = ".jcode-desktop-version";
 
 pub(crate) struct Portable {
     pub dir: PathBuf,

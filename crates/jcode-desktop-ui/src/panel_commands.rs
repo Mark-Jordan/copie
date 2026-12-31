@@ -163,7 +163,7 @@ impl Panel {
                 let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
                 eprintln!("[desktop /log marker] unix_ms={timestamp} session={} transcript_items={}", self.session_id, self.items.len());
                 let path = jcode_desktop_model::platform_dirs::state_dir()
-                    .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
+                    .unwrap_or_else(|| std::env::temp_dir().join("copie"))
                     .join("copie.log");
                 self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                     "Marked the current location in the Desktop log. Marker: `{}`. Log: `{}`. Use `/log open` to open it.",
@@ -172,7 +172,7 @@ impl Panel {
             }
             "/log" if args == "open" => self.open_command_file(
                 jcode_desktop_model::platform_dirs::state_dir()
-                    .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
+                    .unwrap_or_else(|| std::env::temp_dir().join("copie"))
                     .join("copie.log"),
                 crate::i18n::tr("Desktop log"),
                 cx,
@@ -294,7 +294,7 @@ impl Panel {
             .unwrap_or_default()
             .as_nanos();
         let default_path = jcode_desktop_model::platform_dirs::state_dir()
-            .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
+            .unwrap_or_else(|| std::env::temp_dir().join("copie"))
             .join("captures")
             .join(format!("desktop-demo-{timestamp}.jsonl"));
         let path = requested_path.map(PathBuf::from).unwrap_or(default_path);
@@ -374,7 +374,7 @@ impl Panel {
             .as_nanos();
         let path = if args.is_empty() {
             jcode_desktop_model::platform_dirs::state_dir()
-                .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
+                .unwrap_or_else(|| std::env::temp_dir().join("copie"))
                 .join("captures")
                 .join(format!("desktop-debug-{timestamp}.json"))
         } else {

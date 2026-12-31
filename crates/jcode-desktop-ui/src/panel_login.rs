@@ -121,7 +121,17 @@ impl Panel {
                 },
             ]
         } else {
-            client.providers()
+            client
+                .providers()
+                .into_iter()
+                .map(|mut provider| {
+                    if provider.id == "jcode" {
+                        provider.display_name = "copie Subscription";
+                        provider.detail = "curated copie subscription models";
+                    }
+                    provider
+                })
+                .collect()
         };
         let change = cx.weak_entity();
         let cancel = change.clone();

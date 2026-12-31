@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Jcode
-Comment=Native desktop client for Jcode
+Name=copie
+Comment=Native desktop client for copie
 Exec=jcode-desktop
 Icon=jcode
 Terminal=false

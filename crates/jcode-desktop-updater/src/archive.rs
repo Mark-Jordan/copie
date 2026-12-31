@@ -33,7 +33,7 @@ pub const WINDOWS_FILES: [&str; 5] = [
     "jcode.exe",
     "jcode-harness-api-bridge.exe",
     "jcode-desktop.exe.manifest",
-    "copie.png",
+    "Jcode.png",
 ];
 
 pub fn files(target: &Target) -> &'static [&'static str; 5] {
