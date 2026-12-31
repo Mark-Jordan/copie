@@ -1808,7 +1808,8 @@ mod tests {
         assert!((theme.PANEL_BG.r - theme.PANEL_BG.b).abs() < 0.001);
         assert!((theme.INPUT_BG.r - theme.INPUT_BG.b).abs() < 0.001);
         assert!(theme.BG.r > 0.97, "bright white canvas");
-        assert!(theme.PANEL_BG.r > 0.99, "bright white panel");
+        assert!(theme.HEADER_BG.r > 0.99, "bright white focused pane");
+        assert!(theme.PANEL_BG.r > 0.95, "bright white panel");
         assert!(theme.INPUT_BG.r > 0.99, "bright white input");
         let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
         assert!(liquid.PANEL_BG.b > liquid.PANEL_BG.r);

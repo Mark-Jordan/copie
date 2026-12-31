@@ -600,8 +600,8 @@ pub(super) fn liquid_glass() -> Theme {
 pub(super) fn light_glass() -> Theme {
     let mut theme = Palette {
         bg: 0xfbfbfb,
-        panel: 0xffffff,
-        raised: 0xf2f2f2,
+        panel: 0xf4f4f4,
+        raised: 0xf4f4f4,
         border: 0x8a8a8a,
         text: 0x1a1a1a,
         muted: 0x4a4a4a,
@@ -617,8 +617,8 @@ pub(super) fn light_glass() -> Theme {
     .theme();
     theme.BG = rgba_c(0xfbfbfbcc);
     theme.CANVAS_DOT = rgba_c(0x1a1a1a12);
-    theme.PANEL_BG = rgba_c(0xffffffcc);
-    theme.HEADER_BG = rgba_c(0xf2f2f2d1);
+    theme.PANEL_BG = rgba_c(0xf4f4f4cc);
+    theme.HEADER_BG = rgba_c(0xffffffd1);
     theme.PANEL_BORDER = rgba_c(0x80808038);
     theme.PANEL_BORDER_FOCUS = rgba_c(0x4d4d4d8c);
     theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
@@ -634,7 +634,7 @@ pub(super) fn light_glass() -> Theme {
     theme.AI_ACCENT = rgb_c(0x2f6b62);
     theme.USER_BG = rgb_c(0xf6f6f6);
     theme.PROMPT_TINT_STRENGTH = 0.04;
-    theme.TOOL_BG = rgba_c(0xf2f2f2cc);
+    theme.TOOL_BG = rgba_c(0xf4f4f4cc);
     theme.TOOL_TEXT = rgb_c(0x383838);
     theme.TOOL_BORDER = rgba_c(0x8080802e);
     theme.REASONING_BG = rgba_c(0x80808012);
