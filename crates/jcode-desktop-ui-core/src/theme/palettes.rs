@@ -618,7 +618,7 @@ pub(super) fn light_glass() -> Theme {
     theme.BG = rgba_c(0xfbfbfbcc);
     theme.CANVAS_DOT = rgba_c(0x1a1a1a12);
     theme.PANEL_BG = rgba_c(0xffffffcc);
-    theme.HEADER_BG = rgba_c(0xf7f7f7d1);
+    theme.HEADER_BG = rgba_c(0xf2f2f2d1);
     theme.PANEL_BORDER = rgba_c(0x80808038);
     theme.PANEL_BORDER_FOCUS = rgba_c(0x4d4d4d8c);
     theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
