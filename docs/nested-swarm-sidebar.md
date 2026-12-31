@@ -23,7 +23,7 @@ The SDK session API exposes optional `parent_session_id`, `agent_label`, and `sw
 Current regression commands:
 
 ```sh
-cargo test -p jcode-desktop-ui sidebar_ --lib
+cargo test -p copie-desktop-ui sidebar_ --lib
 python3 scripts/screenshot.py target/swarm-review.png --swarm
 python3 scripts/screenshot.py target/swarm-native.png --swarm-interact --no-build
 ```
@@ -32,8 +32,8 @@ Use `--no-build` only after a current paired Desktop build. Native acceptance cl
 
 Initial implementation verification (historical):
 
-- `cargo test -p jcode-desktop-ui sidebar_ --lib`: 62 passed, 1 manual profiler ignored.
-- `cargo test -p jcode-desktop-ui harness:: --lib`: 40 passed, 1 real-model test ignored.
+- `cargo test -p copie-desktop-ui sidebar_ --lib`: 62 passed, 1 manual profiler ignored.
+- `cargo test -p copie-desktop-ui harness:: --lib`: 40 passed, 1 real-model test ignored.
 - `python3 -m unittest discover -s scripts -p 'test_screenshot.py'`: 9 passed.
 - Grouping tests cover child/grandchild order, ordinary independent sessions, missing parents, self references and cycles.
 - GPUI tests cover metadata enrichment through session refresh into real rendering, automatic row growth/shrink, compact previews, expansion, non-duplicated children and child click navigation.

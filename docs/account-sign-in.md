@@ -30,7 +30,7 @@ the initial offer without making a startup network request.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib account_sign_in
+cargo test -p copie-desktop-ui --lib account_sign_in
 python3 scripts/screenshot.py target/account-sign-in.png --account-sign-in-interact
 python3 scripts/screenshot.py target/account-sign-in-compact.png --account-sign-in --size 640x800
 ```

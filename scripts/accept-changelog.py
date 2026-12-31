@@ -63,7 +63,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new private artifact directory")
     parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
-    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libjcode_desktop_ui.so")
+    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--hot-reload", action="store_true", help="verify Ctrl+R using the prebuilt plugin, without compilation")
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()

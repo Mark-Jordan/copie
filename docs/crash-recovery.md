@@ -39,8 +39,8 @@ UI was installed.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib workspace::recovery -- --test-threads=1
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-ui --lib workspace::recovery -- --test-threads=1
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/accept-crash-recovery.py target/crash-accept-main
 python3 scripts/accept-crash-recovery.py target/crash-accept-workspace --no-sidebar
 python3 scripts/accept-crash-recovery.py target/crash-accept-reload --reloads 1

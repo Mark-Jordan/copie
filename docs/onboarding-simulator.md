@@ -53,7 +53,7 @@ real home directory.
 
 ```sh
 python3 -m unittest discover -s scripts -p test_onboarding_desktop.py -v
-cargo test -p jcode-desktop-ui onboarding_simulator -- --nocapture
+cargo test -p copie-desktop-ui onboarding_simulator -- --nocapture
 python3 scripts/screenshot.py target/onboarding-real-review.png --onboarding-interact
 ```
 

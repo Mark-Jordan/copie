@@ -25,7 +25,7 @@ receives the same input at the same sidebar location.
 Command:
 
 ```sh
-cargo test -p jcode-desktop-ui \
+cargo test -p copie-desktop-ui \
   sidebar_gutter_scrolls_sessions_and_files_without_moving_tabs -- --nocapture
 ```
 

@@ -53,12 +53,12 @@ jobs:
         working-directory: jcode-desktop
         run: |
           cargo build --bin jcode-desktop
-          cargo build -p jcode-desktop-ui
+          cargo build -p copie-desktop-ui
       - name: Install Poppler for PDF preview tests
         run: brew install poppler
       - name: Test the Desktop UI
         working-directory: jcode-desktop
-        run: cargo test -p jcode-desktop-ui --lib -- ${{ inputs.filter }}
+        run: cargo test -p copie-desktop-ui --lib -- ${{ inputs.filter }}
       - name: Test GPUI file drops and the macOS drop bridge
         run: |
           set -euo pipefail

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ShortcutBehaviorCoverage(unittest.TestCase):
     def test_every_registered_super_binding_has_a_behavior_row(self):
-        source = (ROOT / 'crates/jcode-desktop-ui/src/lib.rs').read_text()
+        source = (ROOT / 'crates/copie-desktop-ui/src/lib.rs').read_text()
         registered = re.findall(r'KeyBinding::new\("(super-[^"]+)",\s*(\w+),', source)
         document = (ROOT / 'docs/super-key-behavior-matrix.md').read_text()
         rows = re.findall(r'^\| `(super-[^`]+)` \| `([^`]+)` \| ([^|]+) \| ([^|]+) \|$',

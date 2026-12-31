@@ -5,12 +5,12 @@
 
 ## 0. 仓库实际路径（与设计文档的差异）
 
-- Harness 目录：`crates/jcode-desktop-harness/src/pi_backend/`，现有 `mod.rs`、`rpc.rs`、`sessions.rs`、`subagents.rs`、`launch.rs`、`e2e_tests.rs`。**新增** `projects.rs`、`questions.rs`、`messages.rs`、`grants.rs`（A）、`prompts.rs`、`memory.rs`（B）。
-- 扩展资产：`crates/jcode-desktop-harness/assets/copie-subagents.js`、`copie-bash.js`。**新增** `crates/jcode-desktop-harness/assets/prompts/`（B）。
-- `Command` / `Update` 枚举在 `crates/jcode-desktop-harness/src/harness.rs`（不在 `pi_backend/`）——归 A。
+- Harness 目录：`crates/copie-desktop-harness/src/pi_backend/`，现有 `mod.rs`、`rpc.rs`、`sessions.rs`、`subagents.rs`、`launch.rs`、`e2e_tests.rs`。**新增** `projects.rs`、`questions.rs`、`messages.rs`、`grants.rs`（A）、`prompts.rs`、`memory.rs`（B）。
+- 扩展资产：`crates/copie-desktop-harness/assets/copie-subagents.js`、`copie-bash.js`。**新增** `crates/copie-desktop-harness/assets/prompts/`（B）。
+- `Command` / `Update` 枚举在 `crates/copie-desktop-harness/src/harness.rs`（不在 `pi_backend/`）——归 A。
 - 并行代理方案的 `coordination.rs` 与 canonical root 函数**当前不存在**（只有调研文档）。A 需在 `pi_backend/projects.rs` 提供共享 `canonical_root()`，B/C 复用，不另写。
 - `SessionInfo` 定义在相邻 Jcode 仓库 `../jcode/crates/jcode-harness-api/src/events.rs`（外部 crate `jcode-sdk`）。按 AGENTS.md，SDK 改动归 A 在 Jcode 仓库做（见 §6）。
-- 现有上限常量在 `subagents.rs`：`MAX_CHILDREN_PER_PARENT = 4`、`MAX_CHILDREN_GLOBAL = 6`、`SWARM_MAX_TASKS = 4`。现有 `handle_rpc` 方法：`config/spawn/swarm/send/status/abort/report/swarm_post`。现有 `AgentsConfig { subagents, swarm }` 在 `crates/jcode-desktop-ui-core/src/config.rs`。
+- 现有上限常量在 `subagents.rs`：`MAX_CHILDREN_PER_PARENT = 4`、`MAX_CHILDREN_GLOBAL = 6`、`SWARM_MAX_TASKS = 4`。现有 `handle_rpc` 方法：`config/spawn/swarm/send/status/abort/report/swarm_post`。现有 `AgentsConfig { subagents, swarm }` 在 `crates/copie-desktop-ui-core/src/config.rs`。
 
 ## 1. 数据结构（字段名/类型/序列化）
 
@@ -269,7 +269,7 @@ independent_verification: Option<{ by_worker_function: "verify"|"review", worker
 | `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v7** |
 | `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v2** / worker_base **v4** / worker_functions **v2** |
 
-任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/jcode-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
+任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
 
 `manifest.json` 声明：每段/每模板的 `version`、`hash`、token 预算、必填变量、分段清单、模板清单。`prompt_version`/`prompt_hash` 写入 `SubagentRecord`/任务记录（恢复/重挂按记录版本拼装，不静默换版本）。
 
@@ -307,9 +307,9 @@ pub worker_function: Option<String>,  // dev|verify|review|research|docs|general
 
 | 子任务 | 拥有的文件（实际路径） |
 |---|---|
-| **A：Harness 核心 / 数据与协议** | `crates/jcode-desktop-harness/src/pi_backend/{projects,questions,messages,grants}.rs`（新增）、`pi_backend/{subagents,mod,rpc,sessions,e2e_tests}.rs`、`crates/jcode-desktop-harness/src/harness.rs`（`Command::RelocatePersonal`、`Update::PersonalRelocated` 及处理）、`../jcode/crates/jcode-harness-api/src/events.rs`（`SessionInfo` 新字段，Jcode 仓库提交） |
-| **B：提示词 / 记忆 / 扩展工具** | `pi_backend/{prompts,memory}.rs`（新增）、`crates/jcode-desktop-harness/assets/prompts/**`（新增）、`crates/jcode-desktop-harness/assets/copie-subagents.js`（含相关提示词/记忆/扩展测试，可放 `pi_backend/prompts.rs`/`memory.rs` 测试区或 `pi_backend/personal_ext_tests.rs` 新文件） |
-| **C：UI / 配置 / 侧栏 / 文档** | `crates/jcode-desktop-ui/src/{workspace.rs,workspace_pending.rs,sidebar_projects.rs,sidebar_swarm.rs,workspace_settings.rs}`、`crates/jcode-desktop-ui/src/workspace_personal*.rs`/`sidebar_personal*.rs`（新增，如需）、`crates/jcode-desktop-ui-core/src/config.rs`、`docs/personal-agent.md`（新增）、`CHANGELOG.md`、`scripts/screenshot.py`（fixture 增量） |
+| **A：Harness 核心 / 数据与协议** | `crates/copie-desktop-harness/src/pi_backend/{projects,questions,messages,grants}.rs`（新增）、`pi_backend/{subagents,mod,rpc,sessions,e2e_tests}.rs`、`crates/copie-desktop-harness/src/harness.rs`（`Command::RelocatePersonal`、`Update::PersonalRelocated` 及处理）、`../jcode/crates/jcode-harness-api/src/events.rs`（`SessionInfo` 新字段，Jcode 仓库提交） |
+| **B：提示词 / 记忆 / 扩展工具** | `pi_backend/{prompts,memory}.rs`（新增）、`crates/copie-desktop-harness/assets/prompts/**`（新增）、`crates/copie-desktop-harness/assets/copie-subagents.js`（含相关提示词/记忆/扩展测试，可放 `pi_backend/prompts.rs`/`memory.rs` 测试区或 `pi_backend/personal_ext_tests.rs` 新文件） |
+| **C：UI / 配置 / 侧栏 / 文档** | `crates/copie-desktop-ui/src/{workspace.rs,workspace_pending.rs,sidebar_projects.rs,sidebar_swarm.rs,workspace_settings.rs}`、`crates/copie-desktop-ui/src/workspace_personal*.rs`/`sidebar_personal*.rs`（新增，如需）、`crates/copie-desktop-ui-core/src/config.rs`、`docs/personal-agent.md`（新增）、`CHANGELOG.md`、`scripts/screenshot.py`（fixture 增量） |
 
 共享/协作规则：
 - `mod.rs`/`subagents.rs`/`harness.rs`：**A 是唯一写者**；B 的模块声明（`mod memory; mod prompts;`）与调用点由 A 按 §7 签名接线；B 发现需要改 A 文件时在契约缺口记录，由整合者裁决，不直接改。

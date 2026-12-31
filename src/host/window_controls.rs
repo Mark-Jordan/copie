@@ -5,7 +5,7 @@ use gpui::{AnyWindowHandle, App, actions};
 
 use super::reload::ReloadManager;
 
-actions!(jcode_desktop_host, [CloseWindow]);
+actions!(copie_desktop_host, [CloseWindow]);
 
 pub fn install(
     cx: &mut App,

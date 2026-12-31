@@ -2,7 +2,7 @@
 
 Status: implemented. Shared types live in `jcode/crates/jcode-applet-types`. The
 Desktop host, renderer, every placement, consent, launchers, tool cards and the
-stdio provider live in `jcode-desktop-ui`. The agent provider (the `applet` tool)
+stdio provider live in `copie-desktop-ui`. The agent provider (the `applet` tool)
 and the MCP-UI bridge live in `jcode-app-core`, persisted per session by
 `jcode-base::applets` and carried by `ApiEvent::AppletState`,
 `ApiRequest::AppletAction` and `ApiRequest::CloseApplet`.
@@ -127,7 +127,7 @@ Spacing uses tokens (`none`, `xs`, `sm`, `md`, `lg`, `xl`), not pixels. Colors u
 tones (`default`, `dim`, `accent`, `success`, `warning`, `danger`), not hex values.
 
 The complete reference example is
-`crates/jcode-desktop-ui/src/applet_showcase.json`. It is also what the screenshot
+`crates/copie-desktop-ui/src/applet_showcase.json`. It is also what the screenshot
 fixture renders (`scripts/screenshot.py --transcript applet --applet-tab media`).
 
 ## Protocol
@@ -207,11 +207,11 @@ a `rejected` reply and is otherwise ignored.
 | Piece | Location |
 | --- | --- |
 | Wire types, validation, patches, limits | `jcode/crates/jcode-applet-types` |
-| Host core (registry, instances, routing, snapshots, asset cache) | `jcode-desktop-ui/src/applet_host.rs` |
-| Runtime global and stdio provider transport | `jcode-desktop-ui/src/applet_runtime.rs` |
-| Native renderer | `jcode-desktop-ui/src/applet_view.rs` |
-| Panel placement | `jcode-desktop-ui/src/panel_applet.rs` |
-| Workspace integration, showcase, `OpenAppletShowcase` action | `jcode-desktop-ui/src/workspace_applets.rs` |
+| Host core (registry, instances, routing, snapshots, asset cache) | `copie-desktop-ui/src/applet_host.rs` |
+| Runtime global and stdio provider transport | `copie-desktop-ui/src/applet_runtime.rs` |
+| Native renderer | `copie-desktop-ui/src/applet_view.rs` |
+| Panel placement | `copie-desktop-ui/src/panel_applet.rs` |
+| Workspace integration, showcase, `OpenAppletShowcase` action | `copie-desktop-ui/src/workspace_applets.rs` |
 
 The host/UI C ABI is unchanged. Applets are all in the reloadable UI crate, and the runtime
 is an App global, so instances survive Ctrl+R.

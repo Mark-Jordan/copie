@@ -1,0 +1,141 @@
+//! Process entry points for updating: the headless `jcode-desktop --update`,
+//! the launch-time redirect to a newer adopted install, and the background
+//! updater that downloads new releases while Jcode Desktop runs.
+//!
+//! All three share `copie_desktop_updater`, so the command CI runs on every
+//! platform is the code users get.
+use std::path::Path;
+
+/// The published release this binary was built as.
+pub const RELEASE_VERSION: &str = env!("JCODE_DESKTOP_VERSION");
+
+/// copie ships from its own repository. It must never install a jcode-desktop
+/// release, redirect into an installed jcode-desktop, or report telemetry to
+/// the jcode fleet.
+pub fn updates_enabled() -> bool {
+    false
+}
+
+pub fn release_version() -> Option<semver::Version> {
+    copie_desktop_updater::parse_version(RELEASE_VERSION).ok()
+}
+
+/// Report a finished update attempt. Content-free: versions, install shape,
+/// and a short stage token, never paths or error text.
+pub(crate) fn report(
+    running: &str,
+    result: &Result<copie_desktop_updater::Outcome, copie_desktop_updater::Failure>,
+) {
+    use copie_desktop_updater::Outcome;
+    if !updates_enabled() {
+        return;
+    }
+    let (to, kind, outcome, stage) = match result {
+        Ok(Outcome::UpToDate { version }) => (version.to_string(), None, "up_to_date", None),
+        Ok(Outcome::Installed {
+            version,
+            kind,
+            fresh: true,
+            ..
+        }) => (version.to_string(), Some(*kind), "success", None),
+        // Already reported by the attempt that installed it.
+        Ok(Outcome::Installed { fresh: false, .. }) => return,
+        Err(failure) => (String::new(), failure.kind, "failure", Some(failure.stage)),
+    };
+    jcode_base::telemetry::record_desktop_update(
+        running,
+        &to,
+        kind.map_or("unknown", |kind| kind.as_str()),
+        outcome,
+        stage,
+    );
+}
+
+/// `jcode-desktop --update`: update this installation, print the result, and
+/// exit. Returns the process exit code, or `None` for every other launch.
+pub fn run_update_command_if_requested() -> Option<i32> {
+    if !std::env::args_os().skip(1).any(|arg| arg == "--update") {
+        return None;
+    }
+    if !updates_enabled() {
+        eprintln!("copie does not support self-update");
+        return Some(2);
+    }
+    let Some(running) = release_version() else {
+        eprintln!("copie {RELEASE_VERSION} is not a published release version");
+        return Some(2);
+    };
+    println!("copie {running}: checking for updates");
+    let result = copie_desktop_updater::update(&running, &mut |progress| match progress {
+        copie_desktop_updater::Progress::Downloading { version } => {
+            println!("Downloading copie {version}");
+        }
+    });
+    report(RELEASE_VERSION, &result);
+    jcode_base::telemetry::flush_pending(std::time::Duration::from_secs(5));
+    Some(match result {
+        Ok(copie_desktop_updater::Outcome::UpToDate { version }) => {
+            println!("copie {version} is up to date");
+            0
+        }
+        Ok(copie_desktop_updater::Outcome::Installed {
+            version,
+            relaunch,
+            kind,
+            ..
+        }) => {
+            println!(
+                "Installed copie {version} ({}) at {}",
+                kind.as_str(),
+                relaunch.display()
+            );
+            0
+        }
+        Err(failure) => {
+            eprintln!("Update failed at {}: {failure}", failure.stage);
+            1
+        }
+    })
+}
+
+/// Launch a newer adopted install instead of this one. Never returns when it
+/// redirects. A system package (for example a .deb in /usr/bin) cannot update
+/// itself, so its first update installs a per-user copy, and every later
+/// launch of the system copy runs that copy while it is newer.
+pub fn redirect_to_newer_install_if_present() {
+    if !updates_enabled() {
+        return;
+    }
+    let Some(running) = release_version() else {
+        return;
+    };
+    let Some(target) = copie_desktop_updater::redirect_target(&running) else {
+        return;
+    };
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Err(error) = exec(&target, &args) {
+        eprintln!(
+            "could not start the newer copie at {}: {error}",
+            target.display()
+        );
+    }
+}
+
+#[cfg(unix)]
+fn exec(target: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    // Guard against a redirect loop if version files ever disagree.
+    Err(std::process::Command::new(target)
+        .args(args)
+        .env("JCODE_DESKTOP_NO_REDIRECT", "1")
+        .exec())
+}
+
+#[cfg(not(unix))]
+fn exec(target: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    let status = std::process::Command::new(target)
+        .args(args)
+        .env("JCODE_DESKTOP_NO_REDIRECT", "1")
+        .status()?;
+    std::process::exit(status.code().unwrap_or(1));
+}

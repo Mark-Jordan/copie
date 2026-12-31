@@ -23,7 +23,7 @@ The initial runtime commit was local-only, so the workflows were changed to the 
 
 ## Existing clean-source UI test failures
 
-The workspace test run completed compilation and reported 327 passed, 6 ignored, and 5 failed in `jcode-desktop-ui`:
+The workspace test run completed compilation and reported 327 passed, 6 ignored, and 5 failed in `copie-desktop-ui`:
 
 1. `panel::tests::email_inbox_moves_when_the_user_scrolls`
    - Isolated rerun failed.

@@ -65,7 +65,7 @@
 
 ## 3. 自测
 
-- `cargo test -p jcode-desktop-harness`：227 passed / 0 failed / 7 ignored（lib），doc-tests 0。
+- `cargo test -p copie-desktop-harness`：227 passed / 0 failed / 7 ignored（lib），doc-tests 0。
   新增单测覆盖：项目注册表/幂等/root 解析与穿越拒绝、QuestionStore 状态机/澄清上限/24h 合并/卡片上限/超时/提醒一次、
   Message 策略（去重/合并/唤醒 kind/冷却/每日上限/开关）、测试真实性校验正反例 + 审计、
   GrantStore（路径/ops 边界、task 生命周期、24h 空闲、7d 上限、once、任务/会话/归档失效、child 收窄与级联、重启恢复、E_SCOPE_AUTH_REQUIRED 载荷）、
@@ -75,7 +75,7 @@
 
 ## 4. Jcode SDK 改动（需要同步到 Jcode 仓库）
 
-本机 `../jcode` 目录没有 `.git`，改动只在磁盘上；`crates/jcode-desktop-harness/Cargo.toml` 通过
+本机 `../jcode` 目录没有 `.git`，改动只在磁盘上；`crates/copie-desktop-harness/Cargo.toml` 通过
 `jcode-sdk = { path = "../../../jcode/crates/jcode-sdk", features = ["local-bridge"] }` 依赖它。
 上游 Jcode 仓库需落地 `crates/jcode-harness-api/src/events.rs` 中 `SessionInfo` 的这 4 个字段，
 并给 jcode 内所有 `SessionInfo { .. }` 字面量补 `None`（本机已补 60+ 处）：

@@ -53,7 +53,7 @@ that the user personally prefers the aesthetics.
 ```sh
 CARGO_BUILD_JOBS=1 cargo build -p jcode-desktop
 python3 scripts/accept-inline-tools.py target/tool-inline-acceptance.png
-CARGO_BUILD_JOBS=1 cargo test -p jcode-desktop-ui --lib tool -- --test-threads=1
+CARGO_BUILD_JOBS=1 cargo test -p copie-desktop-ui --lib tool -- --test-threads=1
 ```
 
 Choose a new output filename for each run. The acceptance script uses the real

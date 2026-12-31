@@ -31,9 +31,9 @@ def main():
         (output / "results.json").write_text(json.dumps(results, indent=2))
         return completed.returncode == 0
 
-    if not run("build-app", ["cargo", "build", "-p", "jcode-desktop", "-p", "jcode-desktop-ui"]):
+    if not run("build-app", ["cargo", "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"]):
         raise SystemExit(1)
-    if not run("build-tests", ["cargo", "test", "-p", "jcode-desktop-ui", "--lib",
+    if not run("build-tests", ["cargo", "test", "-p", "copie-desktop-ui", "--lib",
                                "--no-run", "--message-format=json"]):
         raise SystemExit(1)
     executable = None
@@ -43,7 +43,7 @@ def main():
         except json.JSONDecodeError:
             continue
         if event.get("reason") == "compiler-artifact" and event.get("executable"):
-            if event["target"]["name"] == "jcode_desktop_ui":
+            if event["target"]["name"] == "copie_desktop_ui":
                 executable = event["executable"]
     if executable is None:
         raise SystemExit("Cargo did not report the UI test executable")
@@ -54,7 +54,7 @@ def main():
     artifacts.mkdir()
     for name, source in [("ui-tests", Path(executable)),
                          ("jcode-desktop", repo / "target/debug/jcode-desktop"),
-                         ("libjcode_desktop_ui.so", repo / "target/debug/libjcode_desktop_ui.so")]:
+                         ("libcopie_desktop_ui.so", repo / "target/debug/libcopie_desktop_ui.so")]:
         shutil.copy2(source, artifacts / name)
     executable = str(artifacts / "ui-tests")
     for name, query in [("cache-diagnostics", "image_cache::"),
@@ -75,7 +75,7 @@ def main():
                    "--binary", str(artifacts / "jcode-desktop"), "--no-build", *options])
     run("reload-pixels", ["python3", "scripts/accept-mermaid.py", "--output-dir", str(output / "reload-pixels"),
                           "--binary", str(artifacts / "jcode-desktop"),
-                          "--plugin", str(artifacts / "libjcode_desktop_ui.so")])
+                          "--plugin", str(artifacts / "libcopie_desktop_ui.so")])
     print(json.dumps(results, indent=2), flush=True)
     raise SystemExit(any(result["exit_code"] != 0 for result in results))
 

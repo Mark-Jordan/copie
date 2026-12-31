@@ -243,7 +243,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?", help="new artifact directory")
     parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
-    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libjcode_desktop_ui.so")
+    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--reloads", type=int, choices=range(1, 6), default=2,
                         help="Ctrl+R activations after the first cdylib activation")
     parser.add_argument("--fixture", choices=("streaming", "tool-streaming", "both"), default="both")

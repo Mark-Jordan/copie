@@ -14,6 +14,6 @@ Selection is currently scoped to one shaped text leaf, not a range spanning sepa
 
 ## Regression checks
 
-`cargo test -p jcode-desktop-ui --lib selection_tests` exercises real mouse down/move/up events followed by keyboard copy for tool text, tasks, background work, file contents, and document headings. It also checks that selection does not collapse tasks and that tool disclosure still works.
+`cargo test -p copie-desktop-ui --lib selection_tests` exercises real mouse down/move/up events followed by keyboard copy for tool text, tasks, background work, file contents, and document headings. It also checks that selection does not collapse tasks and that tool disclosure still works.
 
-`cargo test -p jcode-desktop-ui --lib fenced_code_selection` covers Unicode, multiline selection without gutters, headerless code, and the existing copy button.
+`cargo test -p copie-desktop-ui --lib fenced_code_selection` covers Unicode, multiline selection without gutters, headerless code, and the existing copy button.

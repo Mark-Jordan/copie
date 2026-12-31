@@ -1,8 +1,8 @@
 # Personal Agent 实施笔记 — 子任务 B（提示词体系 / 记忆 / 扩展工具运行时）
 
 > 契约已落地：`docs/personal-agent-contract.md`（commit c8f811d）。B 已按契约 §4/§7 对齐签名。
-> Owner（B）：`crates/jcode-desktop-harness/src/pi_backend/{prompts,memory}.rs`（新增）、
-> `crates/jcode-desktop-harness/assets/prompts/**`、`crates/jcode-desktop-harness/assets/copie-subagents.js`（+ 对应测试）。
+> Owner（B）：`crates/copie-desktop-harness/src/pi_backend/{prompts,memory}.rs`（新增）、
+> `crates/copie-desktop-harness/assets/prompts/**`、`crates/copie-desktop-harness/assets/copie-subagents.js`（+ 对应测试）。
 
 ## 1. 已对齐的契约签名（A 直接调用）
 

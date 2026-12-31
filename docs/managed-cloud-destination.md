@@ -47,7 +47,7 @@ sequenceDiagram
   Runtime accrues against a monthly allowance (default 50 hours), enforced by
   the connect path and a 5-minute cron. A failed first boot is terminated and
   replaced automatically.
-- **Desktop**: `crates/jcode-desktop-ui/src/managed_cloud.rs`. The pending panel
+- **Desktop**: `crates/copie-desktop-ui/src/managed_cloud.rs`. The pending panel
   shows a live checklist: Jcode account, Cloud machine, Jcode installed, Secure
   connection, Jcode session. Failures keep the draft and queued prompts and offer
   Retry, Jcode account, and Use this computer. There is no implicit local fallback.
@@ -58,7 +58,7 @@ sequenceDiagram
   Warm: about 4 seconds to a session, 5.5 seconds to a reply.
 - The live Desktop test ran with `HOME` holding only the Jcode account file and
   AWS configuration pointed at `/dev/null`:
-  `cargo test -p jcode-desktop-ui managed_cloud_live -- --ignored --nocapture`.
+  `cargo test -p copie-desktop-ui managed_cloud_live -- --ignored --nocapture`.
 - Backend: `npm test` in `workers/api` (fake EC2, real SQLite), covering
   entitlement denial, cross-account isolation, allowance exhaustion, host-key
   pinning, failed boots, and key revocation.

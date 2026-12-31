@@ -7,7 +7,7 @@ Command+Shift+M on macOS. Ctrl+Shift+V remains a composer fallback.
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui voice --lib`: 29 passed. Includes actual hover
+- `cargo test -p copie-desktop-ui voice --lib`: 29 passed. Includes actual hover
   tooltip visibility, platform shortcut text, icon bounds at five widths,
   click/fallback-key routing, Copilot repeat suppression and recording ownership.
 - `python3 scripts/screenshot.py target/microphone-review-visible.png --no-build`

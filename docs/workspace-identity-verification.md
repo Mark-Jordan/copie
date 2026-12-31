@@ -38,9 +38,9 @@ python3 scripts/screenshot.py target/workspace-identity-dark.png --panels 4 --wo
 python3 scripts/screenshot.py target/workspace-identity-light.png --no-build --panels 4 --workspace-interact --theme neutral-light
 python3 -m unittest discover -s scripts -p test_workspace_identity_acceptance.py
 python3 -m unittest discover -s scripts -p test_screenshot.py
-cargo test -p jcode-desktop-ui workspace_ident
-cargo test -p jcode-desktop-ui live_tabs
-cargo test -p jcode-desktop-ui navigation_map_tests
+cargo test -p copie-desktop-ui workspace_ident
+cargo test -p copie-desktop-ui live_tabs
+cargo test -p copie-desktop-ui navigation_map_tests
 ```
 
 Choose unused output names. Each acceptance run saves four selected-workspace

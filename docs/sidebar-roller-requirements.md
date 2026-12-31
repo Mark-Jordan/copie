@@ -15,7 +15,7 @@ that the user prefers horizontal orientation over a vertical picker.
   passed. Its `roller.jsonl` contains 17 screenshot/state checkpoints from native
   X11 input on a private Xvfb display, including three action launches. Assertions
   use actual page and panel state, not the diagnostic OCR text.
-- **G**: `cargo test -p jcode-desktop-ui --lib sidebar_ -- --include-ignored --test-threads=1`
+- **G**: `cargo test -p copie-desktop-ui --lib sidebar_ -- --include-ignored --test-threads=1`
   passed all 46 tests, including the seven `workspace::sidebar_roller::tests` below.
 - **E**: five additional tests passed: settings toggles, theme shortcut with the
   composer focused, new-session coaching attribution, opening a todo's chat,

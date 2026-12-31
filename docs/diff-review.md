@@ -8,7 +8,7 @@ These are tool-input snapshots, not repository status or a current working-tree 
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui --lib diff -- --test-threads=1`
+- `cargo test -p copie-desktop-ui --lib diff -- --test-threads=1`
 - `cargo build -p jcode-desktop`
 - `python3 scripts/accept-diff.py target/diff-acceptance.png`
 - `python3 scripts/screenshot.py target/diff-review.png --transcript diff --no-build`

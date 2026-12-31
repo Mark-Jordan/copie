@@ -52,25 +52,25 @@
   the image tool. Do not ask the user for a screenshot before trying this path.
 
 - Test the smallest crate that contains your change, not the UI test binary.
-  `jcode-desktop-ui` is a ~130k-line crate, and any `justrust test -p
-  jcode-desktop-ui` recompiles it (about 8-10s after a one-line edit, even
+  `copie-desktop-ui` is a ~130k-line crate, and any `justrust test -p
+  copie-desktop-ui` recompiles it (about 8-10s after a one-line edit, even
   with a test filter). The GPUI-free crates compile in about a second:
-  - `crates/jcode-desktop-harness`: harness bridge, remote and managed-cloud
+  - `crates/copie-desktop-harness`: harness bridge, remote and managed-cloud
     transports, `remote_targets`, `platform`, `accounts`.
-    Run `justrust test -p jcode-desktop-harness`.
-  - `crates/jcode-desktop-model`: `diff_model`, `diff`, `learning`, `todoist`,
-    `pdf_render`. Run `justrust test -p jcode-desktop-model`.
-  - `crates/jcode-desktop-ui-core` (GPUI, ~1.5s): `theme`, `config`,
+    Run `justrust test -p copie-desktop-harness`.
+  - `crates/copie-desktop-model`: `diff_model`, `diff`, `learning`, `todoist`,
+    `pdf_render`. Run `justrust test -p copie-desktop-model`.
+  - `crates/copie-desktop-ui-core` (GPUI, ~1.5s): `theme`, `config`,
     `render_stats`, `text_selection`, `prompt_background`, `scrollbar`,
     `image_cache`, `animation_clock`, `transition`, `pulse_text`.
-    Run `justrust test -p jcode-desktop-ui-core`.
-  - `crates/jcode-desktop-voice` (GPUI): `global_voice_input`,
+    Run `justrust test -p copie-desktop-ui-core`.
+  - `crates/copie-desktop-voice` (GPUI): `global_voice_input`,
     `global_voice_overlay`, `global_voice_session`, `tag` (the UI's
-    `panel::voice::tag`). Run `justrust test -p jcode-desktop-voice`.
-  - `crates/jcode-desktop-accounts-ui` (GPUI): `login_input`, `catalog` and
+    `panel::voice::tag`). Run `justrust test -p copie-desktop-voice`.
+  - `crates/copie-desktop-accounts-ui` (GPUI): `login_input`, `catalog` and
     `connection` (the UI's `panel::login::{catalog, connection}`).
-    Run `justrust test -p jcode-desktop-accounts-ui`.
-  - `crates/jcode-desktop-motion`, `crates/jcode-desktop-api`: likewise.
+    Run `justrust test -p copie-desktop-accounts-ui`.
+  - `crates/copie-desktop-motion`, `crates/copie-desktop-api`: likewise.
   The UI re-exports these modules at their old `crate::` paths, so find a
   module's home with `ls crates/*/src/<module>.rs`. Run the UI tests only when
   you changed UI code or a crate's public API that UI code uses, and run

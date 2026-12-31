@@ -31,7 +31,7 @@ It is dropped with its workspace rather than accumulating on reload.
   keyboard focus, and map state stayed consistent. This run did not hot reload.
 - The running user process, PID 727408, accepted the Ctrl+R-equivalent instance
   command. Its activated generation 2, staged at 00:30:58 in
-  `/tmp/jcode-desktop-ui-rpUJR2/jcode-desktop-ui-0002.so`, was present in its memory
+  `/tmp/copie-desktop-ui-rpUJR2/copie-desktop-ui-0002.so`, was present in its memory
   maps and contained `Workspace::install_navigation_fallback` symbols. This
   independently confirmed the running app loaded the fix. The redundant log
   watcher was stopped after this confirmation, without stopping the application.

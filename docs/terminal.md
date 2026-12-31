@@ -14,7 +14,7 @@ GPUI canvas <- styled cells and image placements <- Handterm <- host output
 
 - `src/host/resources.rs` owns native PTYs, reader/waiter threads, process
   lifecycle, resizing, and a bounded 4 MiB raw-output replay buffer.
-- `crates/jcode-desktop-ui/src/terminal.rs` connects the host to Handterm,
+- `crates/copie-desktop-ui/src/terminal.rs` connects the host to Handterm,
   handles panel input, selection, clipboard gestures, focus, and scrolling.
 - `terminal_keys.rs` adapts GPUI keystrokes to the shared keyboard encoder.
   Printable text uses GPUI's IME path. Shell Control keys remain available,
@@ -109,7 +109,7 @@ new host to enable accurate color queries, after saving any terminal work.
 ## Verification
 
 ```
-cargo test -p jcode-desktop-ui --lib terminal:: -- --test-threads=1
+cargo test -p copie-desktop-ui --lib terminal:: -- --test-threads=1
 cargo test -p jcode-desktop --bin jcode-desktop host::resources::tests -- --test-threads=1
 cargo build -p jcode-desktop
 python3 scripts/terminal_acceptance.py target/terminal-handterm --require-debug-state

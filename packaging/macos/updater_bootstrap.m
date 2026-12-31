@@ -12,27 +12,27 @@ static id updaterDelegate;
 // asked for, rather than waiting for the next quit.
 static void (^immediateInstall)(void);
 
-// Mirrors `UpdateState` in crates/jcode-desktop-ui/src/updates.rs. The Rust
+// Mirrors `UpdateState` in crates/copie-desktop-ui/src/updates.rs. The Rust
 // side owns the user-facing wording; this file only reports which state we are
 // in, so the two can never disagree about phrasing.
-typedef NS_ENUM(uint32_t, JcodeUpdateState) {
-    JcodeUpdateStateIdle = 0,
-    JcodeUpdateStateChecking = 1,
-    JcodeUpdateStateAvailable = 2,
-    JcodeUpdateStateReady = 3,
+typedef NS_ENUM(uint32_t, CopieUpdateState) {
+    CopieUpdateStateIdle = 0,
+    CopieUpdateStateChecking = 1,
+    CopieUpdateStateAvailable = 2,
+    CopieUpdateStateReady = 3,
 };
 
-extern void jcode_update_report(uint32_t state, const char *version);
-extern void jcode_update_register_actions(void (*check_now)(void), void (*install_now)(void));
+extern void copie_update_report(uint32_t state, const char *version);
+extern void copie_update_register_actions(void (*check_now)(void), void (*install_now)(void));
 
-static void JcodeReport(JcodeUpdateState state, NSString *version)
+static void CopieReport(CopieUpdateState state, NSString *version)
 {
-    jcode_update_report((uint32_t)state, version.UTF8String);
+    copie_update_report((uint32_t)state, version.UTF8String);
 }
 
 // Called from Rust when the user clicks the update chip. Sparkle's install
 // path must run on the main thread.
-static void JcodeInstallNow(void)
+static void CopieInstallNow(void)
 {
     void (^install)(void) = immediateInstall;
     if (install == nil) {
@@ -59,7 +59,7 @@ static void JcodeInstallNow(void)
 @property (nonatomic, readonly) NSString *versionString;
 @end
 
-static NSString *JcodeVersionOf(id item)
+static NSString *CopieVersionOf(id item)
 {
     NSString *version = nil;
     if ([item respondsToSelector:@selector(displayVersionString)]) {
@@ -74,34 +74,34 @@ static NSString *JcodeVersionOf(id item)
 // The updater delegate. Sparkle calls these as a check progresses, and each one
 // is forwarded to the Rust UI, so the workspace can show what is happening
 // instead of updating silently in the background.
-@interface JcodeUpdaterDelegate : NSObject
+@interface CopieUpdaterDelegate : NSObject
 @end
 
-@implementation JcodeUpdaterDelegate
+@implementation CopieUpdaterDelegate
 
 - (void)updater:(id)updater didFinishLoadingAppcast:(id)appcast
 {
     (void)updater;
     (void)appcast;
-    JcodeReport(JcodeUpdateStateChecking, @"");
+    CopieReport(CopieUpdateStateChecking, @"");
 }
 
 - (void)updaterDidNotFindUpdate:(id)updater
 {
     (void)updater;
-    JcodeReport(JcodeUpdateStateIdle, @"");
+    CopieReport(CopieUpdateStateIdle, @"");
 }
 
 - (void)updater:(id)updater didFindValidUpdate:(id)item
 {
     (void)updater;
-    JcodeReport(JcodeUpdateStateAvailable, JcodeVersionOf(item));
+    CopieReport(CopieUpdateStateAvailable, CopieVersionOf(item));
 }
 
 - (void)updater:(id)updater didDownloadUpdate:(id)item
 {
     (void)updater;
-    JcodeReport(JcodeUpdateStateAvailable, JcodeVersionOf(item));
+    CopieReport(CopieUpdateStateAvailable, CopieVersionOf(item));
 }
 
 // Sparkle declares this as returning BOOL. Earlier builds returned void, so
@@ -115,34 +115,34 @@ static NSString *JcodeVersionOf(id item)
 {
     (void)updater;
     immediateInstall = [immediateInstallHandler copy];
-    JcodeReport(JcodeUpdateStateReady, JcodeVersionOf(item));
+    CopieReport(CopieUpdateStateReady, CopieVersionOf(item));
     return YES;
 }
 
 - (void)updater:(id)updater didAbortWithError:(NSError *)error
 {
     (void)updater;
-    NSLog(@"Jcode update check failed: %@", error);
-    JcodeReport(JcodeUpdateStateIdle, @"");
+    NSLog(@"copie update check failed: %@", error);
+    CopieReport(CopieUpdateStateIdle, @"");
 }
 
 @end
 
-@interface JcodeUpdaterBootstrap : NSObject
+@interface CopieUpdaterBootstrap : NSObject
 + (void)checkInBackground;
 @end
 
 // Called from Rust for `/update`. Keep all Sparkle interaction on AppKit's main
 // thread even when the command originates in a session callback.
-static void JcodeCheckNow(void)
+static void CopieCheckNow(void)
 {
     dispatch_async(dispatch_get_main_queue(), ^{
-        JcodeReport(JcodeUpdateStateChecking, @"");
-        [JcodeUpdaterBootstrap checkInBackground];
+        CopieReport(CopieUpdateStateChecking, @"");
+        [CopieUpdaterBootstrap checkInBackground];
     });
 }
 
-@implementation JcodeUpdaterBootstrap
+@implementation CopieUpdaterBootstrap
 
 + (void)load
 {
@@ -177,30 +177,30 @@ static void JcodeCheckNow(void)
     NSBundle *sparkleBundle = [NSBundle bundleWithURL:frameworkURL];
     NSError *loadError = nil;
     if (sparkleBundle == nil || ![sparkleBundle loadAndReturnError:&loadError]) {
-        NSLog(@"Jcode automatic updates are unavailable: %@", loadError);
+        NSLog(@"copie automatic updates are unavailable: %@", loadError);
         return;
     }
 
     Class controllerClass = NSClassFromString(@"SPUStandardUpdaterController");
     SEL initializer = @selector(initWithStartingUpdater:updaterDelegate:userDriverDelegate:);
     if (controllerClass == Nil || ![controllerClass instancesRespondToSelector:initializer]) {
-        NSLog(@"Jcode automatic updates are unavailable: incompatible Sparkle framework");
+        NSLog(@"copie automatic updates are unavailable: incompatible Sparkle framework");
         return;
     }
 
-    updaterDelegate = [[JcodeUpdaterDelegate alloc] init];
+    updaterDelegate = [[CopieUpdaterDelegate alloc] init];
     updaterController = [(SPUStandardUpdaterController *)[controllerClass alloc]
         initWithStartingUpdater:YES
                 updaterDelegate:updaterDelegate
              userDriverDelegate:nil];
 
-    jcode_update_register_actions(JcodeCheckNow, JcodeInstallNow);
+    copie_update_register_actions(CopieCheckNow, CopieInstallNow);
 
     // A launch-time check turns "a fix shipped" into something the user sees
     // now, instead of up to a scheduled day later. It matters most for a build
     // broken badly enough that the user would otherwise just quit and give up.
-    JcodeReport(JcodeUpdateStateChecking, @"");
-    [JcodeUpdaterBootstrap checkInBackground];
+    CopieReport(CopieUpdateStateChecking, @"");
+    [CopieUpdaterBootstrap checkInBackground];
 }
 
 + (void)checkInBackground
@@ -210,7 +210,7 @@ static void JcodeCheckNow(void)
         : nil;
     SEL check = @selector(checkForUpdatesInBackground);
     if (![updater respondsToSelector:check]) {
-        JcodeReport(JcodeUpdateStateIdle, @"");
+        CopieReport(CopieUpdateStateIdle, @"");
         return;
     }
     // A void, no-argument selector is safe to send this way, and it avoids

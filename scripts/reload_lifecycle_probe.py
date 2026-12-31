@@ -36,7 +36,7 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     binary = (repo / "target/debug/jcode-desktop").resolve(strict=True)
-    plugin = (repo / "target/debug/libjcode_desktop_ui.so").resolve(strict=True)
+    plugin = (repo / "target/debug/libcopie_desktop_ui.so").resolve(strict=True)
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     env = isolated_env(root)

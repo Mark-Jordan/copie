@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jcode_desktop_api::{
+use copie_desktop_api::{
     ABI_VERSION, HOST_FAILED, HOST_OK, HostApi, TERMINAL_ENGINE_REPLIES, TerminalRead,
 };
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -51,7 +51,7 @@ impl TerminalResource {
             return;
         }
         self.last_cwd_check = Some(now);
-        let Some(directory) = jcode_desktop_sys::process_working_directory(pid) else {
+        let Some(directory) = copie_desktop_sys::process_working_directory(pid) else {
             return;
         };
         if self.reported_cwd.as_deref() == Some(directory.as_path()) {
@@ -195,7 +195,7 @@ fn spawn_terminal(working_dir: Option<&str>) -> anyhow::Result<TerminalResource>
     // The saved `[terminal] shell` decides which shell starts here. The UI only
     // renders the choice; the host owns the process, so the setting applies to
     // every new panel without restarting the app.
-    let shell = jcode_desktop_model::terminal_shell::resolve_configured();
+    let shell = copie_desktop_model::terminal_shell::resolve_configured();
     let mut command = CommandBuilder::new(shell.program.clone());
     for arg in &shell.args {
         command.arg(arg);
@@ -411,7 +411,7 @@ unsafe extern "C-unwind" fn terminal_release(context: *mut c_void, id: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jcode_desktop_api::HostHandle;
+    use copie_desktop_api::HostHandle;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
@@ -642,12 +642,12 @@ mod tests {
         // SAFETY: this test holds the shell-env lock, so no other test reads COPIE_CONFIG concurrently.
         unsafe { std::env::set_var("COPIE_CONFIG", &config) };
 
-        let saved = jcode_desktop_ui_core::config::set_terminal_shell("powershell").unwrap();
+        let saved = copie_desktop_ui_core::config::set_terminal_shell("powershell").unwrap();
         assert_eq!(saved, "powershell");
         let text = std::fs::read_to_string(&config).unwrap();
         assert!(text.contains("theme = \"Pure Black\""), "other settings survive: {text}");
         assert_eq!(
-            jcode_desktop_model::terminal_shell::configured_spec(),
+            copie_desktop_model::terminal_shell::configured_spec(),
             "powershell"
         );
 
@@ -708,14 +708,14 @@ mod tests {
         std::fs::write(&config, "[terminal]\nshell = \"powershell\"\n").unwrap();
         // SAFETY: single-threaded env access is not required for `set_var` in this test binary; COPIE_CONFIG is only read by the shell resolver below.
         unsafe { std::env::set_var("COPIE_CONFIG", &config) };
-        let shell = jcode_desktop_model::terminal_shell::resolve_configured();
+        let shell = copie_desktop_model::terminal_shell::resolve_configured();
         assert_eq!(
             shell.kind,
-            jcode_desktop_model::terminal_shell::ShellKind::PowerShell,
+            copie_desktop_model::terminal_shell::ShellKind::PowerShell,
             "saved [terminal] shell must win over auto detection"
         );
         assert_eq!(
-            jcode_desktop_model::terminal_shell::configured_spec(),
+            copie_desktop_model::terminal_shell::configured_spec(),
             "powershell"
         );
         // SAFETY: restores the name this test set.
@@ -799,12 +799,12 @@ mod tests {
 
     /// The commands above must match the shell the terminal actually starts,
     /// which is now Git Bash when this machine has it.
-    fn shell_kind() -> jcode_desktop_model::terminal_shell::ShellKind {
-        jcode_desktop_model::terminal_shell::resolve_configured().kind
+    fn shell_kind() -> copie_desktop_model::terminal_shell::ShellKind {
+        copie_desktop_model::terminal_shell::resolve_configured().kind
     }
 
     fn preserved_command() -> &'static [u8] {
-        use jcode_desktop_model::terminal_shell::ShellKind;
+        use copie_desktop_model::terminal_shell::ShellKind;
         match (cfg!(windows), shell_kind()) {
             (true, ShellKind::GitBash) | (false, _) => {
                 b"printf '%s%s\\n' copie-pty- preserved\r"
@@ -815,7 +815,7 @@ mod tests {
     }
 
     fn identity_command() -> &'static [u8] {
-        use jcode_desktop_model::terminal_shell::ShellKind;
+        use copie_desktop_model::terminal_shell::ShellKind;
         match (cfg!(windows), shell_kind()) {
             (true, ShellKind::GitBash) | (false, _) => {
                 b"printf '%s%s %s|%s\\n' copie-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"

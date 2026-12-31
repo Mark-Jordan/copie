@@ -46,7 +46,7 @@ _spec = importlib.util.spec_from_file_location('profile_live', Path(__file__).wi
 profile = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(profile)
 
-# Workspace shortcuts, as bound in crates/jcode-desktop-ui/src/lib.rs.
+# Workspace shortcuts, as bound in crates/copie-desktop-ui/src/lib.rs.
 NEW = 'super+n'
 CLOSE = 'super+q'
 FOCUS = {'left': 'super+h', 'right': 'super+l', 'down': 'super+j', 'up': 'super+k'}

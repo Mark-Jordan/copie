@@ -367,7 +367,7 @@ def main():
             log.close()
         # Each reload copy can be hundreds of MB. Keep evidence, not unloaded
         # plugin binaries from this private test process.
-        for plugin_dir in (root / 'tmp').glob('jcode-desktop-ui-*'):
+        for plugin_dir in (root / 'tmp').glob('copie-desktop-ui-*'):
             if plugin_dir.is_dir():
                 shutil.rmtree(plugin_dir)
 

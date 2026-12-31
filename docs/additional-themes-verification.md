@@ -34,7 +34,7 @@ the rendered conversation, and retain the user's selection across restart.
 
 ## Supporting checks and artifacts
 
-- `cargo test -p jcode-desktop-ui --lib theme -- --test-threads=1`: 8 passed,
+- `cargo test -p copie-desktop-ui --lib theme -- --test-threads=1`: 8 passed,
   including picker clicks, focused-composer shortcut, ID/cycle coverage,
   transition endpoints, config preservation, and contrast checks.
 - All six new palettes meet the tested 4.5:1 text, syntax, and status contrast

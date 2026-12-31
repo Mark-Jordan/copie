@@ -180,9 +180,9 @@ class DesktopSnapshotIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "build-script"
-            compile_result = subprocess.run(["rustc", "--edition=2024", str(ROOT / "crates/jcode-desktop-ui/build.rs"), "-o", str(binary)], capture_output=True, text=True)
+            compile_result = subprocess.run(["rustc", "--edition=2024", str(ROOT / "crates/copie-desktop-ui/build.rs"), "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(compile_result.returncode, 0, compile_result.stderr)
-            manifest = root / "source/crates/jcode-desktop-ui"
+            manifest = root / "source/crates/copie-desktop-ui"
             manifest.mkdir(parents=True)
             source = root / "source"
             (source / "Cargo.toml").write_text('[package]\nversion = "1.2.3"\n')

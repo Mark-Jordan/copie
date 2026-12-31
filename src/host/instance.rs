@@ -33,7 +33,7 @@ impl Eq for ReloadReply {}
 #[cfg(unix)]
 mod platform {
     use super::ReloadReply;
-    use jcode_desktop_api::WindowLaunch;
+    use copie_desktop_api::WindowLaunch;
     use std::{
         fs,
         io::{self, Read, Write},
@@ -316,7 +316,7 @@ mod platform {
         #[test]
         fn single_panel_sockets_are_independent_and_reload_only_their_owner() {
             let root = tempfile::tempdir().unwrap();
-            use jcode_desktop_api::LaunchMode;
+            use copie_desktop_api::LaunchMode;
             let names: Vec<_> = [
                 (LaunchMode::Workspace, 1),
                 (LaunchMode::NoSidebar, 2),
@@ -558,7 +558,7 @@ pub use platform::{Command, Instance, acquire_named, notify_named};
 /// only, and remote clients are rejected.
 #[cfg(windows)]
 mod platform {
-    use jcode_desktop_api::WindowLaunch;
+    use copie_desktop_api::WindowLaunch;
     use std::{
         ffi::OsStr,
         fs::OpenOptions,
@@ -995,7 +995,7 @@ mod platform {
         VoicePress,
         VoiceRelease,
         #[allow(dead_code)]
-        OpenWindow(jcode_desktop_api::WindowLaunch),
+        OpenWindow(copie_desktop_api::WindowLaunch),
     }
 
     pub enum Instance {

@@ -34,7 +34,7 @@ add Codex's managed-worktree cleanup, handoff, or detached-thread lifecycle.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui sidebar_worktrees --lib
+cargo test -p copie-desktop-ui sidebar_worktrees --lib
 python3 scripts/screenshot.py target/ui-review.png --worktrees
 ```
 

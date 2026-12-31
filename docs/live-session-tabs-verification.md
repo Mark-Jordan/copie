@@ -66,7 +66,7 @@ That interrupted rebuild is not reported as a passing test run.
 Run the mapped regression tests:
 
 ```sh
-cargo test -p jcode-desktop-ui --lib -- \
+cargo test -p copie-desktop-ui --lib -- \
   live_tabs::tests \
   minimap_paints_live_state_and_todo_progress_through_the_workspace_surface \
   folder_header_keeps_an_identity_before_a_session_is_named \
@@ -179,7 +179,7 @@ sidebar, margins, and minimap reservation. Flex distributes fractional pixels
 instead of rounding each fixed-width tab and accumulating overflow.
 
 Verification:
-- `cargo test -p jcode-desktop-ui live_tabs --lib`: 5 passed. Coverage includes
+- `cargo test -p copie-desktop-ui live_tabs --lib`: 5 passed. Coverage includes
   first/last keyboard navigation, mouse selection, full-title tooltip appearance,
   all 12 tabs visible through 480/640/800/1000/1440px window resizes, 24 tabs beside
   the minimap in normal mode, empty-strip selection, and the folder baseline.
@@ -204,7 +204,7 @@ bridge, and daemon on a private Xvfb display, with no screenshot-fixture mode an
 no inference requests:
 
 ```sh
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/accept-navigation.py target/compact-real-fixed --compact-tabs --reloads 1
 ```
 

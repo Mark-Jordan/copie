@@ -38,7 +38,7 @@ use gpui::{
     WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
-use jcode_desktop_api::LaunchMode;
+use copie_desktop_api::LaunchMode;
 
 use host::{
     instance::{self, Command as InstanceCommand, Instance},
@@ -47,7 +47,7 @@ use host::{
 };
 
 actions!(
-    jcode_desktop_host,
+    copie_desktop_host,
     [ReloadUi, RebuildAndReloadUi, RollbackUi]
 );
 
@@ -56,7 +56,7 @@ fn rebuild_ui(force: bool) -> anyhow::Result<()> {
     // Unify dependency features with the host build. Building only the plugin
     // can give shared GPUI event types different Rust TypeIds, so native mouse
     // events silently fail their downcast across the plugin boundary.
-    command.args(["build", "-p", "copie", "-p", "jcode-desktop-ui"]);
+    command.args(["build", "-p", "copie", "-p", "copie-desktop-ui"]);
     // A hot reload only loads the UI cdylib, so relinking the host executable
     // is wasted work (about 2.5 s and ~2 GiB of linker RSS per Ctrl+R).
     // `--lib` keeps both packages selected, so feature resolution and GPUI
@@ -75,10 +75,10 @@ fn rebuild_ui(force: bool) -> anyhow::Result<()> {
     // this very process's UI thread, so the app visibly lagged while its own
     // reload compiled. Children inherit the lowered priority.
     #[cfg(unix)]
-    jcode_desktop_sys::nice_on_spawn(&mut command, 10);
+    copie_desktop_sys::nice_on_spawn(&mut command, 10);
     // Cargo is a console binary: an interactive rebuild must not flash a
     // console window beside the app on Windows.
-    jcode_desktop_harness::platform::no_console_window(&mut command);
+    copie_desktop_harness::platform::no_console_window(&mut command);
     // GPUI crosses the plugin ABI as concrete Rust types. A release host must
     // therefore load a release plugin, since debug-only fields and assertions
     // can change their in-memory layout and behavior. Loading a debug cdylib
@@ -165,7 +165,7 @@ fn is_host_incompatible_reload_error(error: &anyhow::Error) -> bool {
 fn spawn_host_restart_worker() -> anyhow::Result<()> {
     // Rebuilds replace the executable inode. Linux current_exe then ends in
     // " (deleted)", so use the shared relaunch-safe path to the rebuilt host.
-    let executable = jcode_desktop_harness::platform::self_executable()?;
+    let executable = copie_desktop_harness::platform::self_executable()?;
     let mut command = std::process::Command::new(&executable);
     command.args(["--restart-all-worker", "--no-server"]);
     command
@@ -173,7 +173,7 @@ fn spawn_host_restart_worker() -> anyhow::Result<()> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     #[cfg(unix)]
-    jcode_desktop_sys::detach_on_spawn(&mut command);
+    copie_desktop_sys::detach_on_spawn(&mut command);
     command.spawn()?;
     Ok(())
 }
@@ -377,7 +377,7 @@ fn restore_window(
     );
     let replacement = cx.open_window(
         WindowOptions {
-            app_id: Some(jcode_desktop_ui::APP_ID.into()),
+            app_id: Some(copie_desktop_ui::APP_ID.into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar_options()),
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
@@ -549,13 +549,13 @@ fn dispatch_global_voice(
 /// standalone chat. The host quits only after its last window closes.
 fn open_shared_window(
     manager: &Rc<RefCell<ReloadManager>>,
-    launch: jcode_desktop_api::WindowLaunch,
+    launch: copie_desktop_api::WindowLaunch,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let bounds = initial_window_bounds(LaunchMode::SinglePanel.initial_window_size(), cx);
     let window = cx.open_window(
         WindowOptions {
-            app_id: Some(jcode_desktop_ui::APP_ID.into()),
+            app_id: Some(copie_desktop_ui::APP_ID.into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar_options()),
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
@@ -564,9 +564,9 @@ fn open_shared_window(
         |_, cx| cx.new(|_| HostFallback),
     )?;
     let handle = gpui::AnyWindowHandle::from(window);
-    jcode_desktop_api::WindowLaunches::insert(cx, handle.window_id().as_u64(), launch);
+    copie_desktop_api::WindowLaunches::insert(cx, handle.window_id().as_u64(), launch);
     if let Err(error) = manager.borrow_mut().attach_window(handle, cx) {
-        jcode_desktop_api::WindowLaunches::remove(cx, handle.window_id().as_u64());
+        copie_desktop_api::WindowLaunches::remove(cx, handle.window_id().as_u64());
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return Err(error);
     }
@@ -576,8 +576,8 @@ fn open_shared_window(
 }
 
 /// The request a single-panel launch forwards to the shared host.
-fn forwarded_launch() -> jcode_desktop_api::WindowLaunch {
-    jcode_desktop_api::WindowLaunch::current_process()
+fn forwarded_launch() -> copie_desktop_api::WindowLaunch {
+    copie_desktop_api::WindowLaunch::current_process()
 }
 
 fn launch_quit_mode(mode: LaunchMode, screenshot: bool, lifecycle: bool) -> gpui::QuitMode {
@@ -599,7 +599,7 @@ fn launch_quit_mode(mode: LaunchMode, screenshot: bool, lifecycle: bool) -> gpui
 fn configure_system_allocator() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if env::var_os("MALLOC_ARENA_MAX").is_none() {
-        jcode_desktop_sys::set_malloc_arena_max(4);
+        copie_desktop_sys::set_malloc_arena_max(4);
     }
 }
 
@@ -657,22 +657,22 @@ fn main() {
             );
         }
     };
-    if let Some(code) = jcode_desktop_ui::run_restart_worker_if_requested() {
+    if let Some(code) = copie_desktop_ui::run_restart_worker_if_requested() {
         std::process::exit(code);
     }
     configure_system_allocator();
-    jcode_desktop_ui::memory::disable_transparent_huge_pages();
+    copie_desktop_ui::memory::disable_transparent_huge_pages();
     // A system package cannot update itself. Once an update adopted a newer
     // per-user copy, launching the system copy runs that one instead, for
     // `--version` and `--update` too, so they describe what actually runs.
-    jcode_desktop_ui::update_entry::redirect_to_newer_install_if_present();
+    copie_desktop_ui::update_entry::redirect_to_newer_install_if_present();
     if env::args_os().any(|argument| argument == "--version" || argument == "-V") {
-        println!("copie {}", jcode_desktop_ui::build_version());
+        println!("copie {}", copie_desktop_ui::build_version());
         return;
     }
     // `--update` runs the same updater the app uses, without a window, so CI
     // can prove every published build updates on every platform.
-    if let Some(code) = jcode_desktop_ui::update_entry::run_update_command_if_requested() {
+    if let Some(code) = copie_desktop_ui::update_entry::run_update_command_if_requested() {
         std::process::exit(code);
     }
     // Global compositor shortcuts forward only. A missing or older host must
@@ -766,7 +766,7 @@ fn main() {
         let window = cx
             .open_window(
                 WindowOptions {
-                    app_id: Some(jcode_desktop_ui::APP_ID.into()),
+                    app_id: Some(copie_desktop_ui::APP_ID.into()),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(titlebar_options()),
                     app_owns_titlebar_drag: cfg!(target_os = "macos"),
@@ -780,7 +780,7 @@ fn main() {
         let host = Rc::new(HostState::default());
         let manager = Rc::new(RefCell::new(
             ReloadManager::new(
-                jcode_desktop_ui::plugin_api(),
+                copie_desktop_ui::plugin_api(),
                 plugin_path.clone(),
                 window.into(),
                 host,
@@ -792,13 +792,13 @@ fn main() {
         if shared_single_panel {
             // Marks the App as a shared host for the UI. Later windows
             // register their own launch arguments under their window ID.
-            jcode_desktop_api::WindowLaunches::install(cx);
+            copie_desktop_api::WindowLaunches::install(cx);
         }
         cx.on_window_closed({
             let manager = manager.clone();
             move |cx, closed| {
                 manager.borrow_mut().forget_window(closed);
-                jcode_desktop_api::WindowLaunches::remove(cx, closed.as_u64());
+                copie_desktop_api::WindowLaunches::remove(cx, closed.as_u64());
             }
         })
         .detach();
@@ -1096,7 +1096,7 @@ mod tests {
 
     #[test]
     fn single_panel_rejects_ambiguous_remote_commands_before_startup() {
-        use jcode_desktop_api::LaunchMode;
+        use copie_desktop_api::LaunchMode;
         for command in [
             "--toggle-voice",
             "--voice-press",
@@ -1115,7 +1115,7 @@ mod tests {
         for (screenshot, lifecycle) in [(false, false), (true, true)] {
             assert!(matches!(
                 super::launch_quit_mode(
-                    jcode_desktop_api::LaunchMode::SinglePanel,
+                    copie_desktop_api::LaunchMode::SinglePanel,
                     screenshot,
                     lifecycle
                 ),

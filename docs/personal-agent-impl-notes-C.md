@@ -5,7 +5,7 @@
 
 ## 1. 已交付（C owner 文件）
 
-- `crates/jcode-desktop-ui-core/src/config.rs`
+- `crates/copie-desktop-ui-core/src/config.rs`
   - `AgentsConfig` 新增 `personal`（默认 **true**）、`background_wake`（默认 true）、
     `project_workers`（默认 3，1..=4）、`compact_percent`（默认 80，50..=95）、
     `clarify_rounds`（默认 3，1..=3）、`clarify_timeout_min`（默认 30，5..=240），
@@ -15,7 +15,7 @@
     `clarify_rounds`/`clarify_timeout_min`）；`load_from(path)` 拆出便于测试从磁盘重读。
   - 新增单测：`agent_settings_round_trip_through_the_config_file`（真实写文件 → 二次保存不重复键
     → `parse`/`load_from` 读回一致、不破坏其它 section）、`agent_limits_clamp_when_loaded_or_saved`。
-- `crates/jcode-desktop-ui/src/sidebar_personal.rs`（新增）
+- `crates/copie-desktop-ui/src/sidebar_personal.rs`（新增）
   - 角色判定（`personal`/`project`/`worker` + `worker_function` 白名单，缺省 `general`）、
     `personal_enabled()`（读 `[agents] personal`）、`is_pinned_personal()`、`is_agent_project()`。
   - 配色/底纹/pill：全部从主题语义 token 派生（角色色 = `theme.ACCENT` 色相偏移；`verify`/`research`/
@@ -23,7 +23,7 @@
     到 `PANEL_BG`），每个角色/功能都有文字 pill（`Personal`/`Project Lead`/`Dev`/`Verify`/`Research`/
     `Review`/`Docs`/`General`，Agent 创建项目组头 pill `Agent created`）。
   - 单测：角色映射、所有角色/功能的 pill 与 tint 互不相同且底纹足够淡、`origin` 判定（旧记录空串=user）。
-- `crates/jcode-desktop-ui/src/workspace_personal.rs`（新增）
+- `crates/copie-desktop-ui/src/workspace_personal.rs`（新增）
   - 启动打开固定 Personal 会话：`open_personal_on_startup` 把未动过的启动草稿（`startup://draft`）
     原地升级成 Personal 会话（`attach_startup_session` + `Watch`）；`Update::Sessions` 与
     `Update::Connected` 两处调用，开关关闭或无 Personal 会话时保持原草稿行为。
@@ -36,7 +36,7 @@
     + 用户自己的项目）。
   - 单测：启动替换草稿、开关关闭/无会话保留草稿、relocate 后原地换面板与历史保留、
     文件夹选择器只在确认时发 `RelocatePersonal`、选当前目录不发命令。
-- `crates/jcode-desktop-ui/src/workspace.rs`
+- `crates/copie-desktop-ui/src/workspace.rs`
   - 侧栏 v16：Personal 会话抽出置顶（`PERSONAL_GROUP` 哨兵，不进任何项目组、不挂子行）；
     `keep_sessions` 保留 Personal 会话；`sort_sidebar_sessions` Personal 最前；
     `render_sidebar` 记录 `group_agent`（`project_origin=agent`）→ 组头走 Agent 样式；
@@ -50,15 +50,15 @@
     （debug selector：`settings-personal`/`settings-background-wake`/`settings-project-workers`/
     `settings-clarify-rounds`/`settings-clarify-timeout`/`settings-compact-percent`）。
   - 截图 fixture 入口：`JCODE_DESKTOP_SCREENSHOT_PERSONAL`。
-- `crates/jcode-desktop-ui/src/sidebar_swarm.rs`
+- `crates/copie-desktop-ui/src/sidebar_swarm.rs`
   - `groups`：Personal 永不带子行（其下会话作为独立根）；`role=project` 永远作为自己项目组的 root
     （不嵌套到 Personal 下）；worker 仍按 `parent_session_id` 嵌套在 Project Lead 下。
   - `status`：`waiting_agent`/`waiting_user` 映射为 `blocked`（需要处理，不显示为活跃）。
   - 单测：Personal 无子行 + Project Lead 独立根 + worker 嵌套；等待状态映射。
-- `crates/jcode-desktop-ui/src/sidebar_projects.rs`
+- `crates/copie-desktop-ui/src/sidebar_projects.rs`
   - `render_project_header` 增加 `agent_created` 参数：Agent 创建的项目组用 Agent 底纹/标题色 +
     文字 pill `Agent created`（`sidebar-project-agent-{index}`）；用户项目保持默认。
-- `crates/jcode-desktop-ui/src/workspace_settings.rs`
+- `crates/copie-desktop-ui/src/workspace_settings.rs`
   - 设置可达性测试补充新 Agents 行的 selector。
 - `docs/personal-agent.md`（新增，用户可见行为）、`CHANGELOG.md`（Unreleased 一条）、
   `scripts/screenshot.py`（`--personal` → `JCODE_DESKTOP_SCREENSHOT_PERSONAL`）。
@@ -67,8 +67,8 @@
 
 1. **pill 文本走 `crate::i18n::tr`**，新增英文串（`Personal`/`Project Lead`/`Agent created`/`Dev`/`Verify`/
    `Research`/`Review`/`Docs`/`General` 等）目前没有 `zh_hans` 翻译，中文界面下回退英文。
-   `crates/jcode-desktop-i18n` 不在 C 的 owner 列表，未改；需要时由 i18n owner 补中文条目。
-2. **面板头部目录徽标点击切换未做**：`crates/jcode-desktop-ui/src/panel.rs` 不在 C 的 owner 列表
+   `crates/copie-desktop-i18n` 不在 C 的 owner 列表，未改；需要时由 i18n owner 补中文条目。
+2. **面板头部目录徽标点击切换未做**：`crates/copie-desktop-ui/src/panel.rs` 不在 C 的 owner 列表
    （契约 §6 未列）。当前切换目录入口是侧栏 Personal 行 hover 动作区的文件夹按钮（复用现有
    应用内文件夹选择器，与设计 5.9 的「两处入口」之一一致）。
 3. **选择器里的「该目录是项目 X 的根目录」提示未做**：UI 没有项目注册表（注册表在 Bridge 的
@@ -96,12 +96,12 @@
 
 ## 3. 自测（本机 Windows，cargo）
 
-- `cargo test -p jcode-desktop-ui-core`：97 passed / 0 failed / 1 ignored（含新增
+- `cargo test -p copie-desktop-ui-core`：97 passed / 0 failed / 1 ignored（含新增
   `agent_settings_round_trip_through_the_config_file`、`agent_limits_clamp_when_loaded_or_saved`）。
-- `cargo test -p jcode-desktop-ui --lib -- personal`：13 passed / 0 failed。
-- `cargo test -p jcode-desktop-ui --lib -- sidebar_swarm`：10 passed / 0 failed / 1 ignored（手工 benchmark）。
-- `cargo test -p jcode-desktop-ui --lib -- sidebar_projects`：12 passed / 0 failed。
-- `cargo test -p jcode-desktop-ui --lib -- settings_modal_keeps_every_existing_setting_reachable`：1 passed。
+- `cargo test -p copie-desktop-ui --lib -- personal`：13 passed / 0 failed。
+- `cargo test -p copie-desktop-ui --lib -- sidebar_swarm`：10 passed / 0 failed / 1 ignored（手工 benchmark）。
+- `cargo test -p copie-desktop-ui --lib -- sidebar_projects`：12 passed / 0 failed。
+- `cargo test -p copie-desktop-ui --lib -- settings_modal_keeps_every_existing_setting_reachable`：1 passed。
 - `cargo test --workspace`：见回报（全量结果）。
 
 ## 4. 修复：Personal Agent 行不显示（2026-12-31 现场）

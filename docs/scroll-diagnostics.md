@@ -49,7 +49,7 @@ host rotates its log at startup once it reaches 5 MiB, retaining
 Regression checks:
 
 ```sh
-cargo test -p jcode-desktop-ui panel::flicker
-cargo test -p jcode-desktop-ui panel::scroll_momentum_tests
-cargo test -p jcode-desktop-ui panel::stream_scroll_tests
+cargo test -p copie-desktop-ui panel::flicker
+cargo test -p copie-desktop-ui panel::scroll_momentum_tests
+cargo test -p copie-desktop-ui panel::stream_scroll_tests
 ```

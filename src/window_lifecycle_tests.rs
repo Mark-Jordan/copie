@@ -1,7 +1,7 @@
 //! Headless checks of the actual host close callback and restore path.
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
-use jcode_desktop_api::{ACTIVATE_FAILED, ACTIVATE_OK, HostApi, HostHandle, PluginApi};
+use copie_desktop_api::{ACTIVATE_FAILED, ACTIVATE_OK, HostApi, HostHandle, PluginApi};
 use std::ffi::c_void;
 
 #[derive(Default)]

@@ -99,7 +99,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
-    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libjcode_desktop_ui.so")
+    parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--output-dir", type=Path, default=repo / "target/accept-mermaid")
     parser.add_argument("--size", default="1500x950")
     parser.add_argument("--crop", help="override the diagram crop as left,top,right,bottom")

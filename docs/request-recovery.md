@@ -43,7 +43,7 @@ when a turn is running, waiting to retry, cancelled, or permanently stopped.
 ## Validation
 
 Use `justrust test -p jcode-sdk` from the adjacent Jcode checkout, followed by
-`justrust test -p jcode-desktop-harness` and `justrust test --workspace` here.
+`justrust test -p copie-desktop-harness` and `justrust test --workspace` here.
 Visual inspection uses the private Xvfb fixture script, not the active desktop.
 The running development application receives verified changes through its
 Ctrl+R rebuild-and-reload path (also exposed by `--reload-ui`). A compiled but

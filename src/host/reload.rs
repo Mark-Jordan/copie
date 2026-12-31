@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{AnyWindowHandle, App, Window};
-use jcode_desktop_api::{
+use copie_desktop_api::{
     ACTIVATE_OK, ACTIVATE_STATE_INCOMPATIBLE, ENTRY_POINT, EntryPoint, PluginApi,
 };
 use libloading::{Library, Symbol};
@@ -363,7 +363,7 @@ impl ReloadManager {
             .as_ref()
             .context("hot-reload staging directory is unavailable")?;
         let staged_path = staging.path().join(format!(
-            "jcode-desktop-ui-{:04}.{extension}",
+            "copie-desktop-ui-{:04}.{extension}",
             self.next_generation
         ));
         let staged_bytes = fs::copy(source, &staged_path).with_context(|| {
@@ -385,7 +385,7 @@ impl ReloadManager {
         let api = {
             // SAFETY: ENTRY_POINT has the declared signature in the plugin crate, and the symbol is not used after `library` is dropped.
             let entry: Symbol<EntryPoint> =
-                unsafe { library.get(ENTRY_POINT) }.context("resolve jcode_desktop_ui_plugin")?;
+                unsafe { library.get(ENTRY_POINT) }.context("resolve copie_desktop_ui_plugin")?;
             // SAFETY: the entry point takes no arguments and returns a plain PluginApi table, validated before use.
             unsafe { entry() }
         };
@@ -394,7 +394,7 @@ impl ReloadManager {
 }
 
 const STAGING_DIR_NAME: &str = "ui-staging";
-const STAGING_PREFIX: &str = "jcode-desktop-ui-";
+const STAGING_PREFIX: &str = "copie-desktop-ui-";
 
 /// Stage retained UI copies beside the build output instead of the system
 /// temporary directory. `/tmp` is commonly RAM-backed tmpfs, where every
@@ -457,7 +457,7 @@ fn process_alive(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
-    jcode_desktop_sys::pid_exists(pid)
+    copie_desktop_sys::pid_exists(pid)
 }
 
 #[cfg(not(unix))]
@@ -483,7 +483,7 @@ pub fn default_plugin_path() -> PathBuf {
             "release"
         })
         .join(format!(
-            "{}jcode_desktop_ui{}",
+            "{}copie_desktop_ui{}",
             env::consts::DLL_PREFIX,
             env::consts::DLL_SUFFIX
         ))
@@ -493,7 +493,7 @@ pub fn default_plugin_path() -> PathBuf {
 mod tests {
     use super::*;
     use gpui::{Render, TestAppContext, WindowOptions, div, prelude::*};
-    use jcode_desktop_api::{ACTIVATE_FAILED, GPUI_REVISION, HostApi, STATE_SCHEMA_VERSION};
+    use copie_desktop_api::{ACTIVATE_FAILED, GPUI_REVISION, HostApi, STATE_SCHEMA_VERSION};
     use std::ffi::c_void;
 
     struct StableRoot;
@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn staging_is_beside_source_and_sweeps_only_dead_owners() {
         let build = tempfile::tempdir().unwrap();
-        let source = build.path().join("libjcode_desktop_ui.so");
+        let source = build.path().join("libcopie_desktop_ui.so");
         let root = build.path().join(STAGING_DIR_NAME);
         fs::create_dir_all(&root).unwrap();
         // PIDs above the kernel maximum can never be alive.
@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn version_validation_rejects_wrong_abi_before_loading_code() {
-        let mut api = jcode_desktop_ui::plugin_api();
+        let mut api = copie_desktop_ui::plugin_api();
         api.abi_version += 1;
         assert!(
             validate_api(api)
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn linked_ui_matches_host_fingerprint_and_schema() {
-        let api = jcode_desktop_ui::plugin_api();
+        let api = copie_desktop_ui::plugin_api();
         assert_eq!(api.gpui_revision, GPUI_REVISION);
         assert!(api.accepts_state(STATE_SCHEMA_VERSION));
         validate_api(api).unwrap();

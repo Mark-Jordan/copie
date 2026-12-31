@@ -27,7 +27,7 @@
 
 | 验收项 | 证据（测试名 / 命令 / 结果） | 结论 |
 |---|---|---|
-| 测试真实性（无放宽/跳过/删测试/新增 ignore/伪造证据） | 上述 diff 检查；`cargo test -p jcode-desktop-harness` 全绿（230 passed） | 通过 |
+| 测试真实性（无放宽/跳过/删测试/新增 ignore/伪造证据） | 上述 diff 检查；`cargo test -p copie-desktop-harness` 全绿（230 passed） | 通过 |
 | `E_TEST_EVIDENCE_REQUIRED` / `E_TEST_INTEGRITY` 实现 + 测试 | `messages.rs`: `code_results_require_evidence_and_integrity`、`gaming_and_unexplained_test_changes_are_rejected`、`high_risk_results_need_acceptance_mapping_and_independent_verification`、`audit_lines_roll_over_and_never_grow_without_bound`；`subagents.rs`: `worker_results_must_carry_test_evidence_and_are_audited`；JS: `scenarioIntegrityChecks`（`extension_headless_roundtrip`） | 通过 |
 | 角色工具权限：项目总管无 `edit`/`write` | `copie-subagents.test.mjs` `scenarioProjectTools`（denied: edit/write/ask_user/project_dispatch/...） | 通过 |
 | verify/review 只读 | `scenarioWorkerTools`（verify/review/research 无 edit/write，verify/review 保留 bash 做测试/diff） | 通过 |
@@ -42,7 +42,7 @@
 | 数据持久化：消息/pending | `subagents.rs`: `pending_reports_survive_store_restart`、`swarm_board_persists_worker_posts_and_status_outputs_it`；`messages.rs`: `audit_lines_roll_over_and_never_grow_without_bound`（消息投递策略为纯内存 + pending/审计落盘） | 通过 |
 | 数据持久化：授权 | `grants.rs`: `grants_survive_a_restart_and_requests_are_queued` | 通过 |
 | 数据持久化：记忆 | `memory.rs`: `memory_survives_a_restart`（整合新增：写 → 重新 `MemoryStore::new` → 搜索读回）、`entry_validation_update_forget_and_topics`、`archive_and_summary_hooks_write_to_own_scope` | 通过 |
-| UI/配置：侧栏 Personal 置顶、项目组、配色/pill、目录切换、设置开关 | `cargo test -p jcode-desktop-ui --lib -- personal sidebar_swarm sidebar_projects settings_modal_keeps_every_existing_setting_reachable`：35 passed；`-- startup`：31 passed；`cargo test -p jcode-desktop-ui-core`：97 passed / 1 ignored（含 `agent_settings_round_trip_through_the_config_file`、`agent_limits_clamp_when_loaded_or_saved`） | 通过 |
+| UI/配置：侧栏 Personal 置顶、项目组、配色/pill、目录切换、设置开关 | `cargo test -p copie-desktop-ui --lib -- personal sidebar_swarm sidebar_projects settings_modal_keeps_every_existing_setting_reachable`：35 passed；`-- startup`：31 passed；`cargo test -p copie-desktop-ui-core`：97 passed / 1 ignored（含 `agent_settings_round_trip_through_the_config_file`、`agent_limits_clamp_when_loaded_or_saved`） | 通过 |
 | harness ↔ UI 契约接线 | `harness.rs` `Command::RelocatePersonal`/`Update::PersonalRelocated` ↔ `workspace.rs:2591` 分支 ↔ `workspace_personal.rs`；`SessionInfo` 4 字段 ↔ `sessions.rs`/`sidebar_personal.rs`；`mod.rs` 注册 `mod memory/prompts/grants/projects/questions/messages`；`handle_rpc` 接 `memory_*`/`memory_topics`/`memory_archive`/`memory_summary`/`prompt_dynamic`/`project_*`/`ask_user`/`question_answer`/`request_cross_project_access`/`cross_project_*`/`personal_relocate` | 通过 |
 
 ## 4. 整合修补（最小改动，修在源头）
@@ -61,21 +61,21 @@
 
 ## 5. 测试命令与结果
 
-- `cargo test -p jcode-desktop-harness`：**230 passed / 0 failed / 7 ignored**（含新增 2 例；JS headless roundtrip 10 场景全过）。
-- `cargo test -p jcode-desktop-ui-core`：**97 passed / 0 failed / 1 ignored**。
-- `cargo test -p jcode-desktop-ui --lib -- personal sidebar_swarm sidebar_projects settings_modal_keeps_every_existing_setting_reachable`：**35 passed / 0 failed / 1 ignored**。
-- `cargo test -p jcode-desktop-ui --lib -- startup`：**31 passed / 0 failed**。
+- `cargo test -p copie-desktop-harness`：**230 passed / 0 failed / 7 ignored**（含新增 2 例；JS headless roundtrip 10 场景全过）。
+- `cargo test -p copie-desktop-ui-core`：**97 passed / 0 failed / 1 ignored**。
+- `cargo test -p copie-desktop-ui --lib -- personal sidebar_swarm sidebar_projects settings_modal_keeps_every_existing_setting_reachable`：**35 passed / 0 failed / 1 ignored**。
+- `cargo test -p copie-desktop-ui --lib -- startup`：**31 passed / 0 failed**。
 - `cargo test --workspace --no-fail-fast`（提交前一次）：`EXIT=101`，失败均为已知预先存在/并行 flake：
   - `copie` bin：`diagnostics::tests::log_path_uses_the_platform_state_dir`、`host::resources::tests::saved_setting_drives_the_next_terminal`、`host::reload::tests::staging_is_beside_source_and_sweeps_only_dead_owners`（3 例，已知）。
-  - `jcode-desktop-ui --lib`：1508 passed / 2 failed：`panel::tail_glide::tests::tool_cards_and_text_after_them_glide_instead_of_jumping`、`workspace::sidebar_projects::tests::focus_marks_only_the_focused_row_and_its_project_header`；单跑 2 例均通过（并行文本度量 flake，已知）。
-  - `jcode-desktop-ui --test build_version`：11 failed（fixture 无 git 身份，已知）。
+  - `copie-desktop-ui --lib`：1508 passed / 2 failed：`panel::tail_glide::tests::tool_cards_and_text_after_them_glide_instead_of_jumping`、`workspace::sidebar_projects::tests::focus_marks_only_the_focused_row_and_its_project_header`；单跑 2 例均通过（并行文本度量 flake，已知）。
+  - `copie-desktop-ui --test build_version`：11 failed（fixture 无 git 身份，已知）。
   - 其余包全绿：harness 229（当时未加 `memory_survives_a_restart`，加后单包 230）、model 206、ui-core 97、accounts-ui 10、api 17、i18n 6、motion 7、sys 2、updater 18、voice 12。
   - 已知的 `prompt_media` 2 例（C 盘满 StorageFull）本次未复现（通过）。
 
 ## 6. 未做项与残余风险
 
 - **i18n 中文 pill 文案缺失**：`Personal`/`Project Lead`/`Agent created`/`Dev`/`Verify`/`Research`/`Review`/`Docs`/`General`
-  等走 `tr` 但无 `zh_hans` 翻译，中文界面回退英文（`jcode-desktop-i18n` 不在本次 owner 范围）。
+  等走 `tr` 但无 `zh_hans` 翻译，中文界面回退英文（`copie-desktop-i18n` 不在本次 owner 范围）。
 - **面板头部目录入口未做**：切换目录入口仅侧栏 Personal 行 hover 的文件夹按钮（复用应用内选择器）；
   `panel.rs` 不在 C owner 列表。
 - **选择器「该目录是项目 X 的根目录」提示未做**：UI 无项目注册表下发（需 A 在 catalog/事件透出项目根列表）。

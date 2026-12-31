@@ -13,9 +13,9 @@ Desktop has two independent login surfaces: the optional Jcode account welcome s
 
 | Requirement | Evidence | Result |
 | --- | --- | --- |
-| Native provider entry, navigation, masking, draft preservation | `cargo test -p jcode-desktop-ui login --lib`, 27 tests | Passed |
+| Native provider entry, navigation, masking, draft preservation | `cargo test -p copie-desktop-ui login --lib`, 27 tests | Passed |
 | Browser callback, pasted code, and automatic device completion | `panel_login_flow_tests.rs` uses the real controller and SDK, isolated CLI fixture subprocesses, and an actual loopback HTTP redirect | Passed. No real provider token exchange |
-| Account approval, pending, denial, expiry, 429 slowdown, transient failure, cancellation | `cargo test -p jcode-desktop-ui account_sign_in::tests --lib`, 13 tests including production HTTP/Tokio handling against a loopback server | Passed. Browser opening and credential writes disabled in these UI tests |
+| Account approval, pending, denial, expiry, 429 slowdown, transient failure, cancellation | `cargo test -p copie-desktop-ui account_sign_in::tests --lib`, 13 tests including production HTTP/Tokio handling against a loopback server | Passed. Browser opening and credential writes disabled in these UI tests |
 | Account persistence and production service contract | Shared Jcode `account_login` tests use an isolated credential home for save, permissions and reload. Live start/pending check uses the deployed API | Passed. No email sent or live approval granted |
 | SDK callback security and compatibility | Shared `jcode-sdk` suite and opt-in installed CLI Claude/OpenAI begin/cancel | Passed. Includes invalid callbacks, occupied ports, cancellation, manual completion, and bounds |
 | Native provider mouse/keyboard and clipboard | `OMP_THREAD_LIMIT=1 python3 scripts/screenshot.py target/login-acceptance-final.png --transcript empty --login-interact` | Passed on private Xvfb |

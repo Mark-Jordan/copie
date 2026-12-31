@@ -8,9 +8,9 @@
 -gpui_platform = { git = "https://github.com/1jehuang/gpui", rev = "2257af1a5628de64ff3ce385139aeb23e330bf74" }
 +gpui = { path = "../present-engine/crates/gpui", features = ["profiler", "test-api"] }
 +gpui_platform = { path = "../present-engine/crates/gpui_platform" }
- jcode-desktop-accounts-ui = { path = "crates/jcode-desktop-accounts-ui" }
- jcode-desktop-api = { path = "crates/jcode-desktop-api" }
- jcode-desktop-harness = { path = "crates/jcode-desktop-harness" }
+ copie-desktop-accounts-ui = { path = "crates/copie-desktop-accounts-ui" }
+ copie-desktop-api = { path = "crates/copie-desktop-api" }
+ copie-desktop-harness = { path = "crates/copie-desktop-harness" }
 @@ -35,7 +35,7 @@
 
  [patch.crates-io]
@@ -230,8 +230,8 @@
 
  [[package]]
  name = "zune-core"
---- a/crates/jcode-desktop-ui/src/live_profile.rs
-+++ b/crates/jcode-desktop-ui/src/live_profile.rs
+--- a/crates/copie-desktop-ui/src/live_profile.rs
++++ b/crates/copie-desktop-ui/src/live_profile.rs
 @@ -49,6 +49,22 @@
      }
      let request: Request = serde_json::from_slice(&fs::read(path).ok()?).ok()?;

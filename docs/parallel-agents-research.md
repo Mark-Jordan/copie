@@ -126,7 +126,7 @@
 | 5 分钟并行提醒 | `agent/interrupts.rs:18`（`SwarmNudge`） |
 | worktree 原语 | `crates/jcode-sdk/src/worktrees.rs` |
 | `/merge` 规程 | `crates/jcode-tui/src/tui/app/commands.rs:1979` |
-| 桌面 worktree 视图 | `pi-gui/docs/worktrees.md`、`pi-gui/crates/jcode-desktop-ui/src/sidebar_worktrees.rs` |
+| 桌面 worktree 视图 | `pi-gui/docs/worktrees.md`、`pi-gui/crates/copie-desktop-ui/src/sidebar_worktrees.rs` |
 
 ---
 
@@ -157,7 +157,7 @@
 
 ### 2.3 copie 的既有可用接缝（实现时会用到）
 
-- pi 扩展：`crates/jcode-desktop-harness/assets/copie-subagents.js`（随二进制嵌入，`subagents.rs:21 EXTENSION_SOURCE`，`ensure_extensions()` 写到 `state_dir/extensions/`，`base_options()` 通过 `--extension` 传给每个 pi 进程）。可监听：
+- pi 扩展：`crates/copie-desktop-harness/assets/copie-subagents.js`（随二进制嵌入，`subagents.rs:21 EXTENSION_SOURCE`，`ensure_extensions()` 写到 `state_dir/extensions/`，`base_options()` 通过 `--extension` 传给每个 pi 进程）。可监听：
   - `session_start` / `session_shutdown`（注册/注销活跃会话）
   - `before_agent_start`（动态改 `systemPromptOptions.sections`，pi 会做 section 级 diff 补丁，缓存友好；也可返回 `message`）
   - `tool_call`（**可 block、可改 `event.input`**，在工具执行前）
@@ -185,7 +185,7 @@
 
 #### 1a. 项目级会话注册表（Rust，Bridge 进程内）
 
-新增模块 `crates/jcode-desktop-harness/src/pi_backend/coordination.rs`（纯逻辑，无 GPUI，便于单测）：
+新增模块 `crates/copie-desktop-harness/src/pi_backend/coordination.rs`（纯逻辑，无 GPUI，便于单测）：
 
 ```rust
 struct ProjectSessions {
@@ -270,19 +270,19 @@ struct FileTouches {
 
 | 文件 | 改动 |
 |---|---|
-| `crates/jcode-desktop-harness/src/pi_backend/coordination.rs`（新增） | `ProjectSessions`、`FileTouches`、`latest_peer_touches`、通知合并与格式化、TTL 清理；纯 Rust 单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/mod.rs` | `BridgeContext` 持有 `coordination`；`spawn_create`/`start_resume`/`spawn_child` 注册与注销；`session_worker` 结束时清理；`handle_event` 若走 Rust 侧上报则接在这里 |
-| `crates/jcode-desktop-harness/src/pi_backend/subagents.rs` | `handle_rpc` 增加 `file_check`、`file_touch`、`session_peers` 方法；`AgentsConfig` 加 `coordination` 开关；`base_options` 传 `COPIE_COORDINATION=1`（或复用 config 接口） |
-| `crates/jcode-desktop-harness/assets/copie-subagents.js` | `tool_call`/`tool_result` 上报；`before_agent_start` 注入并行会话段；`session_start`/`session_shutdown` 注册注销；`subagent`/`swarm` 工具描述加并行协作 guideline |
+| `crates/copie-desktop-harness/src/pi_backend/coordination.rs`（新增） | `ProjectSessions`、`FileTouches`、`latest_peer_touches`、通知合并与格式化、TTL 清理；纯 Rust 单测 |
+| `crates/copie-desktop-harness/src/pi_backend/mod.rs` | `BridgeContext` 持有 `coordination`；`spawn_create`/`start_resume`/`spawn_child` 注册与注销；`session_worker` 结束时清理；`handle_event` 若走 Rust 侧上报则接在这里 |
+| `crates/copie-desktop-harness/src/pi_backend/subagents.rs` | `handle_rpc` 增加 `file_check`、`file_touch`、`session_peers` 方法；`AgentsConfig` 加 `coordination` 开关；`base_options` 传 `COPIE_COORDINATION=1`（或复用 config 接口） |
+| `crates/copie-desktop-harness/assets/copie-subagents.js` | `tool_call`/`tool_result` 上报；`before_agent_start` 注入并行会话段；`session_start`/`session_shutdown` 注册注销；`subagent`/`swarm` 工具描述加并行协作 guideline |
 | 文档 | `docs/parallel-agents.md`（用户可见行为说明），`CHANGELOG.md` 一条（可见行为变化，需按 AGENTS.md 加截图 fixture 或用文字说明为何无原生对照） |
 
 #### 1g. 验证方式
 
-- **纯逻辑单测**（`cargo test -p jcode-desktop-harness coordination`）：peer 过滤（同项目、排除自己、只算修改）、TTL 过期、`clear_session`、通知合并折叠、行范围 overlap 判定、路径规范化（Windows 大小写/分隔符）。
+- **纯逻辑单测**（`cargo test -p copie-desktop-harness coordination`）：peer 过滤（同项目、排除自己、只算修改）、TTL 过期、`clear_session`、通知合并折叠、行范围 overlap 判定、路径规范化（Windows 大小写/分隔符）。
 - **控制通道单测**：`handle_rpc` 的 `file_check`/`file_touch` 走现有 `subagent_test_context` 模式（参考 `subagents.rs` 测试区，token 鉴权、跨会话隔离）。
 - **pi 扩展集成测试**：仿 `pi_backend/e2e_tests.rs` 的 `live_*`（`#[ignore]`）写一条：两个同 cwd 会话，A 改文件，B 的下一回合收到通知（用假 provider 或 `live_swarm_roundtrip` 风格的真实 pi）；至少要有不依赖真实模型的 extension 单测（直接调用 JS 导出的纯函数需拆出可测逻辑，或靠 Rust 侧测试覆盖决策逻辑）。
 - **手工/离线**：`python3 scripts/screenshot.py target/ui-review.png` 若 UI 有新增显示再补 fixture；阶段 1 若只在 transcript 里出现一条 custom message，确认渲染不炸即可。
-- 跑 `justrust test -p jcode-desktop-harness`（不重编 130k 行的 UI crate）。
+- 跑 `justrust test -p copie-desktop-harness`（不重编 130k 行的 UI crate）。
 
 #### 1h. 阶段 1 风险
 
@@ -308,7 +308,7 @@ struct FileTouches {
   - 同项目不同 checkout 的会话不算文件冲突（按 worktree 根而不是 git common dir 分桶，或把 worktree 根也当独立项目键）；
   - 合并流程照 jcode `/merge` 的保守规程：只在干净工作树合并、目标分支被别的 worktree 占用就停、冲突即停、不自动 stash/commit/push；
   - worktree 的创建/删除仍交给用户或显式操作，不自动清理。
-- 验证：`cargo test -p jcode-desktop-harness`（spawn 参数、cwd 解析）、UI 侧 `sidebar_worktrees` 已有测试、worktree 内跑一次双 worker 手工验收。
+- 验证：`cargo test -p copie-desktop-harness`（spawn 参数、cwd 解析）、UI 侧 `sidebar_worktrees` 已有测试、worktree 内跑一次双 worker 手工验收。
 
 ---
 

@@ -29,8 +29,8 @@ the advertised shortcut. Learn remains available after completion as a reference
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui tutorial -- --test-threads=1
-cargo test -p jcode-desktop-ui onboarding -- --nocapture --test-threads=1
+cargo test -p copie-desktop-ui tutorial -- --test-threads=1
+cargo test -p copie-desktop-ui onboarding -- --nocapture --test-threads=1
 python3 scripts/screenshot.py target/learn-stage1.png --learn-stage 1
 python3 scripts/screenshot.py target/learn-stage2.png --no-build --learn-stage 2
 python3 scripts/screenshot.py target/learn-small.png --no-build --learn-stage 1 --size 640x480
@@ -72,6 +72,6 @@ tutorial outside that rectangle. This measures the requested reduction in
 default chrome, rather than relying on a visual preference judgment.
 
 To collect the current measurements:
-`cargo test -p jcode-desktop-ui tutorial_minimalism_measurement -- --nocapture --test-threads=1`.
+`cargo test -p copie-desktop-ui tutorial_minimalism_measurement -- --nocapture --test-threads=1`.
 For a baseline comparison, copy this version-independent test file into an
 archived revision and register it as a test module under `workspace.rs`.

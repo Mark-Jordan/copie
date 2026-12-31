@@ -13,9 +13,9 @@
 ## Checks
 
 ```sh
-cargo test -p jcode-desktop-ui navigation -- --test-threads=1
-cargo test -p jcode-desktop-ui folder_picker_dismissal -- --test-threads=1
-cargo test -p jcode-desktop-ui -- --test-threads=1 --skip gmail
+cargo test -p copie-desktop-ui navigation -- --test-threads=1
+cargo test -p copie-desktop-ui folder_picker_dismissal -- --test-threads=1
+cargo test -p copie-desktop-ui -- --test-threads=1 --skip gmail
 python3 -m unittest discover -s scripts -p 'test_accept_navigation.py'
 cargo build --workspace
 python3 scripts/accept-navigation.py target/focus-final-0635 --reloads 1

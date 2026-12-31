@@ -57,7 +57,7 @@ acceptance smoke checks, not additional paired speedup estimates. Evidence:
 
 ```sh
 justrust test --workspace
-justrust build --release -p jcode-desktop -p jcode-desktop-ui
+justrust build --release -p jcode-desktop -p copie-desktop-ui
 python3 -m unittest discover -s scripts -p test_profile_startup.py -v
 python3 scripts/profile-startup.py target/startup-measure --samples 8 --trace-startup
 python3 scripts/profile-startup.py target/startup-gpu --samples 8 --single-panel \

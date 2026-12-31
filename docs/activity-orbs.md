@@ -60,8 +60,8 @@ its own compositing order rather than merging overlapping contours.
 ## Validation
 
 ```sh
-cargo test -p jcode-desktop-ui --lib panel::activity -- --nocapture
-cargo test -p jcode-desktop-ui --lib sidebar_mark_persists
+cargo test -p copie-desktop-ui --lib panel::activity -- --nocapture
+cargo test -p copie-desktop-ui --lib sidebar_mark_persists
 cargo build -p jcode-desktop
 python3 scripts/verify-activity-orb.py target/activity-orb-review
 python3 scripts/screenshot.py target/activity-orb.png --no-build --transcript orb-thinking

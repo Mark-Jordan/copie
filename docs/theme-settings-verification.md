@@ -32,11 +32,11 @@ fixture, not a cross-platform automation API.
 
 ## Test and delivery evidence
 
-- `cargo test -p jcode-desktop-ui --lib tab_ -- --test-threads=1`: **6 passed**,
+- `cargo test -p copie-desktop-ui --lib tab_ -- --test-threads=1`: **6 passed**,
   including the Theme and Settings interaction tests.
-- `cargo test -p jcode-desktop-ui --lib unfinished_work -- --test-threads=1`:
+- `cargo test -p copie-desktop-ui --lib unfinished_work -- --test-threads=1`:
   **1 passed** for opening the chat from its todos card.
-- `cargo test -p jcode-desktop-ui --lib persisting_theme -- --test-threads=1`:
+- `cargo test -p copie-desktop-ui --lib persisting_theme -- --test-threads=1`:
   **1 passed**, preserving unrelated shared settings and comments.
 - Production build and `python3 scripts/screenshot.py target/ui-review.png`
   succeeded. Native acceptance above subsequently ran against the desktop

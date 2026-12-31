@@ -40,9 +40,9 @@ creation was measured separately and is not included in that comparison.
 
 ```sh
 python3 -m unittest discover -s scripts -p test_profile_panel_spawn.py -v
-cargo test -p jcode-desktop-ui --lib spawn_profile -- --test-threads=1
-cargo test -p jcode-desktop-ui --lib pending_tests -- --test-threads=1
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-ui --lib spawn_profile -- --test-threads=1
+cargo test -p copie-desktop-ui --lib pending_tests -- --test-threads=1
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/profile-panel-spawn.py target/panel-spawn-normal --samples 8
 python3 scripts/profile-panel-spawn.py target/panel-spawn-delayed \
   --samples 4 --create-delay 1.5 --verify-early-input

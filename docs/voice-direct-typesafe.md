@@ -45,7 +45,7 @@ from 65,912 bytes to 26,530 bytes in the conservatively escaped request envelope
 ## Live acceptance
 
 ```sh
-cargo test -p jcode-desktop-ui live_voice_transcript_to_jev_to_panel \
+cargo test -p copie-desktop-ui live_voice_transcript_to_jev_to_panel \
   -- --ignored --nocapture --test-threads=1
 ```
 

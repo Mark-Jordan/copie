@@ -31,9 +31,9 @@ DEFAULT_LOG = ROOT / "target" / "build-timings.jsonl"
 # name -> file to touch (None = no-op build)
 SCENARIOS: dict[str, str | None] = {
     "noop": None,
-    "ui-leaf": "crates/jcode-desktop-ui/src/sidebar_selection.rs",
-    "ui-workspace": "crates/jcode-desktop-ui/src/workspace.rs",
-    "api": "crates/jcode-desktop-api/src/lib.rs",
+    "ui-leaf": "crates/copie-desktop-ui/src/sidebar_selection.rs",
+    "ui-workspace": "crates/copie-desktop-ui/src/workspace.rs",
+    "api": "crates/copie-desktop-api/src/lib.rs",
     "host": "src/main.rs",
 }
 DEFAULT_SCENARIOS = ["noop", "ui-leaf", "ui-workspace", "host"]
@@ -48,7 +48,7 @@ def git(*args: str) -> str:
 
 def cargo_cmd(release: bool) -> list[str]:
     # Mirrors rebuild_ui() in src/main.rs.
-    cmd = [os.environ.get("CARGO", "cargo"), "build", "-p", "jcode-desktop", "-p", "jcode-desktop-ui"]
+    cmd = [os.environ.get("CARGO", "cargo"), "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"]
     if release:
         cmd.append("--release")
     return cmd

@@ -33,7 +33,7 @@ HTTP 402 means the selected provider's credits or account spending limit are exh
 
 ## Verification
 
-`cargo test -p jcode-desktop-ui --lib voice` covers routing evidence, draft preservation, cancellation/stale results, navigation, full-20-candidate card bounds, expansion/dismissal, and composer stability. Shared classifier and transport tests live in `/home/jeremy/jcode/crates/jcode-base/src/voice_intent.rs` and `jev.rs`, including real local HTTP mocks that exercise the 24/3 split and failures in a later batch. Opt-in live Jev tests require working provider access.
+`cargo test -p copie-desktop-ui --lib voice` covers routing evidence, draft preservation, cancellation/stale results, navigation, full-20-candidate card bounds, expansion/dismissal, and composer stability. Shared classifier and transport tests live in `/home/jeremy/jcode/crates/jcode-base/src/voice_intent.rs` and `jev.rs`, including real local HTTP mocks that exercise the 24/3 split and failures in a later batch. Opt-in live Jev tests require working provider access.
 
 Offline screenshots:
 

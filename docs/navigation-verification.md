@@ -24,10 +24,10 @@ empty strips have neither a stale focused panel nor a focus pin.
 ```sh
 # Bound keys, all Linux left/right aliases, boundaries, reversals, previous
 # focus, vertical movement, keyboard ownership and structured state.
-cargo test -p jcode-desktop-ui navigation_keys_move_once_after_rebinding
+cargo test -p copie-desktop-ui navigation_keys_move_once_after_rebinding
 
 # Actual rendered map rectangles/pin, clicking, reordering and empty strips.
-cargo test -p jcode-desktop-ui navigation_map_tests
+cargo test -p copie-desktop-ui navigation_map_tests
 
 # Confirm the native checker rejects wrong focus, order, memory and map flags.
 python3 -m unittest discover -s scripts -p 'test_accept_navigation.py'

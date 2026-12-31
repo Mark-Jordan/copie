@@ -7,8 +7,8 @@ real GPUI application on an isolated X11 display and read only its clipboard.
 ## Reproduce
 
 ```sh
-cargo test -p jcode-desktop-ui --lib html_preview
-cargo test -p jcode-desktop-ui --lib markdown::tests
+cargo test -p copie-desktop-ui --lib html_preview
+cargo test -p copie-desktop-ui --lib markdown::tests
 python3 scripts/test_html_preview.py
 python3 scripts/screenshot.py target/html-preview-traced-acceptance.png --transcript html --html-interact
 ```

@@ -23,7 +23,7 @@ prompt-age colors. Tint strength is interpolated during theme transitions.
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui --lib theme -- --test-threads=1`: 25 passed.
+- `cargo test -p copie-desktop-ui --lib theme -- --test-threads=1`: 25 passed.
 - `python3 -m unittest discover -s scripts -p test_screenshot.py`: 11 passed.
 - Real-app isolated rendering: `target/light-neutral-redesign.png`, reviewed.
 - Legacy saved ID rendering: `target/light-neutral-legacy-selection.png`.

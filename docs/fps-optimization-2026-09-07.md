@@ -88,13 +88,13 @@ raw frame windows, navigation state, and screenshot. Raw captures remain local.
 ## Reproduce
 
 ```sh
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/profile-render.py target/fps-stale --scenario overview-after-resize --stale-hidden-animations --seconds 6
 python3 scripts/profile-render.py target/fps-fixed --scenario overview-after-resize --seconds 6
 python3 scripts/profile-render.py target/fps-scalar --scenario focus-switch --uncached-panels --scalar-inline
 python3 scripts/profile-render.py target/fps-bulk --scenario focus-switch --uncached-panels
-cargo test -p jcode-desktop-ui inline_prose_profile -- --ignored --nocapture --test-threads=1
-cargo test -p jcode-desktop-ui -- --test-threads=1
+cargo test -p copie-desktop-ui inline_prose_profile -- --ignored --nocapture --test-threads=1
+cargo test -p copie-desktop-ui -- --test-threads=1
 python3 -m unittest discover -s scripts -p 'test_profile_*.py'
 python3 scripts/screenshot.py target/ui-review.png
 ```

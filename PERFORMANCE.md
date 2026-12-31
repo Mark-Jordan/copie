@@ -14,7 +14,7 @@ one row, **not** a whole frame. At 6, 64 and 256 tabs respectively, old/new time
 were 117/19 ns, 2,752/111 ns and 40,148/480 ns per layout. To reproduce:
 
 ```
-justrust test --release -p jcode-desktop-ui --lib tab_exposure_profile -- --ignored --nocapture
+justrust test --release -p copie-desktop-ui --lib tab_exposure_profile -- --ignored --nocapture
 ```
 
 Sidebar gesture handlers share one immutable session order rather than copying
@@ -232,7 +232,7 @@ and `target/perf-opt/navigation-cache-review.png` was inspected after native
 navigation on private Xvfb: tables, highlighted code, math, prompts and three
 panel composers remained visible. The state-preserving Ctrl+R rebuild succeeded
 in 47.35 s, but host PID 963200 rejected the staged generation-6 plugin because
-its `jcode-desktop-api` shared-global identity differs. Activating it requires
+its `copie-desktop-api` shared-global identity differs. Activating it requires
 a coordinated host restart. No host was killed, and the running UI remains on
 its previous code.
 
@@ -295,7 +295,7 @@ sidebar and composer remain present.
 
 The release build succeeded. A state-preserving Ctrl+R reload was attempted,
 but the existing host rejected the new plugin because the shared-global
-identity of `jcode-desktop-api` differs from its loaded version. This requires
+identity of `copie-desktop-api` differs from its loaded version. This requires
 a coordinated Desktop restart, not a forced hot reload. The existing host,
 windows and sessions were left running, so no post-change live-host speedup
 is claimed.
@@ -464,7 +464,7 @@ conversation items, and delivers every animation frame rather than measuring
 only the first frame after a keypress:
 
 ```sh
-justrust test --release -p jcode-desktop-ui --lib navigation_frame_profile -- --ignored --nocapture
+justrust test --release -p copie-desktop-ui --lib navigation_frame_profile -- --ignored --nocapture
 ```
 
 On the warmed horizontal-pan workload, baseline p50/p95/max were
@@ -667,7 +667,7 @@ live compositor latency. The test excludes transcript workload and machine load
 can affect the timings. Run with:
 
 ```sh
-cargo test -p jcode-desktop-ui sidebar_hover_frame_profile -- --ignored --nocapture
+cargo test -p copie-desktop-ui sidebar_hover_frame_profile -- --ignored --nocapture
 ```
 
 Non-timing regressions additionally assert that a 500-session hover measures
@@ -740,7 +740,7 @@ at `opt-level = 0`, but builds a profile-selected list of runtime-hot
 dependencies (taffy layout, GPUI, text shaping, the Wayland/Calloop event loop,
 and the renderer) at `opt-level = 2`.
 The UI-independent animation registry and per-frame interpolation primitives live
-in `jcode-desktop-motion`, which is also built at `opt-level = 2`. The frequently
+in `copie-desktop-motion`, which is also built at `opt-level = 2`. The frequently
 edited GPUI composition remains in the unoptimized, dynamically reloadable UI
 crate, while the small UI adapter applies the current reduced-motion setting.
 GPUI, Calloop, Wayland dispatch, text shaping, and rendering dominate idle and
@@ -778,8 +778,8 @@ The opt-in `interaction_latency_profile` test drives the real key bindings throu
 Run it with:
 
 ```sh
-cargo test --release -p jcode-desktop-ui interaction_latency_profile -- --ignored --nocapture
-cargo test --release -p jcode-desktop-ui loaded_animation_first_frame_profile -- --ignored --nocapture
+cargo test --release -p copie-desktop-ui interaction_latency_profile -- --ignored --nocapture
+cargo test --release -p copie-desktop-ui loaded_animation_first_frame_profile -- --ignored --nocapture
 ```
 
 These measurements include key parsing, action dispatch, workspace mutation, focus updates, learning-model updates, and learning-state persistence. They exclude the physical keyboard, compositor, GPU presentation, and the subsequent animation frames. Policy-driven visual settling is listed separately.
@@ -896,7 +896,7 @@ in `rebuild_ui`) and a host restart, so it has not been adopted yet.
 
 ### Dev profile breakdown, 2026-10-05
 
-A one-function body edit in `jcode-desktop-ui` (dev, incremental, warm) takes
+A one-function body edit in `copie-desktop-ui` (dev, incremental, warm) takes
 about 4.3s in rustc (`-Ztime-passes`): 1.2s generating crate metadata, 0.5s
 monomorphization collection, 0.4s macro expansion, 0.45s linking the cdylib,
 0.4s saving the incremental cache, 0.3s name resolution, and only 0.1-0.8s in
@@ -908,7 +908,7 @@ host binary (2s) unless `--lib` is passed.
 
 ### Unit test run time, 2026-10-05
 
-`cargo test -p jcode-desktop-ui --lib` takes about 20s wall but 200s of CPU,
+`cargo test -p copie-desktop-ui --lib` takes about 20s wall but 200s of CPU,
 and only 79s run one test at a time. The parallel run is contention-bound
 inside one process. `cargo nextest run` gives each test its own process and
 finishes in 12-15s. Configuration lives in `.config/nextest.toml`.
@@ -955,7 +955,7 @@ more than the ~1s it saves, so it is not enabled either.
 
 ### Crate split plan, 2026-10-05
 
-`jcode-desktop-ui` is 183 non-test modules and ~122k lines. A static scan of
+`copie-desktop-ui` is 183 non-test modules and ~122k lines. A static scan of
 `crate::`/`super::` references shows ~45k lines in modules that never reach
 `workspace` or `panel`. Those are the split candidates. The expected gain is
 in the UI crate's fixed per-rebuild work (crate metadata 1.2s, monomorphization
@@ -976,12 +976,12 @@ edits. Modules: `diff_model` (with its `diff_tool_result` child), `diff`,
 Moving the slice changes callers' import paths and turns `pub(crate)` items
 used by the UI crate into `pub`. Its tests also need two adjustments, found by
 compiling them in the probe: `include_bytes!`/`include_str!` fixtures under
-`assets/previews/` use paths relative to `crates/jcode-desktop-ui/src`, and
+`assets/previews/` use paths relative to `crates/copie-desktop-ui/src`, and
 `performance` tests need the `hdrhistogram` dev-dependency. A second slice
 would add `theme`, `config`, `markdown`, `text_selection`, and `harness` once
 their mutual references are cut.
 
 Constraints: the UI crate is the hot-reloaded cdylib, so moved code is linked
 into it statically and keeps one GPUI instance. Moved types must stay out of
-the host/plugin ABI (`jcode-desktop-api`). Do the move while no other session
+the host/plugin ABI (`copie-desktop-api`). Do the move while no other session
 has large uncommitted edits in the UI crate, since every moved file conflicts.

@@ -65,7 +65,7 @@ allocation ownership.
 ## Repeatable actual-cdylib check
 
 ```sh
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/reload_lifecycle_probe.py target/reload-lifecycle-check
 python3 scripts/reload_lifecycle_probe.py target/reload-lifecycle-history-check --history --seconds 3
 ```

@@ -20,7 +20,7 @@ Images with unsupported or unavailable previews remain listed with a fallback.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui image_pane
+cargo test -p copie-desktop-ui image_pane
 python3 scripts/screenshot.py target/session-images.png --transcript image --image-pane-interact
 ```
 

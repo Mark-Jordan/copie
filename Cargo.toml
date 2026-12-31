@@ -1,17 +1,17 @@
 [workspace]
 members = [
     ".",
-    "crates/jcode-desktop-accounts-ui",
-    "crates/jcode-desktop-api",
-    "crates/jcode-desktop-harness",
-    "crates/jcode-desktop-i18n",
-    "crates/jcode-desktop-model",
-    "crates/jcode-desktop-motion",
-    "crates/jcode-desktop-sys",
-    "crates/jcode-desktop-ui",
-    "crates/jcode-desktop-ui-core",
-    "crates/jcode-desktop-updater",
-    "crates/jcode-desktop-voice",
+    "crates/copie-desktop-accounts-ui",
+    "crates/copie-desktop-api",
+    "crates/copie-desktop-harness",
+    "crates/copie-desktop-i18n",
+    "crates/copie-desktop-model",
+    "crates/copie-desktop-motion",
+    "crates/copie-desktop-sys",
+    "crates/copie-desktop-ui",
+    "crates/copie-desktop-ui-core",
+    "crates/copie-desktop-updater",
+    "crates/copie-desktop-voice",
 ]
 resolver = "2"
 
@@ -32,16 +32,16 @@ undocumented_unsafe_blocks = "deny"
 # and native pinch pan. Runtime crates stay on this one revision.
 gpui = { git = "https://github.com/Mark-Jordan/gpui", rev = "0851ec8cc2fcc494f20382cba54543d01d6fa6de", features = ["profiler", "test-api"] }
 gpui_platform = { git = "https://github.com/Mark-Jordan/gpui", rev = "0851ec8cc2fcc494f20382cba54543d01d6fa6de" }
-jcode-desktop-accounts-ui = { path = "crates/jcode-desktop-accounts-ui" }
-jcode-desktop-api = { path = "crates/jcode-desktop-api" }
-jcode-desktop-harness = { path = "crates/jcode-desktop-harness" }
-jcode-desktop-i18n = { path = "crates/jcode-desktop-i18n" }
-jcode-desktop-model = { path = "crates/jcode-desktop-model" }
-jcode-desktop-motion = { path = "crates/jcode-desktop-motion" }
-jcode-desktop-sys = { path = "crates/jcode-desktop-sys" }
-jcode-desktop-ui-core = { path = "crates/jcode-desktop-ui-core" }
-jcode-desktop-updater = { path = "crates/jcode-desktop-updater" }
-jcode-desktop-voice = { path = "crates/jcode-desktop-voice" }
+copie-desktop-accounts-ui = { path = "crates/copie-desktop-accounts-ui" }
+copie-desktop-api = { path = "crates/copie-desktop-api" }
+copie-desktop-harness = { path = "crates/copie-desktop-harness" }
+copie-desktop-i18n = { path = "crates/copie-desktop-i18n" }
+copie-desktop-model = { path = "crates/copie-desktop-model" }
+copie-desktop-motion = { path = "crates/copie-desktop-motion" }
+copie-desktop-sys = { path = "crates/copie-desktop-sys" }
+copie-desktop-ui-core = { path = "crates/copie-desktop-ui-core" }
+copie-desktop-updater = { path = "crates/copie-desktop-updater" }
+copie-desktop-voice = { path = "crates/copie-desktop-voice" }
 
 [patch.crates-io]
 # Keep shared components and thinking orbs on the host and UI's GPUI instance.
@@ -55,18 +55,18 @@ description = "copie: a spatial desktop UI for the pi coding agent"
 license.workspace = true
 
 [dependencies]
-jcode-desktop-sys.workspace = true
+copie-desktop-sys.workspace = true
 anyhow = "1"
-jcode-desktop-harness.workspace = true
-jcode-desktop-model.workspace = true
+copie-desktop-harness.workspace = true
+copie-desktop-model.workspace = true
 log = "0.4"
 gpui.workspace = true
 # `font-kit` selects the real platform text system. Without it, gpui_macos
 # builds `NoopTextSystem`, so the window paints every shape but no glyphs.
 # Linux enabled the feature already, which is why only macOS lost its text.
 gpui_platform = { workspace = true, features = ["font-kit"] }
-jcode-desktop-api.workspace = true
-jcode-desktop-ui = { path = "crates/jcode-desktop-ui" }
+copie-desktop-api.workspace = true
+copie-desktop-ui = { path = "crates/copie-desktop-ui" }
 libloading = "0.8"
 libc = "0.2"
 portable-pty = "0.9"
@@ -96,7 +96,7 @@ embed-resource = "3.0.11"
 
 [dev-dependencies]
 # End-to-end shell tests drive the real Settings API and the real host spawn.
-jcode-desktop-ui-core.workspace = true
+copie-desktop-ui-core.workspace = true
 handterm-common = { git = "https://github.com/1jehuang/handterm", rev = "ead926b6f13a1f30d58836c4fd8fb325660bae96" }
 async-channel = "2"
 global-hotkey = "0.7"
@@ -148,7 +148,7 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.gpui_shared_string]
 opt-level = 2
-[profile.dev.package.jcode-desktop-motion]
+[profile.dev.package.copie-desktop-motion]
 opt-level = 2
 [profile.dev.package.sum_tree]
 opt-level = 2

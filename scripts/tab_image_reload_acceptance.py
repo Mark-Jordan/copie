@@ -68,7 +68,7 @@ def main():
             time.sleep(.5)
             assert wm.poll() is None, "Private window manager failed to start"
             binary = repo / "target/debug/jcode-desktop"
-            plugin = repo / "target/debug/libjcode_desktop_ui.so"
+            plugin = repo / "target/debug/libcopie_desktop_ui.so"
             app = subprocess.Popen([str(binary), "--hot-reload", str(plugin)],
                                    env=env, stdout=log, stderr=log)
             processes.append(app)

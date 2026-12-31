@@ -18,7 +18,7 @@ The inventory's test evidence records reviewed test source, not a passing test r
 
 ## Discovery and gate boundary
 
-The scanner visits sorted `crates/jcode-desktop-ui/src/**/*.rs` files. The default
+The scanner visits sorted `crates/copie-desktop-ui/src/**/*.rs` files. The default
 `named-ui-methods-v1` gate automatically discovers `toggle_*`, `open_*`, and
 `close_*` methods with mutable `self` and a `Context<...>` parameter. New methods
 cannot silently inherit a blanket approval. Non-UI service methods without a GPUI
@@ -94,7 +94,7 @@ sources and inventory, with no timestamps or machine-specific root paths.
    sys.path.insert(0, 'scripts')
    from motion_audit import evidence_hash
    print(evidence_hash(Path('.'), {
-       'path': 'crates/jcode-desktop-ui/src/transition.rs',
+       'path': 'crates/copie-desktop-ui/src/transition.rs',
        'symbol': 'retargeting_preserves_the_in_flight_value',
    }))
    PY

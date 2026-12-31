@@ -10,7 +10,7 @@ Interaction state belongs to the currently mounted image row. Ordinary rerenders
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui inline_image --lib` exercises hover-pinch, pointer anchoring, limits, fit, scroll routing, drag capture, click suppression, and image identity.
+- `cargo test -p copie-desktop-ui inline_image --lib` exercises hover-pinch, pointer anchoring, limits, fit, scroll routing, drag capture, click suppression, and image identity.
 - `python3 -m unittest discover -s scripts -p test_image_preview_acceptance.py` checks the native acceptance harness.
 - `python3 scripts/screenshot.py target/inline-image-review.png --transcript image --image-interact` builds the real app and runs native inline zoom, drag, fit and full-window viewer regression checks on a private Xvfb display. Use a new output filename for each run.
 

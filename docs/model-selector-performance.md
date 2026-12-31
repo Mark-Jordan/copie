@@ -66,8 +66,8 @@ small change also removed the unnecessary highlight-only follow-up frame.
 Run the retained profiler with:
 
 ```sh
-cargo test -p jcode-desktop-ui model_selector_frame_profile -- --ignored --nocapture
-cargo test -p jcode-desktop-ui grouped_rows_profile -- --ignored --nocapture
+cargo test -p copie-desktop-ui model_selector_frame_profile -- --ignored --nocapture
+cargo test -p copie-desktop-ui grouped_rows_profile -- --ignored --nocapture
 ```
 
 The grouping microbenchmark retains the old algorithm in test-only code and

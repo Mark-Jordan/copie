@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Enforce a ratcheting budget for `unsafe` outside the platform crate.
 
-Raw OS calls belong in `crates/jcode-desktop-sys`, behind
+Raw OS calls belong in `crates/copie-desktop-sys`, behind
 safe functions. Every other Rust file, test code included, is counted here.
 
 Policy:
 - Existing files may not increase their `unsafe` count.
-- New files outside jcode-desktop-sys may not introduce `unsafe`.
+- New files outside copie-desktop-sys may not introduce `unsafe`.
 - Total count may not increase.
 - `--update` refreshes the baseline after intentional cleanup.
 """
@@ -24,7 +24,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE_FILE = REPO_ROOT / "scripts" / "unsafe_budget.json"
 SCAN_ROOTS = (REPO_ROOT / "src", REPO_ROOT / "crates", REPO_ROOT / "tests", REPO_ROOT / "examples")
-EXEMPT_PREFIXES = ("crates/jcode-desktop-sys/",)
+EXEMPT_PREFIXES = ("crates/copie-desktop-sys/",)
 PATTERN = re.compile(r"\bunsafe\b")
 
 

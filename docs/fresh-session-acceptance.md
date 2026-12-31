@@ -79,7 +79,7 @@ not relaxed by that retry.
 Use fresh output names. The script refuses to overwrite an existing capture.
 
 ```sh
-CARGO_BUILD_JOBS=1 cargo test -p jcode-desktop-ui --lib -- --test-threads=1
+CARGO_BUILD_JOBS=1 cargo test -p copie-desktop-ui --lib -- --test-threads=1
 CARGO_BUILD_JOBS=1 cargo build -p jcode-desktop
 python3 scripts/screenshot.py target/transition-wide.png \
   --no-build --transcript empty --fresh-interact
@@ -98,8 +98,8 @@ The original live process exited, so its refused reload was not counted as succe
 A new real Desktop instance subsequently appeared. Sending the supported `R`
 reload command to its default instance socket activated **UI generation 2** in
 PID 2114668 without focusing or reopening a window. The activation log and the
-loaded `jcode-desktop-ui-0002.so` mapping were checked. Its SHA-256 matches the
-rebuilt `target/debug/libjcode_desktop_ui.so`:
+loaded `copie-desktop-ui-0002.so` mapping were checked. Its SHA-256 matches the
+rebuilt `target/debug/libcopie_desktop_ui.so`:
 `74cd62484778877e5b06d523e76a2edc44a754251fa3dfa30ebc1f58fb13b97b`.
 
 Final native acceptance artifacts use `target/desktop-transition-accepted-small*`

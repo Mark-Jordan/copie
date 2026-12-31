@@ -35,7 +35,7 @@ snippet. No file is read, changed, or opened as a side effect of rendering.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib diff -- --test-threads=1
+cargo test -p copie-desktop-ui --lib diff -- --test-threads=1
 python3 scripts/screenshot.py target/diff-rich-review.png --transcript diff-rich
 python3 scripts/accept-rich-diff.py target/diff-rich-acceptance.png
 ```

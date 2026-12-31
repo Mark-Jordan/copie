@@ -6,6 +6,7 @@
 
 - Model picker rows no longer say "Usage history unavailable" under every model on the pi backend. Usage metadata is now derived from the persisted pi session responses, counting each user turn once per serving route and refreshing the catalog after a turn settles, so used models show their tracked turns and last-used time and unused models say "No recorded usage yet".
 
+- Renamed the project-owned workspace crates, hot-reload plugin ABI symbol and macOS updater bridge from `jcode-desktop-*`/`jcode_*` to `copie-desktop-*`/`copie_*`; external `jcode` SDK crates, runtime protocol, paths and environment variables remain unchanged for compatibility.
 - Rebranded legacy Jcode strings in the desktop app: visible window, menu, account, update, diagnostics, bundled applet and packaging copy, terminal identity and internal thread/temp names now read copie. Runtime account and login payloads still identify the subscription as `jcode`; their displayed labels are normalized to copie at the desktop boundary. External service identifiers (jcode.sh URLs, Jcode CLI/companion paths, .jcode paths, JCODE_* environment variables, applet/plugin protocol names, updater archive protocol) stay unchanged for compatibility.
 
 - Startup no longer shows the top-right “Jcode Desktop is in beta testing” notification with its countdown; the workspace opens directly.

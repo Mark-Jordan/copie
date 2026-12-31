@@ -30,14 +30,14 @@ pub fn install() -> io::Result<PathBuf> {
     eprintln!("desktop diagnostics: {}", path.display());
     redirect_stderr(&path)?;
     install_logger();
-    for note in jcode_desktop_model::platform_dirs::take_state_migration_notes() {
+    for note in copie_desktop_model::platform_dirs::take_state_migration_notes() {
         eprintln!("{note}");
     }
     eprintln!(
         "{} copie started pid={} version={} os={} arch={}",
         timestamp(),
         std::process::id(),
-        jcode_desktop_ui::build_version(),
+        copie_desktop_ui::build_version(),
         std::env::consts::OS,
         std::env::consts::ARCH,
     );
@@ -49,7 +49,7 @@ pub fn install() -> io::Result<PathBuf> {
 /// override is set. Windows sets no `HOME`, which used to put this log under
 /// `%TEMP%\.local\state` (#5).
 fn log_path() -> PathBuf {
-    jcode_desktop_model::platform_dirs::state_dir()
+    copie_desktop_model::platform_dirs::state_dir()
         .unwrap_or_else(|| std::env::temp_dir().join("copie"))
         .join("copie.log")
 }
@@ -66,7 +66,7 @@ fn rotate_if_needed(path: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn redirect_stderr(path: &Path) -> io::Result<()> {
     let file = OpenOptions::new().create(true).append(true).open(path)?;
-    jcode_desktop_sys::redirect_stderr_to(&file)
+    copie_desktop_sys::redirect_stderr_to(&file)
 }
 
 #[cfg(windows)]
@@ -163,7 +163,7 @@ fn spawn_cpu_monitor() {
     std::thread::Builder::new()
         .name("copie-lag-monitor".into())
         .spawn(|| {
-            let Some(ticks_per_second) = jcode_desktop_sys::clock_ticks_per_second() else {
+            let Some(ticks_per_second) = copie_desktop_sys::clock_ticks_per_second() else {
                 return;
             };
             let ticks_per_second = ticks_per_second as f64;
@@ -284,7 +284,7 @@ impl MemorySample {
 
     #[cfg(target_os = "macos")]
     fn read() -> Option<Self> {
-        Self::from_macos_usage(jcode_desktop_sys::own_rusage_memory())
+        Self::from_macos_usage(copie_desktop_sys::own_rusage_memory())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]

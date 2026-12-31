@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 
-SOURCE = "crates/jcode-desktop-ui/src"
+SOURCE = "crates/copie-desktop-ui/src"
 INVENTORY = "docs/motion-inventory.json"
 
 

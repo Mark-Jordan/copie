@@ -26,14 +26,14 @@ The corrected native workflow passed sixteen image-frame checks. All eight submi
 ## Repeatable verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib image_cache::tests
-cargo test -p jcode-desktop-ui --lib panel::flicker
+cargo test -p copie-desktop-ui --lib image_cache::tests
+cargo test -p copie-desktop-ui --lib panel::flicker
 python3 -m unittest discover -s scripts -p test_screenshot.py
 python3 scripts/screenshot.py target/image-cache-review.png \
   --transcript image --image-cache-interact
 python3 scripts/screenshot.py target/image-cache-two-panels.png \
   --transcript image --panels 2 --image-cache-interact
-cargo test -p jcode-desktop-ui --lib render_callbacks_detect -- --nocapture
+cargo test -p copie-desktop-ui --lib render_callbacks_detect -- --nocapture
 python3 scripts/accept-mermaid.py --output-dir target/flicker-mermaid-reloads
 ```
 

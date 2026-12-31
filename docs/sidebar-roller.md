@@ -19,7 +19,7 @@ by this feature. Normal layout retains its horizontal navigation strip.
 ## Checks
 
 ```sh
-cargo test -p jcode-desktop-ui --lib sidebar_roller -- --include-ignored --test-threads=1
+cargo test -p copie-desktop-ui --lib sidebar_roller -- --include-ignored --test-threads=1
 python3 scripts/screenshot.py target/roller-review.png
 python3 scripts/accept-roller.py target/roller-native
 ```

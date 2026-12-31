@@ -23,11 +23,11 @@ on:
   push:
     branches: [main]
     paths:
-      - crates/jcode-desktop-updater/**
-      - crates/jcode-desktop-ui/src/updates.rs
-      - crates/jcode-desktop-ui/src/updates/**
-      - crates/jcode-desktop-ui/src/update_entry.rs
-      - crates/jcode-desktop-ui/src/workspace_restart.rs
+      - crates/copie-desktop-updater/**
+      - crates/copie-desktop-ui/src/updates.rs
+      - crates/copie-desktop-ui/src/updates/**
+      - crates/copie-desktop-ui/src/update_entry.rs
+      - crates/copie-desktop-ui/src/workspace_restart.rs
       - scripts/e2e-update.*
       - scripts/accept-linux-update.py
       - .github/workflows/update-matrix.yml
@@ -89,7 +89,7 @@ jobs:
             mesa-vulkan-drivers openbox xvfb xdotool imagemagick tesseract-ocr
       - name: Updater unit tests
         working-directory: jcode-desktop
-        run: cargo test -p jcode-desktop-updater
+        run: cargo test -p copie-desktop-updater
       - name: Build this commit as an old release
         working-directory: jcode-desktop
         env:
@@ -166,7 +166,7 @@ jobs:
           key: update-${{ matrix.target }}
       - name: Updater unit tests
         working-directory: jcode-desktop
-        run: cargo test -p jcode-desktop-updater --target ${{ matrix.target }}
+        run: cargo test -p copie-desktop-updater --target ${{ matrix.target }}
       - name: Build this commit as an old release
         working-directory: jcode-desktop
         shell: pwsh

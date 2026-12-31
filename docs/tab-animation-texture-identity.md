@@ -16,7 +16,7 @@ These are opaque cache identifiers, not user content.
 
 ## Fix
 
-The counter and its Global implementation now live in `jcode-desktop-api`, a
+The counter and its Global implementation now live in `copie-desktop-api`, a
 shared dependency of both UI builds. UI wrappers retrieve that same app-owned
 counter. The new range starts at `0xc000000000000000` on 64-bit systems, away
 from both GPUI's low IDs and the old UI-local `0x8000000000000000` range. This
@@ -29,10 +29,10 @@ on animation ticks. No session identifiers, titles, paths, or image data are log
 ## Checks
 
 ```sh
-cargo test -p jcode-desktop-api --lib
-cargo test -p jcode-desktop-ui --lib image_cache -- --test-threads=1
-cargo test -p jcode-desktop-ui --lib tab_emoji -- --test-threads=1
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-api --lib
+cargo test -p copie-desktop-ui --lib image_cache -- --test-threads=1
+cargo test -p copie-desktop-ui --lib tab_emoji -- --test-threads=1
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/screenshot.py target/ui-review-tab-animation.png --no-build --transcript streaming --panels 3
 python3 scripts/tab_image_reload_acceptance.py target/tab-image-reload-proof
 ```

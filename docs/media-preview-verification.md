@@ -13,10 +13,10 @@ to the composer. These overlay controls do not apply to inline diagrams.
 
 ## Checks
 
-- `justrust test --locked -p jcode-desktop-ui --lib preview -- --test-threads=1`
+- `justrust test --locked -p copie-desktop-ui --lib preview -- --test-threads=1`
   exercises image and streamed Mermaid clicks, zoom controls, both scroll axes,
   Escape and Close, draft protection, restored focus, and transcript position.
-- `justrust build --locked -p jcode-desktop -p jcode-desktop-ui` builds the
+- `justrust build --locked -p jcode-desktop -p copie-desktop-ui` builds the
   application and the matching UI plugin for offline Xvfb checks. Use fresh
   output names for each run.
 - `python3 scripts/screenshot.py target/media-image-acceptance.png --no-build --transcript image --image-interact`
@@ -64,7 +64,7 @@ inspecting the implementation:
 Commands used:
 
 ```sh
-cargo test -p jcode-desktop-ui image_preview --lib
+cargo test -p copie-desktop-ui image_preview --lib
 python3 scripts/screenshot.py target/ui-review-image-gestures-final.png --transcript image --image-interact
 ```
 

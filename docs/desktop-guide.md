@@ -376,13 +376,13 @@ python3 scripts/screenshot.py target/fps-header-review.png --panels 4 --fps-head
 ## Native UI hot reload
 
 The executable is a small, stable GPUI host. The application UI lives in the
-`jcode-desktop-ui` crate, which is linked into normal builds and can also be
+`copie-desktop-ui` crate, which is linked into normal builds and can also be
 built as a development `cdylib`. This keeps GPUI's event loop and native window
 alive while replacing the real workspace root, rather than launching a demo or
 a second window.
 
 ```sh
-cargo build -p jcode-desktop-ui
+cargo build -p copie-desktop-ui
 cargo run -p jcode-desktop -- --hot-reload
 ```
 
@@ -393,7 +393,7 @@ fixtures keep the linked UI by default. `--hot-reload [plugin-path]` or
 `JCODE_DESKTOP_UI` can explicitly select a plugin, while `--no-hot-reload`
 overrides both. Hot reload is an explicit rebuild action, not a file watcher.
 
-Press **Ctrl+R** after changing UI code to rebuild `jcode-desktop-ui` and reload
+Press **Ctrl+R** after changing UI code to rebuild `copie-desktop-ui` and reload
 the latest version from the current checkout. **Ctrl+Shift+R** performs the same
 operation. The host checks the ABI, API-table size, pinned GPUI revision, and
 state schema before activation. A failed build or load leaves the current root

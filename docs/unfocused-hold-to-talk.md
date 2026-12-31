@@ -103,8 +103,8 @@ and they log lengths only, never transcript text.
 The narrower checks:
 
 ```sh
-cargo test -p jcode-desktop-ui --lib voice
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-ui --lib voice
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 -m unittest discover -s scripts -p test_accept_global_voice_overlay.py
 python3 scripts/screenshot.py target/global-voice-ui-review.png --preview-state voice-listening
 python3 scripts/accept-global-voice-overlay.py target/global-voice-wayland \

@@ -14,5 +14,5 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Check unsafe budget outside jcode-desktop-sys
+      - name: Check unsafe budget outside copie-desktop-sys
         run: python3 scripts/check_unsafe_budget.py

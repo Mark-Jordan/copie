@@ -39,7 +39,7 @@ Nth Themes bullet. Render them reproducibly with
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui --lib -- changelog update_notes`: version
+- `cargo test -p copie-desktop-ui --lib -- changelog update_notes`: version
   matching, section parsing, headline selection, screenshot lookup by theme
   number, local-only view navigation, and reload behavior.
 - `python3 scripts/screenshot.py --changelog --size 1440x1600

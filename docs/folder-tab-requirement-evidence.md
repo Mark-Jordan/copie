@@ -19,7 +19,7 @@ that workflow.
 | Full title discoverability retained | Tooltip regression at the actual rendered tab | Full-title tooltip appears after hover. |
 | Correct native focus and reload integration | Entire `attached-tabs-accepted` run | 157 state checkpoints passed across UI generations 1 and 2, preserving sessions and composer focus through mouse, keyboard, row changes and reload. |
 | New diagnostic outputs used by acceptance | Native trace `tab_targets`, `tab_motion`, `camera_motion`; readiness/read-race fix | Exposed-edge click positions come from the actual renderer after motion settles. Validation retains the exact ready snapshot, avoiding a second read during a state-file rewrite. |
-| Keep test artifacts from exhausting storage | Final native cleanup inspection | No `jcode-desktop-ui-*` temporary plugin directories remained in the completed run's private `tmp` directory. |
+| Keep test artifacts from exhausting storage | Final native cleanup inspection | No `copie-desktop-ui-*` temporary plugin directories remained in the completed run's private `tmp` directory. |
 
 ## Explicit limits, not passing guarantees
 

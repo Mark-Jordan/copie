@@ -8,7 +8,7 @@ pub fn plugin_path() -> Option<PathBuf> {
         std::env::var_os("JCODE_DESKTOP_UI"),
         cfg!(debug_assertions)
             && std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("crates/jcode-desktop-ui/Cargo.toml")
+                .join("crates/copie-desktop-ui/Cargo.toml")
                 .is_file()
             && std::env::var_os("JCODE_DESKTOP_SCREENSHOT").is_none(),
     )

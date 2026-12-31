@@ -29,8 +29,8 @@ The next useful capture should target the specific laggy action (typing, transcr
 ## Reproduction
 
 ```sh
-cargo test -p jcode-desktop-ui loaded_animation_first_frame_profile -- --ignored --nocapture
-cargo test -p jcode-desktop-ui transcript_repaint_profile -- --ignored --nocapture
+cargo test -p copie-desktop-ui loaded_animation_first_frame_profile -- --ignored --nocapture
+cargo test -p copie-desktop-ui transcript_repaint_profile -- --ignored --nocapture
 perf record -e cpu-clock -F 199 --call-graph dwarf,4096 -p "$PID" -o target/perf/live.data -- sleep 60
 perf report --stdio -i target/perf/live.data --no-children -g none --sort comm
 ```
@@ -80,7 +80,7 @@ This reproduces approximately 31 Hz construction cadence in the private fixture,
 
 Release packaging and changes to the live compositor were not exercised: neither is changed by this telemetry patch, and private X11 timing must not be presented as a live Wayland acceptance result. Earlier statements that this work added only a test/report are superseded by this follow-up's opt-in telemetry fix.
 
-Final hot reload: successfully activated UI generation 12 from `target/debug/libjcode_desktop_ui.so` after the final public workflow passed.
+Final hot reload: successfully activated UI generation 12 from `target/debug/libcopie_desktop_ui.so` after the final public workflow passed.
 
 ## Final whole-result verification
 

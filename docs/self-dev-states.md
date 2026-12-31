@@ -69,7 +69,7 @@ change. Windows can still build the UI and fixtures but has no Unix control sock
 ## Test a state independently
 
 ```sh
-cargo test -p jcode-desktop-ui --lib preview
+cargo test -p copie-desktop-ui --lib preview
 python3 -m unittest discover -s scripts -p test_screenshot.py
 python3 -m unittest discover -s scripts -p test_preview_state.py
 python3 scripts/screenshot.py target/ui-review.png --preview-state login-error

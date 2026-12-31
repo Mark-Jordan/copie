@@ -57,7 +57,7 @@ daemon. The UI still speaks the same `Command`/`Update`/`ApiEvent` surface.
     `ToolInputDelta`, `ToolOutputDelta`, `ToolDone`, `TokenUsage`,
     `TurnStopped`/`TurnDone` (on `agent_settled`), retry phases, compaction
     status, and `SessionRenamed`.
-- `crates/jcode-desktop-ui/src/panel.rs` history rendering turns restored
+- `crates/copie-desktop-ui/src/panel.rs` history rendering turns restored
   `role = "tool"` rows into tool cards (previously only live events showed
   tools).
 
@@ -119,7 +119,7 @@ is accepted as a custom shell there.
 - The row shows which shell the next terminal will start.
 - `COPIE_SHELL` / `JCODE_DESKTOP_SHELL` still override the setting for one
   process.
-- `crates/jcode-desktop-model/src/terminal_shell.rs` owns detection and the
+- `crates/copie-desktop-model/src/terminal_shell.rs` owns detection and the
   arguments each shell needs; the terminal host reads it for every new panel,
   so a change takes effect on the next terminal without a restart.
 
@@ -127,7 +127,7 @@ is accepted as a custom shell there.
 
 Settings has an **Interface language** row with English (default) and 中文.
 The choice is saved as `[appearance] language = "en" | "zh_hans"` in
-`config.toml` and applied to every open window. `crates/jcode-desktop-ui-core/src/i18n.rs`
+`config.toml` and applied to every open window. `crates/copie-desktop-ui-core/src/i18n.rs`
 holds the string table: English text is the lookup key, so any string without an
 entry falls back to English instead of breaking.
 
@@ -155,7 +155,7 @@ repository root, and explicit project settings paths.
 Rust 1.101, MSVC toolchain:
 
 ```powershell
-cargo build -p copie -p jcode-desktop-ui
+cargo build -p copie -p copie-desktop-ui
 .\target\debug\copie.exe
 # open a specific pi session directly:
 .\target\debug\copie.exe --session=<pi session id>
@@ -167,9 +167,9 @@ plain `cargo` works on Windows.
 Tests:
 
 ```powershell
-cargo test -p jcode-desktop-harness pi_backend
+cargo test -p copie-desktop-harness pi_backend
 # live end-to-end roundtrip against the local pi + model config:
-cargo test -p jcode-desktop-harness pi_backend -- --include-ignored --nocapture
+cargo test -p copie-desktop-harness pi_backend -- --include-ignored --nocapture
 ```
 
 ## Built-in subagents and swarm (opt-in)

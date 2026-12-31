@@ -43,7 +43,7 @@ impossible.
 
 ```sh
 cargo test --locked -p jcode-desktop --bin jcode-desktop -- --test-threads=1
-cargo build --locked -p jcode-desktop -p jcode-desktop-ui
+cargo build --locked -p jcode-desktop -p copie-desktop-ui
 python3 scripts/accept-window-lifecycle.py target/window-lifecycle
 python3 scripts/screenshot.py target/ui-review-window-lifecycle.png --no-build
 ```

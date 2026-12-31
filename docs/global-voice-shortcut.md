@@ -132,8 +132,8 @@ losing its socket, windows, or terminals.
 ```sh
 cargo test -p jcode-desktop --bin jcode-desktop host::instance
 cargo test -p jcode-desktop --bin jcode-desktop voice_command_tests
-cargo test -p jcode-desktop-ui workspace::voice
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-ui workspace::voice
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/accept-voice.py target/voice-acceptance
 ```
 

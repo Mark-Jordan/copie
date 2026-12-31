@@ -22,7 +22,7 @@ python3 scripts/profile-render.py target/render-uncached --scenario focus-switch
 python3 scripts/profile-render.py target/animation-cached --scenario overview
 python3 scripts/profile-render.py target/animation-uncached --scenario overview --uncached-panels
 python3 -m unittest discover -s scripts -p 'test_profile_*.py'
-cargo test -p jcode-desktop-ui panel_cache -- --test-threads=1
+cargo test -p copie-desktop-ui panel_cache -- --test-threads=1
 ```
 
 Each capture launches an isolated Xvfb/Openbox display with Mesa lavapipe and

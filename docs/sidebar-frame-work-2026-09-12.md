@@ -65,9 +65,9 @@ Logs: `target/fps-sidebar-grouping-after.log`,
 `target/fps-sidebar-before.log`, `target/fps-sidebar-hover-after.log`.
 
 ```sh
-cargo test -p jcode-desktop-ui sidebar_swarm -- --test-threads=1
-cargo test -p jcode-desktop-ui sidebar_swarm_grouping_profile -- --ignored --nocapture --test-threads=1
-cargo test -p jcode-desktop-ui sidebar_hover_frame_profile -- --ignored --nocapture --test-threads=1
+cargo test -p copie-desktop-ui sidebar_swarm -- --test-threads=1
+cargo test -p copie-desktop-ui sidebar_swarm_grouping_profile -- --ignored --nocapture --test-threads=1
+cargo test -p copie-desktop-ui sidebar_hover_frame_profile -- --ignored --nocapture --test-threads=1
 ```
 
 ## Delivery checks
@@ -77,7 +77,7 @@ cargo test -p jcode-desktop-ui sidebar_hover_frame_profile -- --ignored --nocapt
   nine ignored tests. The pinned pre-change binary passed 841 with the **same
   19 failures**, and eight ignored tests. No new failing tests were introduced.
   Logs: `target/fps-full-{baseline,after}.log`.
-- `cargo build --release -p jcode-desktop -p jcode-desktop-ui` succeeded.
+- `cargo build --release -p jcode-desktop -p copie-desktop-ui` succeeded.
 - The real application rendered the four-panel/swarm fixture on private Xvfb.
   Visual inspection confirmed nested agent labels, working counts, expansion
   affordance, active-session selection, formatted transcripts and composers.

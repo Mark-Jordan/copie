@@ -40,7 +40,7 @@ tracking must be safely reloaded before it can supply these fields.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib input:: -- --test-threads=1
+cargo test -p copie-desktop-ui --lib input:: -- --test-threads=1
 python3 scripts/screenshot.py target/slash-review.png --transcript empty --slash-interact
 python3 scripts/screenshot.py target/model-review.png --transcript empty --model-interact
 ```

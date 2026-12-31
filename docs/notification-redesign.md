@@ -11,7 +11,7 @@ are unchanged.
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui --lib -- --test-threads=1`: 685 passed,
+- `cargo test -p copie-desktop-ui --lib -- --test-threads=1`: 685 passed,
   8 ignored, 0 failed.
 - The real GPUI coaching test verifies placement below the minimap, visible title
   and footer, body clicks preserving the tip, and the close control dismissing it.

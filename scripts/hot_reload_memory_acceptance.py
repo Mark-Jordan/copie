@@ -4,7 +4,7 @@
 Example:
   python3 scripts/hot_reload_memory_acceptance.py --no-build \
     --host /path/to/release/jcode-desktop \
-    --plugin /path/to/release/libjcode_desktop_ui.so
+    --plugin /path/to/release/libcopie_desktop_ui.so
 
 The pair is copied and SHA256-pinned before launch. No Cargo build is performed:
 only the copied fixture receives CARGO=/usr/bin/true, so the real host's R socket
@@ -68,7 +68,7 @@ def plugin_mappings(text):
     return sorted({line.split(maxsplit=5)[5].removesuffix(" (deleted)")
                    for line in text.splitlines()
                    if len(line.split(maxsplit=5)) == 6
-                   and re.search(r"/jcode-desktop-ui-\d+\.so(?: \(deleted\))?$", line)})
+                   and re.search(r"/copie-desktop-ui-\d+\.so(?: \(deleted\))?$", line)})
 
 
 def host_diagnostics(root):
@@ -88,7 +88,7 @@ def sha256(path):
 def pin_pair(host, plugin, directory):
     directory.mkdir(mode=0o700)
     manifest = {}
-    for source, name in ((host, "jcode-desktop"), (plugin, "libjcode_desktop_ui.so")):
+    for source, name in ((host, "jcode-desktop"), (plugin, "libcopie_desktop_ui.so")):
         source = source.resolve(strict=True)
         before = sha256(source)
         destination = directory / name
@@ -129,7 +129,7 @@ def run_mode(mode, pair, root, args):
                 "JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "streaming",
                 "VK_DRIVER_FILES": str(args.driver)})
     if mode == "plugin":
-        env["JCODE_DESKTOP_UI"] = str(pair / "libjcode_desktop_ui.so")
+        env["JCODE_DESKTOP_UI"] = str(pair / "libcopie_desktop_ui.so")
         # Current hosts start linked and only load a first plugin on opt-in.
         # CARGO is /usr/bin/true in this private process, so no build runs.
         env["JCODE_DESKTOP_STARTUP_REBUILD"] = "1"

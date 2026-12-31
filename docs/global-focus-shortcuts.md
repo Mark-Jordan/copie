@@ -150,7 +150,7 @@ previews still use the native worker unchanged.
   combinations, missing focus, unrelated apps, invalid arguments, and the safe
   Desktop close alias. The compositor and virtual keyboard
   were PATH stubs. No real compositor queries or user-window input were used.
-- `cargo build -p jcode-desktop -p jcode-desktop-ui` passed.
+- `cargo build -p jcode-desktop -p copie-desktop-ui` passed.
 - `python3 -m unittest discover -s scripts -p 'test_accept_navigation.py'`
   passed all seven tests.
 - `python3 scripts/accept-navigation.py target/global-focus-final --reloads 1`
@@ -175,7 +175,7 @@ Super+N and Super+' retain home-directory behavior. The existing local setting
 was verified as `/home/jeremy/jcode-desktop`, so no additional personal config
 field or hardcoded repository path was introduced.
 
-`cargo test -p jcode-desktop-ui shortcut -- --test-threads=1` passed all nine
+`cargo test -p copie-desktop-ui shortcut -- --test-threads=1` passed all nine
 matching tests. Native `scripts/accept-shortcuts.py target/pinned-enter-native
 --bridge target/debug/jcode-harness-api-bridge` passed seven real-session
 creation checks. Both Enter chords created exactly one focused panel in the

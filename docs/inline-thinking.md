@@ -12,7 +12,7 @@ reasoning color actually reach the glyphs and preserves inherited heading weight
 
 ## Verification
 
-- `cargo test -j 2 -p jcode-desktop-ui --lib -- reasoning markdown::tests --test-threads=1`:
+- `cargo test -j 2 -p copie-desktop-ui --lib -- reasoning markdown::tests --test-threads=1`:
   30 passed. Includes first/restored/adjacent/live reasoning role suppression,
   full text through the reasoning-done event, identical live/settled dimensions,
   compact headings, and selecting/copying rendered Markdown without its delimiters.
@@ -52,7 +52,7 @@ externally terminated with SIGTERM during rustc. Those attempts are not passes.
 The interrupted focused check was rerun successfully on the current source:
 
 ```sh
-cargo test -j 1 -p jcode-desktop-ui --lib -- reasoning markdown::tests theme::tests --test-threads=1
+cargo test -j 1 -p copie-desktop-ui --lib -- reasoning markdown::tests theme::tests --test-threads=1
 ```
 
 All **36 tests passed**, including the new all-palette reasoning contrast

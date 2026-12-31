@@ -49,7 +49,7 @@ with a 15-second settle delay produced the reviewed images and measurements.
 
 ## Lifecycle and motion policy
 
-`cargo test -j 1 -p jcode-desktop-ui --lib panel::activity -- --test-threads=1`
+`cargo test -j 1 -p copie-desktop-ui --lib panel::activity -- --test-threads=1`
 passed all three tests:
 
 - Real GPUI event/render checks show the spinner and label for working,
@@ -83,7 +83,7 @@ entire loop was run again over the current source tree rather than relying on
 the earlier incremental checks:
 
 - `cargo build -j 1 -p jcode-desktop` succeeded.
-- `cargo test -j 1 -p jcode-desktop-ui --lib -- --test-threads=1` returned
+- `cargo test -j 1 -p copie-desktop-ui --lib -- --test-threads=1` returned
   **328 passed, 3 failed, 6 ignored**. The three failures were exactly the
   pre-change failures listed above. All three activity tests passed in this run.
 - The freshly built executable passed real framebuffer acceptance in both

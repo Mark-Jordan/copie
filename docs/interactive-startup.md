@@ -21,9 +21,9 @@ failures while the draft remains editable.
 ## Reproduce
 
 ```sh
-cargo test -p jcode-desktop-ui --lib startup_ -- --test-threads=1
+cargo test -p copie-desktop-ui --lib startup_ -- --test-threads=1
 cargo test --bin jcode-desktop -- --test-threads=1
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/accept-startup.py target/startup-acceptance
 python3 scripts/screenshot.py target/startup-ui-review.png --no-build
 ```

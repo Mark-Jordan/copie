@@ -29,7 +29,7 @@ identities are namespaced and survive workspace snapshots.
   All five checks passed: picker controls, persisted remote default, restoration
   after process restart, typed host plus Enter, and switching back to local.
   Evidence: `target/machines-acceptance/report.json` and companion screenshots.
-- `cargo build -p jcode-desktop -p jcode-desktop-ui` passed. The normal
+- `cargo build -p jcode-desktop -p copie-desktop-ui` passed. The normal
   `--reload-ui` path activated the newly built UI generation in the running app.
   `target/machines-final-review.png` was captured and visually inspected.
 
@@ -118,7 +118,7 @@ browsing remain documented in the picker and README.
 
 
 Final mapped regression run at 08:04 UTC: `CARGO_BUILD_JOBS=1 cargo test
--p jcode-desktop-ui --lib remote -- --test-threads=1` **passed all 31 tests**.
+-p copie-desktop-ui --lib remote -- --test-threads=1` **passed all 31 tests**.
 The named Settings, Connect-button, and explicit local-folder/help checks above
 are included in `target/remote-mapped-tests.log`. An intermediate expanded input
 test reached its new button assertion successfully but then tested the editor's

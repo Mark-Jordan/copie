@@ -16,7 +16,7 @@
 #
 # Why: large crates spend most of an opt-level 0 compile in the single-threaded
 # front-end (type/borrow checking). On a 16-thread machine a full re-check of
-# one crate measured jcode-desktop-ui 20.5s -> 3.9s, jcode-base 29.3s -> 8.8s,
+# one crate measured copie-desktop-ui 20.5s -> 3.9s, jcode-base 29.3s -> 8.8s,
 # jcode-app-core 25.7s -> 8.9s, for ~0.1-0.2 GiB more RSS.
 #
 # -Z flags are nightly-only, so RUSTC_BOOTSTRAP=1 is set for the threaded

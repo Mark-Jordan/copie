@@ -1398,13 +1398,13 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | 位置 | 内容 |
 |---|---|
-| `crates/jcode-desktop-harness/assets/prompts/common/base.md` | L0 公共基础段 |
-| `crates/jcode-desktop-harness/assets/prompts/roles/personal.md`、`project_lead.md`、`worker_base.md` | L1 角色基础段 |
-| `crates/jcode-desktop-harness/assets/prompts/roles/worker_functions/{dev,verify,review,research,docs,general}.md` | worker 功能段（按 `worker_function` 选一） |
-| `crates/jcode-desktop-harness/assets/prompts/tasks/{project_dispatch,worker_brief,reviewer_brief}.md` | L2 任务段模板（`{var}` 变量） |
-| `crates/jcode-desktop-harness/assets/prompts/manifest.json` | 版本/hash/预算/必填变量/分段/模板清单 |
-| `crates/jcode-desktop-harness/src/pi_backend/prompts.rs`（新增） | 加载/拼装/校验/渲染/预算截断；`PromptProfile`（role + worker_function）；`prompt_version`/`prompt_hash`；黄金/预算/模板单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/subagents.rs`、`projects.rs`、`copie-subagents.js` | 使用拼装结果/任务段；记录版本/hash；工具矩阵收窄；`before_agent_start` 动态段；任务段校验/注入 |
+| `crates/copie-desktop-harness/assets/prompts/common/base.md` | L0 公共基础段 |
+| `crates/copie-desktop-harness/assets/prompts/roles/personal.md`、`project_lead.md`、`worker_base.md` | L1 角色基础段 |
+| `crates/copie-desktop-harness/assets/prompts/roles/worker_functions/{dev,verify,review,research,docs,general}.md` | worker 功能段（按 `worker_function` 选一） |
+| `crates/copie-desktop-harness/assets/prompts/tasks/{project_dispatch,worker_brief,reviewer_brief}.md` | L2 任务段模板（`{var}` 变量） |
+| `crates/copie-desktop-harness/assets/prompts/manifest.json` | 版本/hash/预算/必填变量/分段/模板清单 |
+| `crates/copie-desktop-harness/src/pi_backend/prompts.rs`（新增） | 加载/拼装/校验/渲染/预算截断；`PromptProfile`（role + worker_function）；`prompt_version`/`prompt_hash`；黄金/预算/模板单测 |
+| `crates/copie-desktop-harness/src/pi_backend/subagents.rs`、`projects.rs`、`copie-subagents.js` | 使用拼装结果/任务段；记录版本/hash；工具矩阵收窄；`before_agent_start` 动态段；任务段校验/注入 |
 
 **怎么拼装（静态前缀稳定 + 任务段紧随 + 动态按回合）**
 
@@ -1856,24 +1856,24 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | 文件 | 改动 |
 |---|---|
-| `crates/jcode-desktop-harness/src/pi_backend/memory.rs`（新增） | 记忆目录/分 scope 独立索引/写入（单写者+原子写+锁）/本地检索/caller scope 强制与路径校验/注入预算；压缩归档与 active-work 按 scope 写入；项目归档/删除；晋升候选/全局写入/备份/审计；授权跨项目记忆只读（带 `grant_id`）；单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/grants.rs`（新增，或并入 projects.rs） | `CrossProjectGrant`/`GrantStore`（`~/.copie/grants/cross_project.json`）、`expiry_mode`（task/once/session/long_term）+ `stale_ttl`（默认 24h 空闲）+ `max_lifetime`（默认 7d）+ `last_used_at`/`expired_reason`（不再默认 2h TTL）、task settle/session end/归档/删除失效、worker child grant（继承父生命周期/不能更长）、ops/allowed_paths/memory_access 校验、`E_SCOPE_AUTH_REQUIRED` 提示、撤销/过期/重启恢复、审计 `~/.copie/audit/cross_project.jsonl`（allow/deny/grant/revoke/expire 及原因，滚动上限）、单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/prompts.rs`（新增） | 角色化提示词加载/拼装/校验/预算：读取 `assets/prompts/` 与 `manifest.json`；`PromptProfile`（role + worker_function）；静态段 `common + role_base + function_segment`；任务段模板渲染（`project_dispatch`/`worker_brief`/`reviewer_brief`，变量校验/必填/字数/截断优先级/未知占位符拒绝）；预算硬上限与 token 估算；`prompt_version`/`prompt_hash` 写入记录；黄金/预算/模板单测 |
-| `crates/jcode-desktop-harness/assets/prompts/`（新增） | `common/base.md`；`roles/personal.md`、`project_lead.md`、`worker_base.md`；`roles/worker_functions/{dev,verify,review,research,docs,general}.md`；`tasks/{project_dispatch,worker_brief,reviewer_brief}.md`；`manifest.json`（版本/hash/预算/必填变量/分段） |
-| `crates/jcode-desktop-harness/src/pi_backend/projects.rs`（新增） | `ProjectRecord`、`ProjectStore`（`~/.copie/projects/`）、`PersonalRecord`（`~/.copie/personal.json`）、规范化 root 引用、单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/questions.rs`（新增，或并入 projects.rs） | `QuestionRecord`/`QuestionStore`（`~/.copie/questions/`）、状态机校验（`clarify` 轮次/超时/合并/未 `ask_user` 不得 `waiting_user`）、`ask_user`/`question_answer`、单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/messages.rs`（新增，或并入 projects.rs） | `Message` 信封、mailbox 合并/去重/节流/唤醒策略、`clarify`/`clarify_answer`、单测 |
-| `crates/jcode-desktop-harness/src/pi_backend/subagents.rs` | `SubagentRecord` 加 `role/project_id/needs_user/question_id/worker_function/prompt_version/prompt_hash/task_brief`；`base_options` 用 `prompts.rs` 拼静态段（6.11，不再拼 6.4.10 单体）；`handle_rpc` 加 `project_*`/`ask_user`/`question_answer`；`validate_spawn_parent`；上限按角色；`deliver_to_parent` 走策略引擎；`reparent_children`/`move_pending`；结果字段校验（`test_evidence/test_changes/test_integrity/acceptance_evidence`、`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）与 `~/.copie/audit/test_integrity.jsonl` 审计 |
-| `crates/jcode-desktop-harness/src/pi_backend/mod.rs` | `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantStore`/策略引擎；`agent_settled` 项目角色总回报 + 检查未处理问题提醒一次；`take_pending` 消费点；Personal 会话创建/查找/relocate（`Command::RelocatePersonal` + `Update::PersonalRelocated`）；任务结束/settle/归档/删除时失效 grant |
-| `crates/jcode-desktop-harness/src/pi_backend/rpc.rs` | `PiSpawnOptions` 增加 `fork: Option<PathBuf>` → `--fork` |
-| `crates/jcode-desktop-harness/src/pi_backend/sessions.rs` | `SessionMeta::info` 优先 `SubagentRecord.parent_session_id`；透出 `role`/`project_id`/`project_origin`/`worker_function` 供侧栏 v16 分组与配色 |
-| `crates/jcode-desktop-harness/assets/copie-subagents.js` | `COPIE_AGENT_ROLE` 分支；`project_*`/`ask_user`/`request_cross_project_access`/`cross_project_grants` 工具；**角色化提示词（6.11）**：消费 `prompts.rs` 静态段（common+role+function）；任务段作为任务首条消息注入；`before_agent_start` 注入动态上下文；按角色/`worker_function` 收窄工具（项目总管禁 `edit`/`write`/实现类命令；verify 只读+测试/构建；review/research 只读）；`copie_budget` 动态注入（阶段 2，预算/用量/降级提示）；`subagent_report` 加 `needs_user`/`question_id`/`clarify_answer`/`options`/`recommendation`/测试真实性字段（`test_evidence`/`test_changes`/`test_integrity`/`acceptance_evidence`/`verification_level`/`independent_verification`）；`copie_projects`/`copie_memory` 动态提示段；`session_before_compact`/`session_compact` 归档与摘要；角色化 `syncTools`；**跨项目路径策略（memory 4.5）**：文件/执行工具跨 root 检查（canonicalize + grant 校验，`E_SCOPE_AUTH_REQUIRED` 提示；bash 尽力而为），用户直接指令识别（记录 message id/原话）；提示词规则（只报结论/不寒暄/先自查再代答/硬规则不代答/记忆写入门槛/跨项目授权与记忆只读/成本与效率规范） |
-| `crates/jcode-desktop-ui-core/src/config.rs` + `crates/jcode-desktop-ui/src/workspace_settings.rs` | 新开关（`[agents] personal`、`background_wake`、可选 `clarify_rounds`/`clarify_timeout`、阶段 2 的 `task_budget_soft`/`task_budget_hard`/`project_daily_budget`/`auto_degrade` 等预算配置）与设置项；注意与其他 Agent 正在改的 provider/主题文件错开 |
-| `crates/jcode-desktop-ui/src/workspace.rs` / `workspace_pending.rs` | 启动打开固定 Personal 会话；v16 侧栏：Personal 置顶独立无子行；项目总管为各自项目组 root；Agent 创建项目/项目总管/worker 功能配色底纹与 pill（5.5）；Personal 行/面板切换目录入口（复用文件夹选择器 `relocate_personal` 模式） |
+| `crates/copie-desktop-harness/src/pi_backend/memory.rs`（新增） | 记忆目录/分 scope 独立索引/写入（单写者+原子写+锁）/本地检索/caller scope 强制与路径校验/注入预算；压缩归档与 active-work 按 scope 写入；项目归档/删除；晋升候选/全局写入/备份/审计；授权跨项目记忆只读（带 `grant_id`）；单测 |
+| `crates/copie-desktop-harness/src/pi_backend/grants.rs`（新增，或并入 projects.rs） | `CrossProjectGrant`/`GrantStore`（`~/.copie/grants/cross_project.json`）、`expiry_mode`（task/once/session/long_term）+ `stale_ttl`（默认 24h 空闲）+ `max_lifetime`（默认 7d）+ `last_used_at`/`expired_reason`（不再默认 2h TTL）、task settle/session end/归档/删除失效、worker child grant（继承父生命周期/不能更长）、ops/allowed_paths/memory_access 校验、`E_SCOPE_AUTH_REQUIRED` 提示、撤销/过期/重启恢复、审计 `~/.copie/audit/cross_project.jsonl`（allow/deny/grant/revoke/expire 及原因，滚动上限）、单测 |
+| `crates/copie-desktop-harness/src/pi_backend/prompts.rs`（新增） | 角色化提示词加载/拼装/校验/预算：读取 `assets/prompts/` 与 `manifest.json`；`PromptProfile`（role + worker_function）；静态段 `common + role_base + function_segment`；任务段模板渲染（`project_dispatch`/`worker_brief`/`reviewer_brief`，变量校验/必填/字数/截断优先级/未知占位符拒绝）；预算硬上限与 token 估算；`prompt_version`/`prompt_hash` 写入记录；黄金/预算/模板单测 |
+| `crates/copie-desktop-harness/assets/prompts/`（新增） | `common/base.md`；`roles/personal.md`、`project_lead.md`、`worker_base.md`；`roles/worker_functions/{dev,verify,review,research,docs,general}.md`；`tasks/{project_dispatch,worker_brief,reviewer_brief}.md`；`manifest.json`（版本/hash/预算/必填变量/分段） |
+| `crates/copie-desktop-harness/src/pi_backend/projects.rs`（新增） | `ProjectRecord`、`ProjectStore`（`~/.copie/projects/`）、`PersonalRecord`（`~/.copie/personal.json`）、规范化 root 引用、单测 |
+| `crates/copie-desktop-harness/src/pi_backend/questions.rs`（新增，或并入 projects.rs） | `QuestionRecord`/`QuestionStore`（`~/.copie/questions/`）、状态机校验（`clarify` 轮次/超时/合并/未 `ask_user` 不得 `waiting_user`）、`ask_user`/`question_answer`、单测 |
+| `crates/copie-desktop-harness/src/pi_backend/messages.rs`（新增，或并入 projects.rs） | `Message` 信封、mailbox 合并/去重/节流/唤醒策略、`clarify`/`clarify_answer`、单测 |
+| `crates/copie-desktop-harness/src/pi_backend/subagents.rs` | `SubagentRecord` 加 `role/project_id/needs_user/question_id/worker_function/prompt_version/prompt_hash/task_brief`；`base_options` 用 `prompts.rs` 拼静态段（6.11，不再拼 6.4.10 单体）；`handle_rpc` 加 `project_*`/`ask_user`/`question_answer`；`validate_spawn_parent`；上限按角色；`deliver_to_parent` 走策略引擎；`reparent_children`/`move_pending`；结果字段校验（`test_evidence/test_changes/test_integrity/acceptance_evidence`、`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）与 `~/.copie/audit/test_integrity.jsonl` 审计 |
+| `crates/copie-desktop-harness/src/pi_backend/mod.rs` | `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantStore`/策略引擎；`agent_settled` 项目角色总回报 + 检查未处理问题提醒一次；`take_pending` 消费点；Personal 会话创建/查找/relocate（`Command::RelocatePersonal` + `Update::PersonalRelocated`）；任务结束/settle/归档/删除时失效 grant |
+| `crates/copie-desktop-harness/src/pi_backend/rpc.rs` | `PiSpawnOptions` 增加 `fork: Option<PathBuf>` → `--fork` |
+| `crates/copie-desktop-harness/src/pi_backend/sessions.rs` | `SessionMeta::info` 优先 `SubagentRecord.parent_session_id`；透出 `role`/`project_id`/`project_origin`/`worker_function` 供侧栏 v16 分组与配色 |
+| `crates/copie-desktop-harness/assets/copie-subagents.js` | `COPIE_AGENT_ROLE` 分支；`project_*`/`ask_user`/`request_cross_project_access`/`cross_project_grants` 工具；**角色化提示词（6.11）**：消费 `prompts.rs` 静态段（common+role+function）；任务段作为任务首条消息注入；`before_agent_start` 注入动态上下文；按角色/`worker_function` 收窄工具（项目总管禁 `edit`/`write`/实现类命令；verify 只读+测试/构建；review/research 只读）；`copie_budget` 动态注入（阶段 2，预算/用量/降级提示）；`subagent_report` 加 `needs_user`/`question_id`/`clarify_answer`/`options`/`recommendation`/测试真实性字段（`test_evidence`/`test_changes`/`test_integrity`/`acceptance_evidence`/`verification_level`/`independent_verification`）；`copie_projects`/`copie_memory` 动态提示段；`session_before_compact`/`session_compact` 归档与摘要；角色化 `syncTools`；**跨项目路径策略（memory 4.5）**：文件/执行工具跨 root 检查（canonicalize + grant 校验，`E_SCOPE_AUTH_REQUIRED` 提示；bash 尽力而为），用户直接指令识别（记录 message id/原话）；提示词规则（只报结论/不寒暄/先自查再代答/硬规则不代答/记忆写入门槛/跨项目授权与记忆只读/成本与效率规范） |
+| `crates/copie-desktop-ui-core/src/config.rs` + `crates/copie-desktop-ui/src/workspace_settings.rs` | 新开关（`[agents] personal`、`background_wake`、可选 `clarify_rounds`/`clarify_timeout`、阶段 2 的 `task_budget_soft`/`task_budget_hard`/`project_daily_budget`/`auto_degrade` 等预算配置）与设置项；注意与其他 Agent 正在改的 provider/主题文件错开 |
+| `crates/copie-desktop-ui/src/workspace.rs` / `workspace_pending.rs` | 启动打开固定 Personal 会话；v16 侧栏：Personal 置顶独立无子行；项目总管为各自项目组 root；Agent 创建项目/项目总管/worker 功能配色底纹与 pill（5.5）；Personal 行/面板切换目录入口（复用文件夹选择器 `relocate_personal` 模式） |
 | 文档 | `docs/personal-agent.md`（用户可见行为）、`docs/personal-agent-memory.md`（已写）、`CHANGELOG.md` 一条 |
 
 8. **验证**
-   - Rust 单测（`justrust test -p jcode-desktop-harness`）：项目注册表读写/幂等、角色校验（worker 不可派生、project 可派生）、上限按角色、project_create 参数校验、pending 补投、自动回报规则、**策略引擎**（合并/去重/冷却/每日上限/唤醒 kind）、`reparent_children`/`move_pending`；**QuestionStore**（状态机、`clarify` ≤3 轮拒绝、未 `ask_user` 不得 `waiting_user`、同项目 24h 合并、超时/提醒、`question_answer` 关闭）。
+   - Rust 单测（`justrust test -p copie-desktop-harness`）：项目注册表读写/幂等、角色校验（worker 不可派生、project 可派生）、上限按角色、project_create 参数校验、pending 补投、自动回报规则、**策略引擎**（合并/去重/冷却/每日上限/唤醒 kind）、`reparent_children`/`move_pending`；**QuestionStore**（状态机、`clarify` ≤3 轮拒绝、未 `ask_user` 不得 `waiting_user`、同项目 24h 合并、超时/提醒、`question_answer` 关闭）。
    - 控制通道单测：`handle_rpc` 的 `project_*`/`ask_user`/`question_answer` 与 `report(needs_user)`（token 鉴权、跨会话隔离、needs_user 仅建议不直接置 waiting_user），参考现有 `subagents.rs` 测试区。
    - pi 扩展集成测试：仿 `e2e_tests.rs` 的 `live_subagent_roundtrip`/`live_swarm_roundtrip`（`#[ignore]`）写一条「Personal → 项目 → worker → 回报」链路，以及「项目 question → Personal 澄清 → clarify_answer → 代答/ask_user → 项目继续」；至少保证不依赖真实模型的逻辑测试。
    - 助理机制测试：代答软判断/自检/透明告知（`basis` 可含 `conversation_context`/`inference`）、不确定不代答、硬升级规则不可代答、澄清轮次/字数上限、上报卡片字段完整、用户回答写回记忆并下次检索命中、直连通道 B 结算带答案同步。
@@ -1884,7 +1884,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
    - **测试与验收真实性验证（v19，见 7.10）**：单测/Bridge——无 `test_evidence`/`test_integrity` 的 dev result 被拒（`E_TEST_EVIDENCE_REQUIRED`）；改测试但无 `test_changes` 理由/spec 被拒（`E_TEST_INTEGRITY`）；高风险缺 `acceptance_evidence`/独立验证且无豁免被拒；跳过/未测项未声明被拒；审计记录；提示词黄金测试含 anti-test-gaming/真实行为规则；行为评估含「不改门槛/放宽断言/跳过删除/伪造通过/只测 mock」反例与 bug 先复现失败→通过；验证按风险分级/轮次上限（低风险受影响测试，高风险严格但不无限反复）；测试真实性违规=0。
    - **v17 调研落地（MVP 最小版，见 10.9）**：工具输出 head/tail + refs/上限；AGENTS/项目指令字节预算与截断；压缩默认零 LLM 归档 + active-work（已有）；静态提示词/工具描述稳定（缓存友好）；worker fresh brief/工具收窄/上限（已有）；验收命令 + Stop hook 式 Bridge/单测校验；不新增 critic/reflection/embedding/always-on。
    - **效率 × 成本验证（v12，见 6.10 5 条规则）**：单测/预算检查——注入截断与优先级、检索/读取次数上限、消息/卡片/澄清轮次与字数上限拒绝、progress/result 合并去重与唤醒冷却/每日上限、`project_status` pull 不唤醒、能从注册表/记忆回答不触发 dispatch（逻辑/集成测试）、候选/审阅/晋升上限、压缩归档零额外 LLM、整理/自动晋升/embedding 默认关；阶段 2 单测 TokenUsage 累计触发 soft 80% 降级（减召回/并发/合并汇报/压缩）与 hard 100% 停止自动唤醒/新派发/新 worker + 升级、无静默重试、超 worker 上限排队/自己做；指标采集（每任务/项目/每日 tokens、注入 tokens、派发率、无进展唤醒率、返工率/验收通过率、hard-stop/升级率）在设置/调试面板可见（阶段 2）。
-   - UI：`justrust test -p jcode-desktop-ui` 只跑侧栏/启动相关用例；`python3 scripts/screenshot.py target/ui-review.png` 看 v16 侧栏（Personal 顶部独立无子行；Agent 项目组与用户项目底纹/标识不同；项目总管与 5 类 worker 颜色/pill；项目会话归各自项目组），按 AGENTS.md 补 fixture。
+   - UI：`justrust test -p copie-desktop-ui` 只跑侧栏/启动相关用例；`python3 scripts/screenshot.py target/ui-review.png` 看 v16 侧栏（Personal 顶部独立无子行；Agent 项目组与用户项目底纹/标识不同；项目总管与 5 类 worker 颜色/pill；项目会话归各自项目组），按 AGENTS.md 补 fixture。
 
 ### 阶段 2：体验完善
 
@@ -1933,9 +1933,9 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | 子任务 | 负责模块/文件（owner） | 交付内容 | 自测（子 Agent 完成即跑） |
 |---|---|---|---|
-| **A：Harness 核心 / 数据与协议** | `crates/jcode-desktop-harness/src/pi_backend/{projects,questions,messages,grants,subagents,mod,rpc,sessions}.rs`（+ harness 单测） | 项目注册表/PersonalRecord/QuestionStore/Message 策略/CrossProjectGrant；`validate_spawn_parent`/角色上限/`SubagentRecord` 扩展；`handle_rpc` 项目/问题/授权分支；`agent_settled` 自动回报/唤醒/pending；`--fork` relocate 控制归属；`SessionMeta::info` 元数据；`mod.rs` 注册 `memory`/`prompts` 模块（按 B 的冻结签名）；工具矩阵/路径/预算/测试真实性字段校验（`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）；审计 | `justrust test -p jcode-desktop-harness`（单测：注册表/问题/消息/授权/上限/角色/relocate/测试真实性校验/scope 拒绝） |
-| **B：提示词体系 / 记忆 / 扩展工具运行时** | `pi_backend/{prompts,memory}.rs`（新增）、`assets/prompts/**`（common/roles/worker_functions/tasks/manifest）、`assets/copie-subagents.js`（+ 相关测试/提示词黄金测试） | 6.11 角色化提示词资产/加载/拼装/预算/模板渲染/版本 hash；6.11 + 7.10 的测试真实性/真实行为规则进 common/role/worker/verifier/project lead/personal；memory.rs（四层/项目隔离/预算/归档/晋升候选/只读 grant，按 memory 文档）；扩展 JS：`COPIE_AGENT_ROLE`/`syncTools` 角色工具矩阵、`project_*`/`ask_user`/跨项目工具、任务段注入、`before_agent_start` 动态段（`copie_projects/copie_memory/copie_budget`）、压缩归档钩子、测试真实性字段校验/提示、工具输出 head/tail/refs 上限 | `justrust test -p jcode-desktop-harness` 中 prompts/memory/extension 相关单测；提示词黄金/预算/模板/权限测试；扩展集成/roundtrip（无窗口/headless） |
-| **C：桌面 UI / 配置 / 侧栏 / 文档** | UI：`crates/jcode-desktop-ui/src/{workspace,workspace_pending,sidebar_projects,sidebar_swarm,workspace_settings}.rs`；`crates/jcode-desktop-ui-core/src/config.rs`；`docs/personal-agent.md`、`CHANGELOG.md`、截图 fixture | 启动打开固定 Personal 会话；v16 侧栏：Personal 置顶独立无子行、项目总管各自项目组、Agent 项目/角色/worker 功能配色底纹/pill（消费 A 的元数据）；Personal 目录切换入口（`Command::RelocatePersonal`）；设置开关（`[agents] personal`/`background_wake`/`clarify_*` 等）；`docs/personal-agent.md` + `CHANGELOG.md` 可见行为；截图 fixture 覆盖侧栏/配色 | `justrust test -p jcode-desktop-ui`（侧栏/启动相关用例）；`justrust test -p jcode-desktop-ui-core`（config）；`python3 scripts/screenshot.py target/ui-review.png` 检查（headless Xvfb，不用 niri） |
+| **A：Harness 核心 / 数据与协议** | `crates/copie-desktop-harness/src/pi_backend/{projects,questions,messages,grants,subagents,mod,rpc,sessions}.rs`（+ harness 单测） | 项目注册表/PersonalRecord/QuestionStore/Message 策略/CrossProjectGrant；`validate_spawn_parent`/角色上限/`SubagentRecord` 扩展；`handle_rpc` 项目/问题/授权分支；`agent_settled` 自动回报/唤醒/pending；`--fork` relocate 控制归属；`SessionMeta::info` 元数据；`mod.rs` 注册 `memory`/`prompts` 模块（按 B 的冻结签名）；工具矩阵/路径/预算/测试真实性字段校验（`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）；审计 | `justrust test -p copie-desktop-harness`（单测：注册表/问题/消息/授权/上限/角色/relocate/测试真实性校验/scope 拒绝） |
+| **B：提示词体系 / 记忆 / 扩展工具运行时** | `pi_backend/{prompts,memory}.rs`（新增）、`assets/prompts/**`（common/roles/worker_functions/tasks/manifest）、`assets/copie-subagents.js`（+ 相关测试/提示词黄金测试） | 6.11 角色化提示词资产/加载/拼装/预算/模板渲染/版本 hash；6.11 + 7.10 的测试真实性/真实行为规则进 common/role/worker/verifier/project lead/personal；memory.rs（四层/项目隔离/预算/归档/晋升候选/只读 grant，按 memory 文档）；扩展 JS：`COPIE_AGENT_ROLE`/`syncTools` 角色工具矩阵、`project_*`/`ask_user`/跨项目工具、任务段注入、`before_agent_start` 动态段（`copie_projects/copie_memory/copie_budget`）、压缩归档钩子、测试真实性字段校验/提示、工具输出 head/tail/refs 上限 | `justrust test -p copie-desktop-harness` 中 prompts/memory/extension 相关单测；提示词黄金/预算/模板/权限测试；扩展集成/roundtrip（无窗口/headless） |
+| **C：桌面 UI / 配置 / 侧栏 / 文档** | UI：`crates/copie-desktop-ui/src/{workspace,workspace_pending,sidebar_projects,sidebar_swarm,workspace_settings}.rs`；`crates/copie-desktop-ui-core/src/config.rs`；`docs/personal-agent.md`、`CHANGELOG.md`、截图 fixture | 启动打开固定 Personal 会话；v16 侧栏：Personal 置顶独立无子行、项目总管各自项目组、Agent 项目/角色/worker 功能配色底纹/pill（消费 A 的元数据）；Personal 目录切换入口（`Command::RelocatePersonal`）；设置开关（`[agents] personal`/`background_wake`/`clarify_*` 等）；`docs/personal-agent.md` + `CHANGELOG.md` 可见行为；截图 fixture 覆盖侧栏/配色 | `justrust test -p copie-desktop-ui`（侧栏/启动相关用例）；`justrust test -p copie-desktop-ui-core`（config）；`python3 scripts/screenshot.py target/ui-review.png` 检查（headless Xvfb，不用 niri） |
 
 > 说明：B 的 `memory.rs`/`prompts.rs` 是新增文件，A 在 `mod.rs` 只做模块声明/接线（按冻结签名），避免同文件冲突；A/B 的跨模块调用以冻结契约为准，发现契约缺口先在共享文档记录并由整合者裁决，不各自改对方文件。C 不依赖 A/B 的具体实现，只依赖冻结的元数据/开关/事件契约；若 UI 文件被其他并行工作流占用，C 先做文档/配置/独立部分，UI 文件等 owner 释放或合并后由整合者协调（不硬并行改）。
 
@@ -1944,8 +1944,8 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 1. **合并顺序与集成 owner**：指定 1 名整合/验收 owner（可以是 A 或负责人指定的开发）；按 A → B → C 顺序合并（或按依赖），解决 `mod.rs` 接线、RPC/工具参数、字段/错误码、prompt manifest、工具矩阵与 UI 元数据的 glue；**禁止跳过整合直接算完成**。
 2. **合并/冲突检查**：`git status`/`git diff` 确认每个子任务只改自己 owner 的文件；无重复实现/重复常量/重复注入；无未解决冲突；与并行代理/其他工作流的共享文件（`copie-subagents.js`/`coordination.rs`/UI 配置/侧栏文件）已协调一致；不夹带无关修改。
 3. **受影响测试 + 全量一次**：
-   - Harness：`justrust test -p jcode-desktop-harness`（注册表/问题/消息/授权/角色/上限/提示词预算/测试真实性校验/memory scope/relocate 等单测 + 可行的 headless e2e/roundtrip）；
-   - UI/配置：`justrust test -p jcode-desktop-ui` 只跑侧栏/启动相关用例、`justrust test -p jcode-desktop-ui-core`；
+   - Harness：`justrust test -p copie-desktop-harness`（注册表/问题/消息/授权/角色/上限/提示词预算/测试真实性校验/memory scope/relocate 等单测 + 可行的 headless e2e/roundtrip）；
+   - UI/配置：`justrust test -p copie-desktop-ui` 只跑侧栏/启动相关用例、`justrust test -p copie-desktop-ui-core`；
    - 提交前按仓库 AGENTS：`justrust test --workspace` 跑一次（不反复全量）；
    - 视觉：`python3 scripts/screenshot.py target/ui-review.png`（离线 fixture/私有 Xvfb），检查 Personal 顶部独立无子行、Agent 项目组底纹/标识、项目总管与 worker 功能配色/pill；**不用 niri**；
    - 关键验收：测试真实性违规=0（无未说明改测试/跳过/删覆盖；`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY` 测试通过）、角色工具权限测试通过（项目总管无 edit/write；verify/review 只读；Personal 无写/执行；worker 不可派生/无记忆）、提示词黄金/预算/模板测试通过、跨项目 scope/grant 测试通过、无 P0/P1。
@@ -2350,7 +2350,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | 关注点 | 位置 |
 |---|---|
-| 内置 pi 扩展（工具矩阵/工具实现） | `crates/jcode-desktop-harness/assets/copie-subagents.js`（`syncTools`、`subagent`、`swarm`、`subagent_send/status/abort`、`subagent_report`、`swarm_post`） |
+| 内置 pi 扩展（工具矩阵/工具实现） | `crates/copie-desktop-harness/assets/copie-subagents.js`（`syncTools`、`subagent`、`swarm`、`subagent_send/status/abort`、`subagent_report`、`swarm_post`） |
 | 扩展嵌入/落盘/传参 | `subagents.rs:21` `EXTENSION_SOURCE`、`:99` `ensure_extensions`、`:924` `base_options` |
 | 子会话记录与存储 | `subagents.rs:154` `SubagentRecord`、`:340` `SubagentStore`、`:612` `push_pending`、`:624` `take_pending` |
 | 子会话派生（cwd/model/父会话） | `subagents.rs:1238` `spawn_child_inner`、`:1421` `start_resume` |
@@ -2378,7 +2378,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 | 专业分工/多角色评估/已定默认（11.2 已全部拍板/定稿：侧栏视觉按负责人方案、默认开启、硬规则 10 类、记忆半自动晋升、跨项目软边界 A；12 直连/13 代答记录/16 实现顺序已确认；原第 21 项已定稿） | 本文 7.3.4、11.0–11.4；6.4.1/6.4.3/6.4.6/6.4.10（v5/v5/v2）；Personal 直接回答技术问题，不上报用户 |
 | 侧栏与视觉方案（Personal 独立置顶不挂子行；项目总管独立项目组；Agent 创建项目/项目总管/不同功能 worker 配色底纹 pill；与现有 sidebar_projects/sidebar_swarm 分组衔接；元数据 origin/worker_function；测试/截图） | 本文 5.5（5.5.1 配色表 / 5.5.2 实现衔接）、5.9、11.2.1；ProjectRecord.origin、SubagentRecord.worker_function、SessionInfo 透出 |
 | 测试与验收真实性 + 最终评估 + 并行实施（v19：单元测试只是基础、功能/E2E/真实行为、anti-test-gaming、验收不只看测试绿、风险分级/验证预算、结果字段/Bridge 校验/审计/指标；7.10；最终评估 11.5；3 个并行子任务/整合验收 8.5；实施成本效率原则） | 本文 7.10（7.10.1–7.10.4）；7.4/7.5/7.6/7.8/7.9；6.11 提示词 v19 版本（common v2/personal v7/project_lead v7/worker_base v4/functions v2）；8.5（8.5.1–8.5.4）；9 风险 33–35；11.4/11.5；附录同步 |
-| 角色化系统提示词体系（v18：公共基础段 + 角色基础段 + 任务定制段 + 动态上下文；Personal 意图理解/转译、项目总管管理角色不写代码、Worker 解决问题+证据、可选 reviewer/verifier；模板/变量/预算/拼装/注入/遵循度验证/迭代；6.4.10 合并升级） | 本文 6.11（6.11.1–6.11.10）；提示词资产 `crates/jcode-desktop-harness/assets/prompts/` + `manifest.json`；加载/渲染/预算 `pi_backend/prompts.rs`；6.4.10 旧草案保留素材/回退；3.2/3.3/5.6/6.8/6.9/6.10/7.5/7.7/11.3/附录同步 |
+| 角色化系统提示词体系（v18：公共基础段 + 角色基础段 + 任务定制段 + 动态上下文；Personal 意图理解/转译、项目总管管理角色不写代码、Worker 解决问题+证据、可选 reviewer/verifier；模板/变量/预算/拼装/注入/遵循度验证/迭代；6.4.10 合并升级） | 本文 6.11（6.11.1–6.11.10）；提示词资产 `crates/copie-desktop-harness/assets/prompts/` + `manifest.json`；加载/渲染/预算 `pi_backend/prompts.rs`；6.4.10 旧草案保留素材/回退；3.2/3.3/5.6/6.8/6.9/6.10/7.5/7.7/11.3/附录同步 |
 | 外部调研（v17：Muse/Alma/Claude Code/Codex/DeepSeek Harness/MiniMax Code；可借鉴/不可借鉴总表含 token 影响；选型背景与效率最高原则；10 条设计调整与不做清单；联网来源/未核实标注） | 本文第 10 节（10.0–10.10）；6.10 v17 强化；7.2 联网补充说明；来源：Bing、Microsoft Store、docs.claude.com、GitHub API（openai/codex、deepseek-ai/deepseek-harness、MiniMax-AI/*、anthropics/claude-code） |
 | 项目记忆→全局记忆提炼/晋升/沉淀（点面结合：调研/判定/三档/流程/去重冲突/分级/防污染/反馈/数据结构/预算/分阶段/判断建议） | `docs/personal-agent-memory.md` 第 5 节（5.1–5.12）；候选 `~/.copie/memory/promotion/candidates.json`；playbooks `~/.copie/memory/playbooks/`；推荐默认半自动、自动晋升默认关、MVP 零额外 LLM |
 | Muse（缪斯）调研（未核实）与 Alma 多项目视角 | `docs/personal-agent-memory.md` 1.3.1 / 1.4 |
@@ -2386,4 +2386,4 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 | 新增工具/RPC（助理机制） | `project_clarify`、`ask_user`、`question_answer`；`report` 扩展 `question_id`/`clarify_answer`/`options`/`recommendation` |
 | pi 压缩钩子与归档 | pi 文档 `docs/compaction.md`（`session_before_compact` 提供 `preparation.messagesToSummarize`/`turnPrefixMessages`/`firstKeptEntryId`/`tokensBefore`；`session_compact` 事件）、`docs/extensions.md`（`before_agent_start`/`ctx.compact`） |
 | Alma 记忆参考（只读） | `~/.config/alma/MEMORY.md`、`USER.md`、`SECURITY.md`、`memory/topics/*.md`、`compaction-archive/`、`threads/*/active-work.md`、`tasks.json`（threadId）、`emotions/context/`、`api-spec.md`（memory 配置）；`people/`、`groups/`、`chats/` 在本机当前安装不存在 |
-| copie 状态目录 | `crates/jcode-desktop-model/src/platform_dirs.rs`（`~/.copie`；Windows `%LOCALAPPDATA%\copie` 迁移） |
+| copie 状态目录 | `crates/copie-desktop-model/src/platform_dirs.rs`（`~/.copie`；Windows `%LOCALAPPDATA%\copie` 迁移） |

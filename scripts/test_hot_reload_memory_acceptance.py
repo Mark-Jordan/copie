@@ -63,10 +63,10 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(harness.host_diagnostics(root), expected)
 
     def test_mapping_count_deduplicates_elf_segments(self):
-        lines = ["001-002 r-xp 0 00:00 5 /private/jcode-desktop-ui-abc/jcode-desktop-ui-0001.so",
-                 "002-003 rw-p 0 00:00 5 /private/jcode-desktop-ui-abc/jcode-desktop-ui-0001.so",
-                 "004-005 r-xp 0 00:00 6 /private/jcode-desktop-ui-abc/jcode-desktop-ui-0002.so (deleted)",
-                 "006-007 r-xp 0 00:00 7 /private/pair/libjcode_desktop_ui.so",
+        lines = ["001-002 r-xp 0 00:00 5 /private/copie-desktop-ui-abc/copie-desktop-ui-0001.so",
+                 "002-003 rw-p 0 00:00 5 /private/copie-desktop-ui-abc/copie-desktop-ui-0001.so",
+                 "004-005 r-xp 0 00:00 6 /private/copie-desktop-ui-abc/copie-desktop-ui-0002.so (deleted)",
+                 "006-007 r-xp 0 00:00 7 /private/pair/libcopie_desktop_ui.so",
                  "008-009 rw-p 0 00:00 0 [heap]"]
         paths = harness.plugin_mappings("\n".join(lines))
         self.assertEqual(len(paths), 2)

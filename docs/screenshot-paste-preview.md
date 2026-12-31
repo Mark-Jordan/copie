@@ -17,7 +17,7 @@ the transient preview. Hot reload restores attachments without replaying it.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui input::
+cargo test -p copie-desktop-ui input::
 python3 scripts/screenshot.py target/ui-review-paste-preview.png
 python3 scripts/paste_preview_acceptance.py target/paste-right.png --no-build --side right
 python3 scripts/paste_preview_acceptance.py target/paste-left.png --no-build --side left

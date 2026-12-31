@@ -26,5 +26,5 @@ Closing a session or switching to Swarm does not delete its worktree. Merge, rem
 ## Development checks
 
 - Shared Git operations: `cargo test -p jcode-sdk` in the Jcode repository.
-- Sidebar workflow: `cargo test -p jcode-desktop-ui sidebar_worktrees --lib`.
+- Sidebar workflow: `cargo test -p copie-desktop-ui sidebar_worktrees --lib`.
 - Offline visual fixture: `python3 scripts/screenshot.py target/ui-review.png --worktrees`.

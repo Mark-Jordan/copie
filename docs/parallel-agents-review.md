@@ -40,7 +40,7 @@
 | `SubagentStore::push_pending/take_pending`（`subagents.rs:612/624`），worker 启动时消费（`mod.rs:1664`） | 属实 |
 | `handle_rpc`（`subagents.rs:1134` 起）加方法、token 鉴权 | 属实；但报告未强调必须用 token 绑定的 `caller_session_id`（见 §1.3） |
 | `spawn_child` 已接受 `cwd` | 属实：`subagents.rs:1253` |
-| copie 已有 worktree 视图 | 属实：`crates/jcode-desktop-ui/src/sidebar_worktrees.rs`、`docs/worktrees.md` |
+| copie 已有 worktree 视图 | 属实：`crates/copie-desktop-ui/src/sidebar_worktrees.rs`、`docs/worktrees.md` |
 
 ### 1.2 报告遗漏的既有事实
 
@@ -266,7 +266,7 @@
 13. **并发实现细节**：明确锁边界（持锁不做投递）、惰性+定时 TTL 清理、worker 结束/回收/`SessionLost` 清理、控制线程并发安全。
 14. **性能**：只对写工具查询；无 peer 快速路径；扩展侧缓存 peer 数；限制每会话通知频率。
 15. **pi 版本兼容**：探测/记录 pi 版本，兼容两种 edit 参数形状，hook 异常 fail-open；升级回归测试。
-16. **验证与文档**：补并发双会话测试（edit 冲突、write 覆盖、子会话完成回传不被通知破坏）、越界路径单测（`..`/symlink/大小写）、`justrust test -p jcode-desktop-harness`；按 AGENTS.md 写 `docs/parallel-agents.md` 与 `CHANGELOG.md` 条目（说明是否无原生视觉对照）。
+16. **验证与文档**：补并发双会话测试（edit 冲突、write 覆盖、子会话完成回传不被通知破坏）、越界路径单测（`..`/symlink/大小写）、`justrust test -p copie-desktop-harness`；按 AGENTS.md 写 `docs/parallel-agents.md` 与 `CHANGELOG.md` 条目（说明是否无原生视觉对照）。
 
 ---
 

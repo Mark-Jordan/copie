@@ -38,7 +38,7 @@ protocol units, not FPS limits.
 ## Desktop-specific scheduling
 
 `Workspace::ensure_animation_tick` in Desktop
-`crates/jcode-desktop-ui/src/workspace.rs` uses a coalesced **8 ms fallback wake**
+`crates/copie-desktop-ui/src/workspace.rs` uses a coalesced **8 ms fallback wake**
 while transitions or pending action captures need progress. This is approximately
 125 wakeups/second before execution costs, not a 120 FPS cap. Native frame demand
 is also requested elsewhere in the render path. The fallback exists for delayed
@@ -80,7 +80,7 @@ for equal elapsed time, conserved travel and exact settling. Existing 30 through
 240 Hz tests remain intact.
 
 All **8 scrolling module tests passed** through the real crate with
-`cargo test -p jcode-desktop-ui scroll_motion::tests`, including the new changing
+`cargo test -p copie-desktop-ui scroll_motion::tests`, including the new changing
 cadence test. This verifies motion math, not GPUI's native event loop, actual
 monitor movement, variable-refresh hardware or live presented FPS.
 `git diff --check` passed for the edited test source. No production scheduling

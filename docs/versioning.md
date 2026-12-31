@@ -1,7 +1,7 @@
 # Desktop build versioning
 
 Desktop separates its release/update identity from its development display
-version. The dependency-free resolver is `crates/jcode-desktop-ui/build_version.rs`,
+version. The dependency-free resolver is `crates/copie-desktop-ui/build_version.rs`,
 called by that crate's `build.rs`. Git is queried only at build time.
 
 ## Compile-time environment contract
@@ -94,7 +94,7 @@ identity (fixture commits use that identity, never an invented one):
 
 ```sh
 mkdir -p target
-rustc --edition=2024 --test crates/jcode-desktop-ui/build_version.rs \
+rustc --edition=2024 --test crates/copie-desktop-ui/build_version.rs \
   -o target/desktop-build-version-tests
 target/desktop-build-version-tests
 ```
@@ -102,7 +102,7 @@ target/desktop-build-version-tests
 The same fixtures are discovered by Cargo through `tests/build_version.rs`:
 
 ```sh
-cargo test -p jcode-desktop-ui --test build_version
+cargo test -p copie-desktop-ui --test build_version
 ```
 
 Fixtures are isolated temporary Git repositories and are deleted on completion.
@@ -113,10 +113,10 @@ preservation, unavailable HEAD, worktrees, detached HEAD, merges, and saturation
 UI and command checks:
 
 ```sh
-cargo test -p jcode-desktop-ui --lib build_info::tests
-cargo test -p jcode-desktop-ui --lib update_notes::tests
-cargo test -p jcode-desktop-ui --lib changelog::tests
-cargo test -p jcode-desktop-ui --lib update_views_switch
+cargo test -p copie-desktop-ui --lib build_info::tests
+cargo test -p copie-desktop-ui --lib update_notes::tests
+cargo test -p copie-desktop-ui --lib changelog::tests
+cargo test -p copie-desktop-ui --lib update_views_switch
 cargo test -p jcode-desktop --test version
 python3 scripts/screenshot.py target/ui-review.png --changelog --transcript empty
 python3 scripts/accept-changelog.py target/changelog-version-accept

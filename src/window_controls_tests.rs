@@ -1,7 +1,7 @@
 //! Headless checks of the tab-bar host close action.
 use super::*;
 use gpui::TestAppContext;
-use jcode_desktop_api::{ACTIVATE_FAILED, ACTIVATE_OK, HostApi, HostHandle, PluginApi};
+use copie_desktop_api::{ACTIVATE_FAILED, ACTIVATE_OK, HostApi, HostHandle, PluginApi};
 use std::ffi::c_void;
 
 #[derive(Default)]
@@ -123,7 +123,7 @@ fn tab_close_window_action_retains_draft_and_refuses_failed_snapshot(cx: &mut Te
         cx.update(|cx| {
             // Resolve by name exactly as a freshly loaded UI generation does.
             let action = cx
-                .build_action("jcode_desktop_host::CloseWindow", None)
+                .build_action("copie_desktop_host::CloseWindow", None)
                 .unwrap();
             cx.dispatch_action(action.as_ref());
         });

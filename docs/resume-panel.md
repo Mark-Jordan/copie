@@ -23,10 +23,10 @@ unstarted startup draft.
 Run the focused Rust tests and isolated native acceptance script against a current build:
 
 ```sh
-cargo test -p jcode-desktop-ui --lib workspace::resume
+cargo test -p copie-desktop-ui --lib workspace::resume
 python3 scripts/verify-resume-panel.py target/resume-panel.png
-cargo build -p jcode-desktop -p jcode-desktop-ui
-python3 scripts/verify-resume-panel.py target/resume-reload.png --plugin target/debug/libjcode_desktop_ui.so
+cargo build -p jcode-desktop -p copie-desktop-ui
+python3 scripts/verify-resume-panel.py target/resume-reload.png --plugin target/debug/libcopie_desktop_ui.so
 ```
 
 The script runs the real Desktop renderer with offline fixture sessions on private Xvfb displays, exercises both workspace and single-panel presentation, and retains screenshots and navigation evidence. It never controls the live desktop.

@@ -107,7 +107,7 @@ an equivalent isolated backend before interactive rendering is enabled there.
 ## Verification
 
 ```sh
-justrust test -p jcode-desktop-ui --lib html
+justrust test -p copie-desktop-ui --lib html
 python3 scripts/test_html_preview.py
 python3 scripts/screenshot.py target/html-preview.png --transcript html --html-interact
 ```

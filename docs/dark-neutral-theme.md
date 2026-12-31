@@ -14,7 +14,7 @@ Dark counterpart to **Light Neutral**. Setting ID `dark-neutral`, picker label
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui --lib theme -- --test-threads=1`: 26 passed,
+- `cargo test -p copie-desktop-ui --lib theme -- --test-threads=1`: 26 passed,
   including contrast, pane focus, neutrality, and untinted prompt checks.
 - Picker click test covers the new row (`theme-preset-15`).
 - Real-app isolated rendering: `python3 scripts/screenshot.py --theme dark-neutral target/dark-neutral.png`.

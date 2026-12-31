@@ -3,7 +3,7 @@
 Verified 2026-09-06 with:
 
 ```sh
-cargo test -p jcode-desktop-ui panel::prompt::tests -- --nocapture
+cargo test -p copie-desktop-ui panel::prompt::tests -- --nocapture
 ```
 
 Result: **6 passed, 0 failed**, including the actual Panel renderer, virtualized

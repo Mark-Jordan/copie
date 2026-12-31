@@ -100,10 +100,10 @@ logs, workspace files, or screenshots.
 Desktop already provides native SSH-backed panels, mixed local/remote sessions,
 persistent remote identity, and machine defaults:
 
-- `crates/jcode-desktop-ui/src/workspace_remotes.rs`: machine selection and launch.
-- `crates/jcode-desktop-ui/src/remote.rs`: persisted remote session addressing.
-- `crates/jcode-desktop-ui/src/harness.rs`: per-panel SDK connections and events.
-- `crates/jcode-desktop-ui/src/harness_remote_tests.rs` and
+- `crates/copie-desktop-ui/src/workspace_remotes.rs`: machine selection and launch.
+- `crates/copie-desktop-ui/src/remote.rs`: persisted remote session addressing.
+- `crates/copie-desktop-ui/src/harness.rs`: per-panel SDK connections and events.
+- `crates/copie-desktop-ui/src/harness_remote_tests.rs` and
   `workspace_remote_tests.rs`: remote panel regression coverage.
 - [Desktop remote-machine behavior](desktop-guide.md#remote-machines).
 

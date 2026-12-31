@@ -99,9 +99,9 @@ frames, navigation state, screenshots and summaries. Pinned executable SHA-256:
   restored-history scrolling, tools and image previews.
 
 ```sh
-cargo test -p jcode-desktop-ui transcript_repaint_profile -- --ignored --nocapture --test-threads=1
-cargo test -p jcode-desktop-ui -- --test-threads=1
-cargo build -p jcode-desktop -p jcode-desktop-ui
+cargo test -p copie-desktop-ui transcript_repaint_profile -- --ignored --nocapture --test-threads=1
+cargo test -p copie-desktop-ui -- --test-threads=1
+cargo build -p jcode-desktop -p copie-desktop-ui
 python3 scripts/profile-render.py target/compact-row-profile --scenario focus-switch --transcript long-history --uncached-panels
 python3 -m unittest discover -s scripts -p 'test_profile_*.py'
 python3 scripts/screenshot.py target/ui-review.png
@@ -129,7 +129,7 @@ all evolving shared work passed its latest full suite.
 After the concurrent source writes settled, the production build succeeded.
 The live host's Ctrl+R rebuild-and-reload path was invoked through `--reload-ui`
 and successfully activated **UI generation 7** from
-`target/release/libjcode_desktop_ui.so` at approximately 05:00 UTC. The activation
+`target/release/libcopie_desktop_ui.so` at approximately 05:00 UTC. The activation
 log is retained at `target/fps-sep12-live-reload.log`.
 
 Local optimization commit: `c1ca36c`. Pushing local `main` was rejected because

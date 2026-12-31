@@ -50,8 +50,8 @@ replays a prompt.
 ## Verification
 
 ```sh
-cargo test -p jcode-desktop-ui --lib login
-cargo test -p jcode-desktop-ui --lib recovery_
+cargo test -p copie-desktop-ui --lib login
+cargo test -p copie-desktop-ui --lib recovery_
 python3 -m unittest discover -s scripts -p test_login_acceptance.py
 python3 scripts/screenshot.py target/login-review.png --transcript empty --login-interact
 ```

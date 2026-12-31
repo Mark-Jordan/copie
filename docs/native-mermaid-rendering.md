@@ -17,7 +17,7 @@ for the gestures and copy behavior.
    a time bounds evaluator memory. The Form program and checked scene decoder
    come from the pinned Jcode checkout's `vendor/form-mermaid`. The host prints
    its bundled notice with `jcode-desktop --form-mermaid-license`.
-3. `jcode-desktop-model/src/mermaid/flow.rs` adapts Mobile's layout. It keeps
+3. `copie-desktop-model/src/mermaid/flow.rs` adapts Mobile's layout. It keeps
    the original routes, tries several text widths and can transpose the graph
    if doing so significantly improves readability. The column, reader height
    and font size determine the fit, not the visible slice of a scrolling row.
@@ -44,9 +44,9 @@ Use fresh artifact names. The offline harness starts the real Desktop binary
 on a private Xvfb display. Build the paired host and UI plugin first.
 
 ```sh
-justrust test --locked -p jcode-desktop-model mermaid
-justrust test --locked -p jcode-desktop-ui --lib mermaid -- --test-threads=1
-justrust build --locked -p jcode-desktop -p jcode-desktop-ui
+justrust test --locked -p copie-desktop-model mermaid
+justrust test --locked -p copie-desktop-ui --lib mermaid -- --test-threads=1
+justrust build --locked -p jcode-desktop -p copie-desktop-ui
 python3 scripts/screenshot.py target/form-light.png --no-build --transcript mermaid \
   --mermaid-source assets/previews/mermaid-tall.mmd --theme neutral-light --size 1920x1080
 python3 scripts/screenshot.py target/form-dark.png --no-build --transcript mermaid \
@@ -74,7 +74,7 @@ These measurements predate the Form flowchart path and describe the earlier
 mmdr fixtures and sizing policy.
 
 - Pinned upstream scene API: `3726ccbffe0e8032361eb9668694b24f77858060`.
-- `cargo test -p jcode-desktop-ui --lib mermaid -- --test-threads=1`:
+- `cargo test -p copie-desktop-ui --lib mermaid -- --test-threads=1`:
   **18 passed**, including all 23 diagram families, three real streamed transcript
   sizing/resize tests, scene cache/theme checks, and media preview behavior.
 - `cargo build -p jcode-desktop`: passed with the pinned Git dependency.
@@ -90,7 +90,7 @@ mmdr fixtures and sizing policy.
 ```sh
 python3 scripts/accept-native-mermaid.py \
   target/mermaid-native-light-final.png target/mermaid-native-dark-final.png --self-test
-cargo test -p jcode-desktop-ui --lib native_mermaid_integration_tests \
+cargo test -p copie-desktop-ui --lib native_mermaid_integration_tests \
   -- --test-threads=1 --nocapture
 ```
 

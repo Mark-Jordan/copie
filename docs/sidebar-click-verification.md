@@ -31,8 +31,8 @@ without changing session ordering, panel layout, or wheel handling.
 Commands:
 
 ```sh
-cargo test -p jcode-desktop-ui sidebar -- --nocapture
-cargo test -p jcode-desktop-ui clicking_scrolled_history_rows -- --nocapture
+cargo test -p copie-desktop-ui sidebar -- --nocapture
+cargo test -p copie-desktop-ui clicking_scrolled_history_rows -- --nocapture
 python3 scripts/screenshot.py target/ui-review-history-fixed.png --history-interact
 python3 scripts/screenshot.py target/ui-review-history-fixed-normal.png --history-interact --layout-mode normal --no-build
 ```

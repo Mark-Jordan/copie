@@ -26,7 +26,7 @@ is not an unconditional guarantee of attachment to an offscreen panel.
 
 ## Verification
 
-- `cargo test -p jcode-desktop-ui live_tabs --lib -- --nocapture`: nine passed.
+- `cargo test -p copie-desktop-ui live_tabs --lib -- --nocapture`: nine passed.
   The integrated rerun also passed with the concurrently developed working-emoji
   renderer. Geometry checks cover 1–200 tabs, widths 0–2400px, and first/middle/last
   selections. Motion checks cover intermediate expansion/lift, reversal without

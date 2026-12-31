@@ -30,7 +30,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=repo / 'target/debug/jcode-desktop')
     parser.add_argument('--hot-reload', action='store_true',
                         help='also send R with CARGO=/usr/bin/true and a matching prebuilt UI')
-    parser.add_argument('--plugin', type=Path, default=repo / 'target/debug/libjcode_desktop_ui.so')
+    parser.add_argument('--plugin', type=Path, default=repo / 'target/debug/libcopie_desktop_ui.so')
     parser.add_argument('--cycles', type=int, default=3)
     parser.add_argument('--timeout', type=float, default=45)
     parser.add_argument('--close-method', choices=('alt-f4', 'wmctrl'), default='alt-f4')

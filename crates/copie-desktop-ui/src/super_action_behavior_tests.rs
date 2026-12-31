@@ -1,0 +1,582 @@
+//! Behavioral coverage beyond the 42-binding registration audit.
+//!
+//! Every action enters through GPUI's public keystroke dispatcher, from both
+//! root and composer focus. Recording bridges never start a runtime/provider.
+//! Gmail/Todoist cover only reuse of an existing fixture panel: Todoist's real
+//! constructor starts service workers and Gmail's applet spawns a provider, so
+//! neither is created here.
+//! Run with `cargo test -p copie-desktop-ui --lib super_action_behavior_tests
+//! -- --test-threads=1`, since theme selection is process-global.
+#![cfg(not(target_os = "macos"))]
+
+use super::*;
+use std::sync::mpsc::Receiver;
+
+fn setup(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut gpui::VisualTestContext,
+    Receiver<Command>,
+) {
+    cx.update(crate::bind_workspace_keys);
+    let (bridge, commands) = harness::spawn_recording();
+    let (workspace, vcx) = cx.add_window_view(|_, cx| {
+        let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+        workspace.set_test_bridge(bridge);
+        // Keep these tests independent of the user's selected layout and motion.
+        workspace.layout_mode = crate::config::LayoutMode::Normal;
+        workspace.hints_progress = AnimatedValue::new(0.0, Duration::ZERO);
+        workspace.push_test_panel("source-session", cx);
+        workspace.push_test_panel("neighbor-session", cx);
+        workspace
+    });
+    vcx.run_until_parked();
+    assert!(commands.try_recv().is_err());
+    (workspace, vcx, commands)
+}
+
+fn focus(workspace: &Entity<Workspace>, vcx: &mut gpui::VisualTestContext, composer: bool) {
+    vcx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_active(0, cx);
+            if composer {
+                workspace.focus_active(window, cx);
+            } else {
+                window.focus(&workspace.focus_handle, cx);
+            }
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        let handle = if composer {
+            workspace.slots[0].panel.read(cx).input_focus_handle(cx)
+        } else {
+            workspace.focus_handle.clone()
+        };
+        assert!(handle.is_focused(window), "composer={composer}");
+    });
+}
+
+/// This GPUI version names its public primitive `dispatch_keystroke` (singular).
+/// Do not dispatch an Action directly: parsing, keymap matching, and bubbling
+/// through the rendered focus tree are part of the behavior being verified.
+fn dispatch_keystrokes(vcx: &mut gpui::VisualTestContext, keys: &str) {
+    for key in keys.split_whitespace() {
+        vcx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        });
+        vcx.run_until_parked();
+    }
+}
+
+fn assert_painted(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let bounds = vcx
+        .debug_bounds(selector)
+        .expect("surface should be painted");
+    assert!(
+        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+        "{selector}"
+    );
+}
+
+#[gpui::test]
+fn super_slash_toggles_visible_hints_from_root_and_composer(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        assert!(vcx.debug_bounds("coach-card").is_none());
+        dispatch_keystrokes(vcx, "super-/");
+        workspace.read_with(vcx, |w, _| assert!(w.hints_overlay));
+        assert_painted(vcx, "coach-card");
+        dispatch_keystrokes(vcx, "super-/");
+        workspace.read_with(vcx, |w, _| assert!(!w.hints_overlay));
+        assert!(vcx.debug_bounds("coach-card").is_none());
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn super_shift_s_toggles_showcase_cue_from_root_and_composer(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        dispatch_keystrokes(vcx, "super-shift-s");
+        workspace.read_with(vcx, |w, _| {
+            assert!(!w.showcase_mode);
+            assert!(w.showcase_cue.is_none());
+        });
+        assert!(vcx.debug_bounds("showcase-shortcut").is_none());
+        dispatch_keystrokes(vcx, "super-shift-s");
+        workspace.read_with(vcx, |w, _| {
+            assert!(w.showcase_mode);
+            let cue = w.showcase_cue.as_ref().expect("enabled feedback");
+            assert_eq!(cue.shortcut, "Super + Shift + S");
+            assert_eq!(cue.action, "Showcase mode on");
+        });
+        assert_painted(vcx, "showcase-shortcut");
+        assert_painted(vcx, "showcase-action");
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn super_shift_t_cycles_all_theme_presets_from_root_and_composer(cx: &mut gpui::TestAppContext) {
+    // Theme selection is process-global. Restore it even if an assertion fails.
+    // config::persist_theme is a no-op in unit tests, so no user config is written.
+    struct RestoreTheme(ThemePreset);
+    impl Drop for RestoreTheme {
+        fn drop(&mut self) {
+            Theme::select(self.0);
+        }
+    }
+    let _theme = crate::theme::test_theme_lock();
+    let _restore = RestoreTheme(Theme::active_preset());
+    let (workspace, vcx, commands) = setup(cx);
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        let initial = Theme::active_preset();
+        let mut expected = initial;
+        for _ in ThemePreset::ALL {
+            expected = expected.next();
+            dispatch_keystrokes(vcx, "super-shift-t");
+            assert_eq!(Theme::active_preset(), expected, "composer={composer}");
+            assert_painted(vcx, "workspace-canvas");
+        }
+        assert_eq!(Theme::active_preset(), initial, "theme cycle wraps");
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn super_b_toggles_sidebar_without_mutating_panels(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        let ids = workspace.read_with(vcx, |w, _| {
+            w.slots
+                .iter()
+                .map(|s| s.panel.entity_id())
+                .collect::<Vec<_>>()
+        });
+        assert_painted(vcx, "sidebar");
+        let before = vcx.debug_bounds("workspace-canvas").unwrap();
+        dispatch_keystrokes(vcx, "super-b");
+        workspace.read_with(vcx, |w, _| assert!(!w.show_sidebar));
+        assert!(vcx.debug_bounds("sidebar").is_none());
+        assert!(vcx.debug_bounds("workspace-canvas").unwrap().size.width > before.size.width);
+        dispatch_keystrokes(vcx, "super-b");
+        assert_painted(vcx, "sidebar");
+        workspace.read_with(vcx, |w, _| {
+            assert!(w.show_sidebar);
+            assert_eq!(w.active, 0);
+            assert_eq!(
+                w.slots
+                    .iter()
+                    .map(|s| s.panel.entity_id())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+        });
+    }
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn super_space_emits_one_fork_for_the_focused_session(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        dispatch_keystrokes(vcx, "super-space");
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::Fork { session_id }) if session_id == "source-session")
+        );
+        assert!(commands.try_recv().is_err(), "one command per keypress");
+        workspace.read_with(vcx, |w, _| assert_eq!(w.slots.len(), 2));
+    }
+    // Pending drafts must not send a placeholder ID to a real fork operation.
+    workspace.update(vcx, |w, cx| {
+        w.slots[0].panel.update(cx, |p, _| {
+            p.session_id = "startup://draft/not-created".into()
+        })
+    });
+    for composer in [false, true] {
+        focus(&workspace, vcx, composer);
+        dispatch_keystrokes(vcx, "super-space");
+        assert!(commands.try_recv().is_err(), "pending sessions cannot fork");
+    }
+}
+
+#[gpui::test]
+fn super_t_inserts_and_focuses_an_inert_terminal(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for (iteration, composer) in [false, true].into_iter().enumerate() {
+        focus(&workspace, vcx, composer);
+        dispatch_keystrokes(vcx, "super-t");
+        vcx.update(|window, cx| {
+            let w = workspace.read(cx);
+            assert_eq!(w.slots.len(), 3 + iteration);
+            assert_eq!(w.active, 1, "terminal is inserted immediately right");
+            let panel = w.slots[1].panel.read(cx);
+            assert_eq!(panel.session_id, "terminal");
+            assert!(panel.test_terminal_contents(cx).is_some());
+            assert_eq!(
+                panel.snapshot(cx).terminal_resource_id,
+                None,
+                "inert host never creates a PTY"
+            );
+            assert!(panel.input_focus_handle(cx).is_focused(window));
+        });
+        assert_painted(vcx, "plain-terminal");
+        dispatch_keystrokes(vcx, "super-space");
+        assert!(commands.try_recv().is_err(), "terminals cannot fork");
+    }
+}
+
+#[gpui::test]
+fn clicking_terminal_in_workspace_keeps_terminal_focused_and_active(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, _commands) = setup(cx);
+    focus(&workspace, vcx, true);
+    dispatch_keystrokes(vcx, "super-t");
+    vcx.refresh().unwrap();
+
+    // First click while the terminal is already active: left-click must not
+    // bubble to the workspace surface handler and steal focus.
+    let bounds = vcx
+        .debug_bounds("plain-terminal")
+        .expect("terminal should be painted");
+    let center = bounds.center();
+    vcx.simulate_click(center, gpui::Modifiers::none());
+    vcx.refresh().unwrap();
+    vcx.update(|window, cx| {
+        let w = workspace.read(cx);
+        assert_eq!(w.active, 1);
+        assert!(
+            w.slots[1].panel.read(cx).input_focus_handle(cx).is_focused(window),
+            "left-clicking an active terminal must keep keyboard focus on the terminal"
+        );
+    });
+
+    // Move focus back to the left chat panel, then left-click the terminal
+    // again: the workspace must activate the terminal pane AND focus it.
+    focus(&workspace, vcx, true);
+    vcx.refresh().unwrap();
+    let bounds = vcx
+        .debug_bounds("plain-terminal")
+        .expect("terminal should still be painted");
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.refresh().unwrap();
+    vcx.update(|window, cx| {
+        let w = workspace.read(cx);
+        assert_eq!(w.active, 1, "left-clicking an inactive terminal must activate its pane");
+        assert!(
+            w.slots[1].panel.read(cx).input_focus_handle(cx).is_focused(window),
+            "left-clicking an inactive terminal must focus the terminal for typing"
+        );
+    });
+}
+
+#[gpui::test]
+fn caption_buttons_stay_clickable_after_terminal_opens(cx: &mut gpui::TestAppContext) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    // The user's layout is FolderTabs with several sessions open, and the
+    // terminal is opened into that row.
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-session-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ];
+    let press = |vcx: &mut gpui::VisualTestContext, selector: &'static str, area, context: &str| {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} painted {context}"));
+        let center = bounds.center();
+        vcx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} native hit test {context}"
+        );
+        // `handle_nc_mouse_down_msg` dispatches the press into GPUI before it
+        // records which caption button is held. If any listener claims it, the
+        // native caption action is skipped and the button is dead.
+        let down = vcx.update(|window, cx| {
+            assert!(
+                window.captured_hitbox().is_none(),
+                "no pointer capture may route the caption press elsewhere {context}"
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            )
+        });
+        assert!(
+            down.propagate,
+            "{selector} native press must not be swallowed by a GPUI listener {context}"
+        );
+        let up = vcx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            )
+        });
+        assert!(
+            up.propagate,
+            "{selector} native release must not be swallowed by a GPUI listener {context}"
+        );
+        vcx.run_until_parked();
+    };
+    let check_buttons = |vcx: &mut gpui::VisualTestContext, context: &str| {
+        for (selector, area) in buttons {
+            let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} painted {context}"));
+            vcx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+            vcx.run_until_parked();
+            assert_eq!(
+                vcx.update(|window, _| window.debug_window_control_area()),
+                Some(area),
+                "{selector} native hit test {context}"
+            );
+        }
+    };
+    check_buttons(vcx, "before a terminal exists");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "before a terminal exists");
+    }
+
+    focus(&workspace, vcx, true);
+    dispatch_keystrokes(vcx, "super-t");
+    vcx.run_until_parked();
+    check_buttons(vcx, "after a terminal opens");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "after a terminal opens");
+    }
+
+    // A terminal cursor blink notifies only the terminal panel view.
+    let panel = workspace.read_with(vcx, |w, _| w.slots[w.active].panel.clone());
+    vcx.update(|_, cx| {
+        panel.update(cx, |panel, cx| panel.notify_terminal_for_test(cx));
+    });
+    vcx.run_until_parked();
+    check_buttons(vcx, "after a terminal blink redraw");
+    for (selector, area) in buttons {
+        press(vcx, selector, area, "after a terminal blink redraw");
+    }
+}
+
+/// The caption hit test must not depend on a fresh mouse event. A workspace
+/// repaint while the pointer rests on a caption button (a streaming update, a
+/// terminal redraw, or activation) must keep reporting that button to
+/// `WM_NCHITTEST` instead of falling back to the drag caption.
+#[gpui::test]
+fn caption_buttons_stay_hittable_after_workspace_repaint(cx: &mut gpui::TestAppContext) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-repaint-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ];
+    for (selector, area) in buttons {
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"));
+        let center = bounds.center();
+        vcx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} before repaint"
+        );
+        // Repaint the workspace root without moving the mouse. The pointer is
+        // still over the button.
+        vcx.update(|_, cx| {
+            workspace.update(cx, |_, cx| cx.notify());
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(area),
+            "{selector} after workspace repaint without mouse movement"
+        );
+    }
+}
+
+/// `WM_NCHITTEST` carries the pointer position in lParam and is processed
+/// before the queued mouse-move messages. The platform callback must resolve
+/// the button from that position, not from the last mouse event, or a click
+/// that lands on a caption button while the cached pointer is still on the
+/// drag area is answered as `HTCAPTION` and drags the window.
+#[gpui::test]
+fn caption_hit_test_uses_the_message_position_not_the_last_mouse_event(
+    cx: &mut gpui::TestAppContext,
+) {
+    if !crate::window_caption::enabled() {
+        return;
+    }
+    let (workspace, vcx, _commands) = setup(cx);
+    vcx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.layout_mode = crate::config::LayoutMode::FolderTabs;
+            for index in 0..4 {
+                workspace.push_test_panel(&format!("caption-stale-{index}"), cx);
+            }
+            workspace.set_active(0, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    let drag = vcx
+        .debug_bounds("window-caption-drag")
+        .expect("caption drag area painted");
+    let drag_point = gpui::point(drag.origin.x + gpui::px(8.0), drag.center().y);
+    vcx.simulate_mouse_move(drag_point, None, gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|window, _| window.debug_window_control_area()),
+        Some(gpui::WindowControlArea::Drag),
+        "pointer rests on the drag caption"
+    );
+
+    for (selector, area) in [
+        ("window-caption-minimize", gpui::WindowControlArea::Min),
+        ("window-caption-maximize", gpui::WindowControlArea::Max),
+        ("window-caption-close", gpui::WindowControlArea::Close),
+    ] {
+        let center = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} painted"))
+            .center();
+        // The hit test message names the button, while the cached mouse event
+        // still names the drag area.
+        assert_eq!(
+            vcx.hit_test_window_control_at(center),
+            Some(area),
+            "{selector} hit test at the message position"
+        );
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area_at(center)),
+            Some(area),
+            "{selector} window control area at the message position"
+        );
+        assert_eq!(
+            vcx.update(|window, _| window.debug_window_control_area()),
+            Some(gpui::WindowControlArea::Drag),
+            "the cached pointer position must not be used for the hit test"
+        );
+    }
+}
+
+#[gpui::test]
+fn super_shift_slash_creates_correlated_help_and_records_its_prompt(cx: &mut gpui::TestAppContext) {
+    let (workspace, vcx, commands) = setup(cx);
+    for (iteration, composer) in [false, true].into_iter().enumerate() {
+        focus(&workspace, vcx, composer);
+        dispatch_keystrokes(vcx, "super-/");
+        assert_painted(vcx, "coach-card");
+        dispatch_keystrokes(vcx, "super-shift-/");
+        let request_id = match commands.try_recv().expect("help creation request") {
+            Command::CreateSession {
+                request_id: Some(id),
+                working_dir,
+            } => {
+                assert_eq!(working_dir, default_working_dir());
+                assert!(id.starts_with("startup://draft/help/"));
+                id
+            }
+            _ => panic!("help must emit one local correlated creation"),
+        };
+        assert!(
+            commands.try_recv().is_err(),
+            "no prompt sent before creation reply"
+        );
+        assert!(vcx.debug_bounds("coach-card").is_none());
+        vcx.update(|window, cx| {
+            let w = workspace.read(cx);
+            assert!(!w.hints_overlay);
+            assert_eq!(w.slots.len(), 3 + iteration);
+            assert_eq!(w.active, 1);
+            let panel = w.slots[1].panel.read(cx);
+            assert_eq!(panel.session_id, request_id);
+            assert!(panel.input_focus_handle(cx).is_focused(window));
+        });
+        let session_id = format!("created-help-{iteration}");
+        workspace.update(vcx, |w, cx| {
+            w.apply(
+                Update::SessionCreated {
+                    session: jcode_sdk::SessionInfo {
+                        user_connected: false,
+                        session_id: session_id.clone(),
+                        role: None,
+                        project_id: None,
+                        project_origin: None,
+                        worker_function: None,
+                        title: Some("Help".into()),
+                        working_dir: default_working_dir(),
+                        status: "idle".into(),
+                        transcript_bytes: None,
+                        saved: false,
+                        updated_at_ms: None,
+                        last_active_at_ms: None,
+                        archived: false,
+                        archived_at_ms: None,
+                        save_label: None,
+                        parent_session_id: None,
+                        agent_label: None,
+                        swarm_status: None,
+                        edit_stats: None,
+                    },
+                    request_id: Some(request_id),
+                },
+                cx,
+            )
+        });
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::Send { session_id: id, content, images, .. })
+            if id == session_id && content == HELP_SESSION_PROMPT && images.is_empty())
+        );
+        assert!(
+            commands.try_recv().is_err(),
+            "help prompt sent exactly once, to recording bridge only"
+        );
+        workspace.read_with(vcx, |w, cx| {
+            assert_eq!(w.slots[1].panel.read(cx).session_id, session_id)
+        });
+    }
+}
