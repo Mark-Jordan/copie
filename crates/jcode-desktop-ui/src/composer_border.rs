@@ -99,9 +99,32 @@ fn ring_path(
     let k = rad * 0.5523;
 
     let mut path = PathBuilder::stroke(px(stroke));
-    if open_top || !round {
-        path.move_to(point(px(l), px(t)));
-    } else {
+    if open_top {
+        // Start at the top-right square end so the stroke travels down the
+        // right side, around the bottom, and back up the left side.
+        path.move_to(point(px(r), px(t)));
+        if round {
+            path.line_to(point(px(r), px(b - rad)));
+            path.cubic_bezier_to(
+                point(px(r - rad), px(b)),
+                point(px(r), px(b - rad + k)),
+                point(px(r - rad + k), px(b)),
+            );
+            path.line_to(point(px(l + rad), px(b)));
+            path.cubic_bezier_to(
+                point(px(l), px(b - rad)),
+                point(px(l + rad - k), px(b)),
+                point(px(l), px(b - rad + k)),
+            );
+            path.line_to(point(px(l), px(t)));
+        } else {
+            path.line_to(point(px(r), px(b)));
+            path.line_to(point(px(l), px(b)));
+            path.line_to(point(px(l), px(t)));
+        }
+        return path.build().ok();
+    }
+    if round {
         path.move_to(point(px(l + rad), px(t)));
         path.line_to(point(px(r - rad), px(t)));
         path.cubic_bezier_to(
@@ -109,8 +132,6 @@ fn ring_path(
             point(px(r - rad + k), px(t)),
             point(px(r), px(t + rad - k)),
         );
-    }
-    if round {
         path.line_to(point(px(r), px(b - rad)));
         path.cubic_bezier_to(
             point(px(r - rad), px(b)),
@@ -124,23 +145,18 @@ fn ring_path(
             point(px(l), px(b - rad + k)),
         );
         path.line_to(point(px(l), px(t + rad)));
-        if !open_top {
-            path.cubic_bezier_to(
-                point(px(l + rad), px(t)),
-                point(px(l), px(t + rad - k)),
-                point(px(l + rad - k), px(t)),
-            );
-        }
+        path.cubic_bezier_to(
+            point(px(l + rad), px(t)),
+            point(px(l), px(t + rad - k)),
+            point(px(l + rad - k), px(t)),
+        );
     } else {
+        path.move_to(point(px(l), px(t)));
+        path.line_to(point(px(r), px(t)));
         path.line_to(point(px(r), px(b)));
         path.line_to(point(px(l), px(b)));
-        if !open_top {
-            path.line_to(point(px(l), px(t)));
-        }
     }
-    if !open_top {
-        path.close();
-    }
+    path.close();
     path.build().ok()
 }
 
@@ -262,5 +278,29 @@ impl Render for ComposerBorder {
         .absolute()
         .inset_0()
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both the closed box and the open-top U attached to a prompt queue may
+    /// only put ink on the sides, never a chord across the middle.
+    #[test]
+    fn ring_path_stays_on_the_box_border() {
+        for open_top in [false, true] {
+            let path = ring_path(0., 0., 400., 40., 18., 1., open_top).expect("ring path");
+            for vertex in &path.vertices {
+                let x = f32::from(vertex.xy_position.x);
+                let y = f32::from(vertex.xy_position.y);
+                if x > 20.0 && x < 380.0 {
+                    assert!(
+                        y <= 2.0 || y >= 38.0,
+                        "open_top={open_top}: vertex ({x}, {y}) lies inside the box"
+                    );
+                }
+            }
+        }
     }
 }

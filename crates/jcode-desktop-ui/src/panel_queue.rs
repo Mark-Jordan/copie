@@ -382,7 +382,7 @@ impl Panel {
                 .border_1()
                 .border_b_0()
                 .border_color(border_color)
-                .bg(theme.INPUT_BG)
+                .bg(theme.input_background())
                 .px_2()
                 .pt_2()
                 .pb_1()
