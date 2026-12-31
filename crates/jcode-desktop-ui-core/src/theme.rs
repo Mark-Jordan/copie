@@ -279,14 +279,10 @@ impl Theme {
         if !Self::selected().is_translucent() {
             return gpui::WindowBackgroundAppearance::Opaque;
         }
-        if Self::background_opacity() < 1.0 || cfg!(target_os = "windows") {
-            // Below full opacity the user is asking to see through the window.
-            // Windows' acrylic backdrop also tints and darkens light glass, so
-            // the palette's own alpha composites over the desktop directly.
-            gpui::WindowBackgroundAppearance::Transparent
-        } else {
-            gpui::WindowBackgroundAppearance::Blurred
-        }
+        // Translucent palettes only exist below full opacity; the palette's
+        // own alpha composites over the desktop directly, without the tinted
+        // acrylic backdrop.
+        gpui::WindowBackgroundAppearance::Transparent
     }
 
     /// Apply the palette's window background when it changes. `applied`
@@ -320,7 +316,8 @@ impl Theme {
         theme
     }
 
-    /// Scale the three region surfaces by the whole-app opacity. Text,
+    /// Set the three region surfaces from the whole-app opacity, so 100% is
+    /// fully opaque for every palette including the glass themes. Text,
     /// borders, accent fills, prompt cards and popovers keep their palette
     /// alpha so content stays legible over the desktop.
     ///
@@ -332,9 +329,6 @@ impl Theme {
     /// inputs, tool cards) stay opaque so text never sits on a desktop blend.
     fn apply_background_opacity(&mut self, opacity: f32) {
         let opacity = crate::config::normalize_background_opacity(opacity);
-        if opacity >= 1.0 {
-            return;
-        }
         let floors = [
             self.legibility_floor(self.BG),
             self.legibility_floor(self.PANEL_BG),
@@ -344,7 +338,21 @@ impl Theme {
             .into_iter()
             .zip(floors)
         {
-            color.a = (color.a * opacity).max(floor);
+            color.a = opacity.max(floor);
+        }
+        if opacity >= 1.0 {
+            // The glass themes ship translucent content surfaces; at 100%
+            // the whole window is opaque, so make them solid paper too.
+            for color in [
+                &mut self.TOOL_BG,
+                &mut self.CODE_BG,
+                &mut self.CODE_HEADER_BG,
+                &mut self.INLINE_CODE_BG,
+                &mut self.INPUT_BG,
+                &mut self.MINIMAP_BG,
+            ] {
+                color.a = 1.0;
+            }
         }
     }
 
@@ -1586,14 +1594,20 @@ mod tests {
         assert_eq!(translucent.popover_background().a, 1.0);
         assert_eq!(translucent.prompt_background(0).a, 1.0);
 
-        // A palette that already ships translucent paper stays translucent at
-        // full opacity and still dims from there.
+        // Glass themes follow the slider too: 100% is fully opaque, lower
+        // values turn translucent instead of only stacking on built-in alpha.
         let glass = &raw[ThemePreset::Glass.index()];
         let glass_opaque = Theme::configured(glass.clone(), 1.0);
-        assert!(glass_opaque.is_translucent());
-        assert_eq!(glass_opaque.BG.a, glass.BG.a);
+        assert!(!glass_opaque.is_translucent());
+        assert_eq!(glass_opaque.BG.a, 1.0);
+        assert_eq!(glass_opaque.PANEL_BG.a, 1.0);
+        assert_eq!(glass_opaque.HEADER_BG.a, 1.0);
+        assert_eq!(glass_opaque.TOOL_BG.a, 1.0);
+        assert_eq!(glass_opaque.CODE_BG.a, 1.0);
+        assert_eq!(glass_opaque.INPUT_BG.a, 1.0);
         let glass_dimmed = Theme::configured(glass.clone(), 0.5);
-        assert!(glass_dimmed.BG.a <= glass.BG.a);
+        assert!(glass_dimmed.is_translucent());
+        assert!(glass_dimmed.BG.a >= 0.5 && glass_dimmed.BG.a < 1.0);
         let surface = over(glass_dimmed.BG, rgb_c(0xffffff));
         assert!(contrast(glass_dimmed.TEXT, surface) >= 4.5);
         assert!(contrast(glass_dimmed.TEXT_DIM, surface) >= 4.5);
@@ -1760,17 +1774,25 @@ mod tests {
     }
 
     #[test]
-    fn glass_skips_the_acrylic_tint_on_windows() {
+    fn glass_opacity_setting_reaches_opaque_and_uses_plain_transparency() {
         let _guard = test_theme_lock();
-        let original = Theme::active_preset();
+        let original_preset = Theme::active_preset();
+        let original_opacity = Theme::background_opacity();
         Theme::select(ThemePreset::LightGlass);
-        if cfg!(target_os = "windows") {
-            assert_eq!(
-                Theme::window_background(),
-                gpui::WindowBackgroundAppearance::Transparent
-            );
-        }
-        Theme::select(original);
+        Theme::set_background_opacity(1.0);
+        assert!(!Theme::global().is_translucent());
+        assert_eq!(
+            Theme::window_background(),
+            gpui::WindowBackgroundAppearance::Opaque
+        );
+        Theme::set_background_opacity(0.5);
+        assert!(Theme::global().is_translucent());
+        assert_eq!(
+            Theme::window_background(),
+            gpui::WindowBackgroundAppearance::Transparent
+        );
+        Theme::set_background_opacity(original_opacity);
+        Theme::select(original_preset);
     }
 
     #[test]
