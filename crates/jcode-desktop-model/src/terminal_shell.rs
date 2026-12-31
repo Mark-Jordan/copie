@@ -122,10 +122,24 @@ fn first_in_path(environment: &ShellEnvironment, names: &[&str]) -> Option<PathB
         .find_map(|name| environment.path_dirs.iter().find_map(|dir| executable(dir, name)))
 }
 
-/// `…\Git\cmd\git.exe` and `…\Git\bin\git.exe` both point at `…\Git\bin\bash.exe`.
+/// `…\Git\cmd\git.exe`, `…\Git\bin\git.exe` and `…\Git\mingw64\bin\git.exe`
+/// all belong to a Git install whose shell is `…\Git\bin\bash.exe`.
 fn git_bash_beside(git: &Path) -> Option<PathBuf> {
-    let root = git.parent()?.parent()?;
-    executable(&root.join("bin"), "bash.exe")
+    git.ancestors().skip(1).take(3).find_map(|root| {
+        executable(&root.join("bin"), "bash.exe")
+            .or_else(|| executable(&root.join("usr/bin"), "bash.exe"))
+    })
+}
+
+/// Windows ships `System32\bash.exe` and a WindowsApps `bash.exe` (WSL
+/// launchers); only a bash under a Git install is Git Bash.
+fn is_git_bash(path: &Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case("git")
+    })
 }
 
 pub fn detect(environment: &ShellEnvironment) -> Detected {
@@ -135,7 +149,8 @@ pub fn detect(environment: &ShellEnvironment) -> Detected {
             .iter()
             .find_map(|root| executable(&root.join("PowerShell/7"), "pwsh.exe"))
     });
-    let git_bash = first_in_path(environment, &["bash.exe"])
+    let git_bash = first_in_path(environment, &["git.exe"])
+        .and_then(|git| git_bash_beside(&git))
         .or_else(|| {
             environment
                 .roots
@@ -143,7 +158,10 @@ pub fn detect(environment: &ShellEnvironment) -> Detected {
                 .find_map(|root| executable(&root.join("Git/bin"), "bash.exe"))
         })
         .or_else(|| {
-            first_in_path(environment, &["git.exe"]).and_then(|git| git_bash_beside(&git))
+            environment.path_dirs.iter().find_map(|dir| {
+                let candidate = executable(dir, "bash.exe")?;
+                is_git_bash(&candidate).then_some(candidate)
+            })
         });
     let cmd = environment
         .comspec
@@ -451,6 +469,33 @@ mod tests {
         });
         assert_eq!(detected.git_bash, Some(install.join("bin/bash.exe")));
         assert!(resolve_spec(GIT_BASH, &detected).is_some());
+        // The mingw64 copy of git.exe resolves to the same install too.
+        touch(&install.join("mingw64/bin/git.exe"));
+        let detected = detect(&ShellEnvironment {
+            path_dirs: vec![install.join("mingw64/bin")],
+            roots: Vec::new(),
+            comspec: None,
+            system_root: None,
+        });
+        assert_eq!(detected.git_bash, Some(install.join("bin/bash.exe")));
+    }
+
+    #[test]
+    fn detection_ignores_wsl_bash_stubs_ahead_of_git_bash() {
+        let temp = tempfile::tempdir().unwrap();
+        let system = temp.path().join("Windows/System32");
+        let apps = temp.path().join("Microsoft/WindowsApps");
+        let git = temp.path().join("Git/usr/bin");
+        touch(&system.join("bash.exe"));
+        touch(&apps.join("bash.exe"));
+        touch(&git.join("bash.exe"));
+        let detected = detect(&ShellEnvironment {
+            path_dirs: vec![system, apps, git.clone()],
+            roots: Vec::new(),
+            comspec: None,
+            system_root: None,
+        });
+        assert_eq!(detected.git_bash, Some(git.join("bash.exe")));
     }
 
     #[test]
