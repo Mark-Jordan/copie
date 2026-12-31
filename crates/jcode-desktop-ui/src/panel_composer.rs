@@ -280,8 +280,11 @@ impl Panel {
                     })),
             );
         let strips = self.render_composer_applets(window, cx);
+        let composer_area = self.composer_area_bounds.clone();
+        let composer_panel = cx.entity().downgrade();
         div()
             .debug_selector(|| "composer".into())
+            .relative()
             .w_full()
             .min_w_0()
             .flex()
@@ -335,6 +338,54 @@ impl Panel {
                     ),
             )
             .child(pills)
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |rect, _, window, cx| {
+                        composer_area.set(Some(rect));
+                        let panel = composer_panel.clone();
+                        let composer_area = composer_area.clone();
+                        // A press anywhere outside the composer and its
+                        // suggestion panel dismisses the panel and clears the
+                        // command still sitting in the input.
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseDownEvent, phase, _window, cx| {
+                                if phase != gpui::DispatchPhase::Capture
+                                    || event.button != gpui::MouseButton::Left
+                                {
+                                    return;
+                                }
+                                let position = event.position;
+                                if composer_area
+                                    .get()
+                                    .is_some_and(|bounds| bounds.contains(&position))
+                                {
+                                    return;
+                                }
+                                let Some(panel) = panel.upgrade() else {
+                                    return;
+                                };
+                                panel.update(cx, |panel, cx| {
+                                    let dismiss = {
+                                        let input = panel.input.read(cx);
+                                        input.command_overlay_open()
+                                            && !input
+                                                .command_popup_bounds()
+                                                .is_some_and(|bounds| bounds.contains(&position))
+                                    };
+                                    if dismiss {
+                                        panel.dismiss_command_overlay(cx);
+                                    }
+                                });
+                            },
+                        );
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .into_any_element()
     }
 

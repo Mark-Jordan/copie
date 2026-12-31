@@ -171,6 +171,9 @@ pub struct PromptInput {
     voice_preview: Option<String>,
     voice_preview_scroll: gpui::ScrollHandle,
     composer_bounds: paste_preview::MeasuredBounds,
+    /// Last painted bounds of the slash-command suggestion panel. Used to
+    /// tell clicks on the panel from clicks on empty space around it.
+    command_popup_bounds: paste_preview::MeasuredBounds,
     visual_line_count: usize,
     is_selecting: bool,
     undo: Vec<String>,
@@ -580,6 +583,7 @@ impl PromptInput {
             voice_preview: None,
             voice_preview_scroll: gpui::ScrollHandle::new(),
             composer_bounds: Default::default(),
+            command_popup_bounds: Default::default(),
             visual_line_count: 1,
             is_selecting: false,
             undo: Vec::new(),
@@ -1480,6 +1484,33 @@ impl PromptInput {
         } else if self.content.trim() == "/model"
             || self.content.trim_start().starts_with("/model ")
         {
+            self.set_content(String::new(), cx);
+        }
+    }
+
+    /// Whether the slash-command panel (command palette, model or effort
+    /// list) is showing under the composer right now.
+    pub(crate) fn command_overlay_open(&self) -> bool {
+        self.command_completion
+            && self.content.trim_start().starts_with('/')
+            && (!self.command_suggestions().is_empty()
+                || self.content.trim_start().starts_with("/model "))
+    }
+
+    /// Last painted bounds of the suggestion panel, if it has been laid out.
+    pub(crate) fn command_popup_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.command_popup_bounds.get()
+    }
+
+    /// Close the suggestion panel and take its command out of the composer.
+    /// Menus opened from a pill put back the draft they stashed.
+    pub(crate) fn cancel_command_overlay(&mut self, cx: &mut Context<Self>) {
+        let content = self.content.trim_start();
+        if content == "/model" || content.starts_with("/model ") {
+            self.close_model_menu(cx);
+        } else if self.effort_menu_open() {
+            self.close_effort_menu(cx);
+        } else if self.command_completion && content.starts_with('/') && !content.contains('\n') {
             self.set_content(String::new(), cx);
         }
     }
@@ -2452,6 +2483,7 @@ impl Render for PromptInput {
                         div()
                             .id("slash-command-suggestions")
                             .debug_selector(|| "slash-command-overlay".into())
+                            .relative()
                             .w_full()
                             .max_h_full()
                             .opacity(0.65 + 0.35 * menu_progress)
@@ -2463,6 +2495,9 @@ impl Render for PromptInput {
                             .bg(Theme::global().HEADER_BG)
                             .shadow_lg()
                             .occlude()
+                            .child(paste_preview::bounds_marker(
+                                self.command_popup_bounds.clone(),
+                            ))
                             .child(
                                 div()
                                     .relative()

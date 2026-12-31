@@ -602,6 +602,9 @@ pub struct Panel {
     /// Height of the floating composer dock. The transcript scrolls beneath
     /// it, padded by this much so the live end still clears the composer.
     composer_dock_height: f32,
+    /// Last painted bounds of the whole composer (input plus pill row). A
+    /// press outside it and outside the suggestion panel dismisses that panel.
+    composer_area_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Eased screen position of the live activity row.
     steady_activity: steady_activity::SteadyCell,
     /// Padding last applied to the final transcript row. A change must
@@ -1178,6 +1181,7 @@ impl Panel {
             stick_to_bottom: true,
             transcript_end_visible: true,
             composer_dock_height: 0.0,
+            composer_area_bounds: Default::default(),
             steady_activity: Default::default(),
             transcript_end_pad: 0.0,
             pending_history_scroll: None,
@@ -2522,6 +2526,18 @@ impl Panel {
         self.model_picker_open = false;
         let input = self.input.clone();
         cx.defer(move |cx| input.update(cx, |input, cx| input.close_model_menu(cx)));
+        cx.notify();
+    }
+
+    /// Dismiss the composer's slash-command panel (command palette, model or
+    /// effort list) and clear its command from the input.
+    pub(super) fn dismiss_command_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.model_picker_open {
+            self.close_model_picker(cx);
+            return;
+        }
+        self.input
+            .update(cx, |input, cx| input.cancel_command_overlay(cx));
         cx.notify();
     }
 
@@ -10043,6 +10059,122 @@ mod tests {
                 "composer focus retained"
             )
         });
+    }
+
+    #[gpui::test]
+    fn clicking_outside_the_composer_dismisses_the_slash_command_panel(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| crate::input::bind_keys(cx));
+        let (bridge, commands) = crate::harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            workspace.push_test_panel("session-a", cx);
+            workspace
+        });
+        let mut panel = None;
+        workspace.update(vcx, |workspace, cx| {
+            panel = workspace.test_panel(0);
+            panel.as_ref().unwrap().update(cx, |panel, cx| {
+                panel.apply(
+                    &ApiEvent::RuntimeInfo {
+                        session_id: "session-a".into(),
+                        provider: Some("openai".into()),
+                        model: Some("gpt-5.6-sol".into()),
+                        reasoning_effort: None,
+                        auth_method: None,
+                        account_label: None,
+                        routes: vec![
+                            route("claude-fable-5", "anthropic-api-key"),
+                            route("gpt-5.6-sol", "openai-oauth"),
+                        ],
+                    },
+                    cx,
+                );
+            });
+        });
+        let panel = panel.expect("test panel exists");
+        vcx.update(|window, cx| {
+            let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+            window.focus(&handle, cx);
+        });
+        let blank = gpui::point(px(20.0), px(20.0));
+
+        // A typed `/model` panel closes and the command leaves the input.
+        vcx.simulate_input("/model");
+        vcx.run_until_parked();
+        let suggestions = vcx
+            .debug_bounds("slash-command-overlay")
+            .expect("model suggestions are visible");
+        assert!(!suggestions.contains(&blank));
+        vcx.simulate_click(blank, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_none());
+        vcx.update(|_, cx| {
+            assert_eq!(panel.read(cx).input.read(cx).content.as_ref(), "");
+            assert!(!panel.read(cx).model_picker_open);
+        });
+
+        // The `/effort` panel closes the same way.
+        vcx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.input.update(cx, |input, cx| {
+                    input.set_content("/effort".into(), cx);
+                });
+            });
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_some());
+        vcx.simulate_click(blank, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_none());
+        vcx.update(|_, cx| {
+            assert_eq!(panel.read(cx).input.read(cx).content.as_ref(), "");
+        });
+
+        // A menu opened from the model pill restores the stashed draft.
+        vcx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.input.update(cx, |input, cx| {
+                    input.set_content("draft to keep".into(), cx)
+                });
+            });
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| panel.update(cx, |panel, cx| panel.open_model_picker(cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_some());
+        vcx.update(|_, cx| assert!(panel.read(cx).model_picker_open));
+        vcx.simulate_click(blank, gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_none());
+        vcx.update(|_, cx| {
+            assert_eq!(panel.read(cx).input.read(cx).content.as_ref(), "draft to keep");
+            assert!(!panel.read(cx).model_picker_open);
+        });
+        assert!(commands.try_recv().is_err(), "no model was selected");
+
+        // Clicking a suggestion row still selects it instead of dismissing.
+        vcx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.input.update(cx, |input, cx| {
+                    input.set_content("/model".into(), cx);
+                });
+            });
+        });
+        vcx.run_until_parked();
+        let row = vcx
+            .debug_bounds("slash-command-row-0")
+            .expect("model suggestion row is visible");
+        vcx.simulate_click(row.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("slash-command-overlay").is_none());
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::SetModel { .. })
+        ));
     }
 
     #[test]
