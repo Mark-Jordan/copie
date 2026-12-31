@@ -265,12 +265,20 @@ impl PromptProfile {
         }
     }
 
+    /// User-facing name for the role, following the interface language.
     pub fn role_display(&self) -> &'static str {
-        match self.role() {
-            AgentRole::Personal => "个人助理（Personal Agent）",
-            AgentRole::Project => "项目总管（Project Lead）",
-            AgentRole::Worker => "Worker",
-        }
+        role_display_for(self.role(), jcode_desktop_i18n::language())
+    }
+}
+
+fn role_display_for(role: AgentRole, language: jcode_desktop_i18n::Language) -> &'static str {
+    use jcode_desktop_i18n::Language;
+    match (role, language) {
+        (AgentRole::Personal, Language::ZhHans) => "个人助理",
+        (AgentRole::Personal, Language::En) => "Personal Assistant",
+        (AgentRole::Project, Language::ZhHans) => "项目总管",
+        (AgentRole::Project, Language::En) => "Project Lead",
+        (AgentRole::Worker, _) => "Worker",
     }
 }
 
@@ -479,7 +487,7 @@ pub fn static_system_text_lossy(profile: &PromptProfile) -> String {
 }
 
 /// Version string recorded on session/subagent records, e.g.
-/// `common@v2+personal@v8` or `common@v2+worker_base@v4+worker.dev@v2`.
+/// `common@v2+personal@v9` or `common@v2+worker_base@v4+worker.dev@v2`.
 pub fn prompt_version(profile: &PromptProfile) -> String {
     let manifest = manifest();
     let common = &manifest.common.version;
@@ -893,7 +901,7 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v2+personal@v8", "6928263e2c5a1fb8"),
+            (PromptProfile::personal(), "common@v2+personal@v9", "33380aca0da25863"),
             (PromptProfile::project_lead(), "common@v2+project_lead@v7", "09b533c823cadb41"),
             (PromptProfile::worker(WorkerFunction::Dev), "common@v2+worker_base@v4+worker.dev@v2", "a6b9c0168e14ce9c"),
         ];
@@ -906,12 +914,16 @@ mod tests {
     #[test]
     fn personal_prompt_identifies_as_personal_assistant() {
         // User-facing naming: the personal role is the user's assistant, never
-        // a "dispatcher entry" label.
+        // a "dispatcher entry" or "Personal Agent" label.
         let personal = profile_text(&PromptProfile::personal());
         assert!(personal.contains("个人助理"));
         assert!(!personal.contains("调度"));
         assert!(!personal.contains("入口"));
-        assert_eq!(PromptProfile::personal().role_display(), "个人助理（Personal Agent）");
+        assert!(!personal.contains("Personal Agent"));
+        let display = PromptProfile::personal().role_display();
+        assert!(!display.contains("Personal Agent"), "unexpected display: {display}");
+        assert_eq!(role_display_for(AgentRole::Personal, jcode_desktop_i18n::Language::ZhHans), "个人助理");
+        assert_eq!(role_display_for(AgentRole::Personal, jcode_desktop_i18n::Language::En), "Personal Assistant");
     }
 
     #[test]
@@ -999,7 +1011,7 @@ mod tests {
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v2");
-        assert_eq!(manifest.roles["personal"].version, "v8");
+        assert_eq!(manifest.roles["personal"].version, "v9");
         assert_eq!(manifest.roles["project_lead"].version, "v7");
         assert_eq!(manifest.roles["worker_base"].version, "v4");
         for spec in manifest.worker_functions.values() {

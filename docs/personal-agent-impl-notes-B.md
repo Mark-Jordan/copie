@@ -89,11 +89,12 @@ pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audi
 
 ## 4. 2026-12-31 调整（称呼 + 提示词体量/成本）
 
-### 4.1 称呼：个人助理（personal v7 → v8）
+### 4.1 称呼：个人助理（personal v7 → v9）
 
-- `roles/personal.md` 开头改为「你是用户的个人助理（Personal Agent），用户默认的对话对象」，去掉「个人总调度 / 用户唯一默认入口 / 调度」措辞；`PromptProfile::personal().role_display()` 改为 `个人助理（Personal Agent）`。
-- `manifest.json` personal 版本升 `v8`，黄金测试 `common@v2+personal@v8` / hash `6928263e2c5a1fb8`；新增测试 `personal_prompt_identifies_as_personal_assistant` 断言含「个人助理」且不含「调度」「入口」。
-- 待 A 配合：`mod.rs` 中 `set_session_name "Personal Agent"` 如要侧栏也显示中文，可改为「个人助理」（B 不改 A 文件）。
+- `roles/personal.md` 开头改为「你是用户的个人助理，用户默认的对话对象」，不含「调度 / 入口 / Personal Agent」字样。
+- `PromptProfile::role_display()` 按界面语言返回：中文「个人助理」、英文「Personal Assistant」；项目总管为「项目总管 / Project Lead」。
+- `manifest.json` personal 版本升 `v9`，黄金测试 `common@v2+personal@v9` / hash `33380aca0da25863`；测试 `personal_prompt_identifies_as_personal_assistant` 断言含「个人助理」、不含「调度」「入口」「Personal Agent」，并覆盖中英文 `role_display`。
+- 待 A/C 配合（B 不改他人文件）：`mod.rs:510/683` 的 `set_session_name "Personal Agent"`、`workspace_personal.rs:55` 的 `session.title = Some("Personal Agent")`、`workspace.rs:8415` 的设置开关文案、`workspace.rs` 里 `tr("Personal Agent directory")` 等 6 处、`harness.rs:978` 的 `tr("the Personal Agent is not available on this bridge")`、`sidebar_personal.rs:98` 的 `tr("Personal")`（i18n 表无中文条目），都仍是 UI 可见的 Personal Agent/Personal，需要统一成「个人助理 / Personal Assistant」。
 
 ### 4.2 实测拆解（`~/.copie/agent/sessions/2026-12-31T01-21-46-526Z_01a2c9b0-...jsonl`，用户只发 `hi`，input=23819 tokens）
 
@@ -122,3 +123,30 @@ pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audi
   - Project Lead：静态 1,267 + 工具 4,310 + pi 基础 394 + ponytail 722 + 任务段 0.4~0.6k ≈ 7.1~7.3k（+ 动态段上限 1.8k）。
   - Worker（dev/docs/general）：静态 1.2k + 任务段 0.4k + 工具 4.7k + pi 基础 0.4k + ponytail 0.7k + skills 14.6k ≈ 22.0k；verify/review/research ≈ 21.6k（无 edit/write）。worker 成本大头仍是全局 skills（66%），如要降本建议在 `~/.copie/agent/settings.json` 的 `skills` 目录或后续加按 worker function 的白名单。
 - 测试：`assets/copie-subagents.test.mjs` 的 personal/project/worker 场景新增 skills 置空/保留、codemode/tool_search/mcp__/bash_task 移除断言；`node copie-subagents.test.mjs` 10/10 通过。
+
+## 5. 2026-12-31 调整：skills 配置瘦身（只改配置，不改代码）
+
+### 5.1 pi `settings.skills` 的单 skill 禁用语法（已读源码 + 实测）
+
+pi 文档 `docs/settings.md` §Resources：资源数组支持 `!pattern`（glob 排除）、`+path`（精确包含）、`-path`（精确排除）；源码 `chunk-I52WLI6L.js` 的 `isEnabledByOverrides` / `applyPatterns` / `matchesAnyExactPattern` 证实：
+
+- `-<path>`：精确排除（匹配 SKILL.md 绝对路径或技能目录；也匹配相对 baseDir 的路径），例：`-C:/Users/Administrator/.agents/skills/agent-browser`（原配置就是这么写的）。
+- `+<path>`：精确包含（在排除后重新启用单个 skill 目录）。
+- `!<glob>`：glob 排除（如 `!~/.omp/agent/skills/**`）。
+- 生效顺序：plain 路径收集全部 → `!` 排除 → `+` 强制包含 → `-` 强制排除。
+- 实测：用 pi 自带 `DefaultResourceLoader` 加载真实 `~/.copie/agent/settings.json`；加 `-.../code-review` 后 146→144 条；改成 `!dir/**` + `+path` 白名单后只剩选中的 31 条。
+
+### 5.2 最终配置（`~/.copie/agent/settings.json`）
+
+- 保留 `~/.omp/agent/skills` 与 `D:/workspace/eHRDB_scripts/skills` 两条目录入口（eHRDB 的 2 个技能自带 `disable-model-invocation: true`，不进 prompt、不占 token）。
+- 加 `!~/.omp/agent/skills/**`、`!~/.agents/skills/**` 全量排除，再用 `+path` 白名单启用核心集（共 28 个可见 + 3 个 hidden = 31 条）：
+  - `~/.omp/agent/skills`（16）：`tdd`、`systematic-debugging`、`verification-before-completion`、`code-review`、`writing-plans`、`executing-plans`、`brainstorming`、`codebase-design`、`api-and-interface-design`、`security-and-hardening`、`git-workflow-and-versioning`、`documentation-and-adrs`、`frontend-design`、`research`、`skill-creator`、`caveman`。
+  - `~/.agents/skills`（7）：`ponytail`、`caveman-commit`、`caveman-compress`、`caveman-help`、`caveman-review`、`caveman-stats`、`ego-browser`。
+  - npm 包 `@dietrichgebert/ponytail`（6，包本身保留）：`ponytail-review/audit/debt/gain/help/task-to-pr`。
+- 保留理由：工程闭环核心（TDD/调试/验收/评审/计划/架构/安全/API/Git/文档/设计/研究/技能维护）+ 用户明确要求的 `caveman`、`ponytail` 全家桶 + `ego-browser`（浏览器默认工具，替代已禁的 agent-browser）。
+- 禁用理由：
+  - 同义重叠：`code-review-and-quality`/`requesting-code-review`/`receiving-code-review`、`test-driven-development`、`planning-and-task-breakdown`/`to-tickets`/`spec-driven-development`/`doubt-driven-development`、`idea-refine`/`interview-me`/`grilling`、`debugging-and-error-recovery`、`code-simplification`、`impeccable`/`design-taste-frontend`/`frontend-ui-engineering`/`redesign-existing-projects`、`performance-optimization`/`performance`/`web-perf`、`skill-creator` 之外的 `writing-skills`/`writing-for-agents`、`browser-testing-with-devtools`/`webapp-testing`（被 ego-browser 覆盖）。
+  - 领域/环境不匹配：okx-* 9 个 + earn-hunter/llmquant-crypto（交易）、cloudflare* 6 个 + wrangler/workers-best-practices/durable-objects/agents-sdk/turnstile-spin/better-auth、alma-*/lead/legion/swarm/cavecrew/alma-send-file（多 agent herdr 环境，copie 有自己的 subagent/swarm）、imagegen/image-to-code/brandkit/oil-ui/ui-ux-pro-max/audit-website/expo/vercel-react-native、plan-driven-delivery/quality-loop（noova-ai 专用）。
+  - 低频/一次性：`setup-*`、`scaffold-exercises`、`migrate-to-shoehorn`、`prototype`、`shipping-and-launch`、`deprecation-and-migration`、`observability-and-instrumentation`、`resolving-merge-conflicts`、`using-git-worktrees`、`finishing-a-development-branch`、`context-engineering`、`source-driven-development`、`subagent-driven-development`、`dispatching-parallel-agents`、`using-superpowers`/`using-agent-skills`/`ask-matt`/`find-skills`、`writing-beats/fragments/shape`、`theme-factory`、`brand-guidelines`、`canvas-design`、`web-artifacts-builder`、`wizard`、`teach`、`to-spec`/`to-questionnaire`/`triage`/`wayfinder`、`mcp-builder`、`domain-modeling`、`grill-with-docs`、`handoff`/`claude-handoff`。
+- Token 变化（同一估算函数）：skills 段 **14,271 → 3,142 tokens（−11,129，−78%）**；可见技能 **108 → 28**。
+- 注意：本次只改 `~/.copie/agent/settings.json`（不在仓库），备份在 `target/copie-agent-settings.backup.json`；运行中的 copie/pi 需重开 session 或 `/reload` 才生效。
