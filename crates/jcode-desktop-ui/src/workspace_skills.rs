@@ -263,51 +263,31 @@ impl Workspace {
                     .child(tr("No skills found in the global or project skill folders.")),
             );
         } else {
-            let mut ordered: Vec<&skills::Skill> = state.catalog.skills.iter().collect();
-            ordered.sort_by(|left, right| {
-                let left_scope = u8::from(matches!(left.scope, skills::SkillScope::Project));
-                let right_scope = u8::from(matches!(right.scope, skills::SkillScope::Project));
-                left_scope
-                    .cmp(&right_scope)
-                    .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-                    .then_with(|| left.file_path.cmp(&right.file_path))
-            });
+            let groups = skill_groups(&state.catalog.skills);
             let home = state
                 .roots
                 .as_ref()
                 .and_then(|roots| roots.home_dir.as_deref());
-            let mut current_scope = None;
-            for (index, skill) in ordered.iter().enumerate() {
-                if current_scope != Some(skill.scope) {
-                    current_scope = Some(skill.scope);
-                    let heading = match skill.scope {
-                        skills::SkillScope::Global => tr("Global").to_owned(),
-                        skills::SkillScope::Project => {
-                            match state
-                                .roots
-                                .as_ref()
-                                .and_then(|roots| roots.working_dir.as_deref())
-                            {
-                                Some(dir) => tr_fmt(
-                                    "Project · {}",
-                                    &[&shorten_home(dir, home)],
-                                ),
-                                None => tr("Project").to_owned(),
-                            }
-                        }
-                    };
-                    root = root.child(
-                        div()
-                            .flex_none()
-                            .mt_1()
-                            .text_size(px(10.0))
-                            .text_color(theme.TEXT_DIM)
-                            .truncate()
-                            .child(heading),
-                    );
-                }
-                root = root.child(self.render_settings_skill_row(index, skill, home, cx));
-            }
+            root = self.render_skill_group(
+                root,
+                "enabled",
+                &groups.enabled,
+                tr("Enabled"),
+                tr("No skills enabled."),
+                &state.catalog.skills,
+                home,
+                cx,
+            );
+            root = self.render_skill_group(
+                root,
+                "disabled",
+                &groups.disabled,
+                tr("Disabled"),
+                tr("No skills disabled."),
+                &state.catalog.skills,
+                home,
+                cx,
+            );
         }
 
         root = root.child(
@@ -346,6 +326,86 @@ impl Workspace {
             .text_color(if error { theme.ERROR } else { theme.TEXT_DIM })
             .child(message.to_owned())
             .into_any_element()
+    }
+
+    /// One heading plus its rows: enabled skills and disabled skills render as
+    /// separate groups with their own count and empty hint.
+    #[allow(clippy::too_many_arguments)]
+    fn render_skill_group(
+        &self,
+        mut root: gpui::Stateful<gpui::Div>,
+        group: &'static str,
+        slots: &[SkillSlot],
+        label: &'static str,
+        empty_hint: &'static str,
+        all: &[skills::Skill],
+        home: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = Theme::global();
+        let heading = format!("{label} · {}", slots.len());
+        root = root.child(
+            div()
+                .id(group)
+                .debug_selector(move || format!("settings-skills-group-{group}"))
+                .flex_none()
+                .mt_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.TEXT_DIM)
+                        .child(heading),
+                ),
+        );
+        if slots.is_empty() {
+            return root.child(
+                div()
+                    .debug_selector(move || format!("settings-skills-{group}-empty"))
+                    .px_3()
+                    .py_2()
+                    .rounded_full()
+                    .bg(theme.TOOL_BG)
+                    .text_size(px(10.0))
+                    .text_color(theme.TEXT_DIM)
+                    .child(empty_hint),
+            );
+        }
+        let mut current_scope = None;
+        for slot in slots {
+            let skill = &all[slot.catalog];
+            if current_scope != Some(skill.scope) {
+                current_scope = Some(skill.scope);
+                let heading = match skill.scope {
+                    skills::SkillScope::Global => tr("Global").to_owned(),
+                    skills::SkillScope::Project => {
+                        match self
+                            .skills_ui
+                            .roots
+                            .as_ref()
+                            .and_then(|roots| roots.working_dir.as_deref())
+                        {
+                            Some(dir) => tr_fmt("Project · {}", &[&shorten_home(dir, home)]),
+                            None => tr("Project").to_owned(),
+                        }
+                    }
+                };
+                root = root.child(
+                    div()
+                        .flex_none()
+                        .mt_1()
+                        .text_size(px(10.0))
+                        .text_color(theme.TEXT_DIM)
+                        .truncate()
+                        .child(heading),
+                );
+            }
+            root = root.child(self.render_settings_skill_row(slot.display, skill, home, cx));
+        }
+        root
     }
 
     fn render_settings_skill_row(
@@ -543,6 +603,58 @@ impl Workspace {
     }
 }
 
+/// Sorted positions of the catalog's skills: global before project, then by
+/// name. The position stays the row's stable selector whichever group it is
+/// rendered in, so toggling a skill never renames the other rows.
+fn ordered_skill_indices(skills: &[skills::Skill]) -> Vec<usize> {
+    let mut ordered: Vec<usize> = (0..skills.len()).collect();
+    ordered.sort_by(|&left, &right| {
+        let left = &skills[left];
+        let right = &skills[right];
+        let left_scope = u8::from(matches!(left.scope, skills::SkillScope::Project));
+        let right_scope = u8::from(matches!(right.scope, skills::SkillScope::Project));
+        left_scope
+            .cmp(&right_scope)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.file_path.cmp(&right.file_path))
+    });
+    ordered
+}
+
+/// One rendered row: its stable row selector position (the position in the
+/// global-then-project order, so toggling a skill never renumbers the other
+/// rows) and its position in the catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SkillSlot {
+    display: usize,
+    catalog: usize,
+}
+
+/// Skills split into the enabled and the disabled group, each keeping the
+/// global-then-project order. Display positions run through the enabled group
+/// first and continue into the disabled group, so the first rendered row is
+/// always row 0.
+struct SkillGroups {
+    enabled: Vec<SkillSlot>,
+    disabled: Vec<SkillSlot>,
+}
+
+fn skill_groups(skills: &[skills::Skill]) -> SkillGroups {
+    let mut groups = SkillGroups {
+        enabled: Vec::new(),
+        disabled: Vec::new(),
+    };
+    for (display, catalog) in ordered_skill_indices(skills).into_iter().enumerate() {
+        let slot = SkillSlot { display, catalog };
+        if skills[catalog].enabled {
+            groups.enabled.push(slot);
+        } else {
+            groups.disabled.push(slot);
+        }
+    }
+    groups
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -590,6 +702,214 @@ mod tests {
             temp.join("agent"),
             temp.join("work"),
         )
+    }
+
+    fn fake_skill(
+        name: &str,
+        scope: skills::SkillScope,
+        enabled: bool,
+    ) -> skills::Skill {
+        skills::Skill {
+            name: name.into(),
+            description: String::new(),
+            file_path: PathBuf::from(format!("/skills/{name}/SKILL.md")),
+            target: PathBuf::from(format!("/skills/{name}")),
+            scope,
+            source: skills::SkillSource::AgentSkills,
+            root: PathBuf::from("/skills"),
+            base_dir: PathBuf::from("/skills"),
+            enabled,
+        }
+    }
+
+    #[test]
+    fn skills_group_into_enabled_and_disabled_keeping_scope_and_name_order() {
+        let skills = vec![
+            fake_skill("zeta", skills::SkillScope::Global, true),
+            fake_skill("alpha", skills::SkillScope::Global, false),
+            fake_skill("proj-b", skills::SkillScope::Project, true),
+            fake_skill("beta", skills::SkillScope::Global, true),
+            fake_skill("proj-a", skills::SkillScope::Project, false),
+        ];
+        let groups = skill_groups(&skills);
+        // Global before project, then by name, inside each group.
+        let names = |slots: &[SkillSlot]| {
+            slots
+                .iter()
+                .map(|slot| skills[slot.catalog].name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&groups.enabled), ["beta", "zeta", "proj-b"]);
+        assert_eq!(names(&groups.disabled), ["alpha", "proj-a"]);
+        // Row selectors keep the global-then-project order across both groups,
+        // so moving a skill between groups never renumbers another row.
+        let displays = |slots: &[SkillSlot]| {
+            slots.iter().map(|slot| slot.display).collect::<Vec<_>>()
+        };
+        // Ordered: alpha(0), beta(1), zeta(2), proj-a(3), proj-b(4).
+        assert_eq!(displays(&groups.enabled), vec![1, 2, 4]);
+        assert_eq!(displays(&groups.disabled), vec![0, 3]);
+        let mixed = vec![
+            fake_skill("alpha", skills::SkillScope::Global, false),
+            fake_skill("beta", skills::SkillScope::Global, true),
+        ];
+        let mixed = skill_groups(&mixed);
+        assert_eq!(mixed.enabled[0].display, 1);
+        assert_eq!(mixed.disabled[0].display, 0);
+        // Every skill lands in exactly one group.
+        let mut all: Vec<usize> = groups
+            .enabled
+            .iter()
+            .chain(&groups.disabled)
+            .map(|slot| slot.catalog)
+            .collect();
+        all.sort_unstable();
+        assert_eq!(all, vec![0, 1, 2, 3, 4]);
+        // Only enabled skills: the disabled group is empty.
+        let only_enabled = vec![
+            fake_skill("a", skills::SkillScope::Global, true),
+            fake_skill("b", skills::SkillScope::Global, true),
+        ];
+        let groups = skill_groups(&only_enabled);
+        assert_eq!(displays(&groups.enabled), vec![0, 1]);
+        assert!(groups.disabled.is_empty());
+        assert!(skill_groups(&[]).enabled.is_empty());
+    }
+
+    fn open_skills_settings(
+        workspace: &Entity<Workspace>,
+        vcx: &mut gpui::VisualTestContext,
+    ) {
+        crate::workspace::tests::click_sidebar_navigation(workspace, vcx, "sidebar-settings-tab");
+        vcx.run_until_parked();
+        let nav = vcx.debug_bounds("settings-section-skills").unwrap();
+        vcx.simulate_click(nav.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn skills_settings_splits_enabled_and_disabled_groups_and_moves_rows_on_toggle(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let (roots, agent_dir, _work) = test_roots(temp.path());
+        let alpha = write_skill(
+            &agent_dir.join("skills"),
+            "alpha-skill",
+            "Enabled skill description",
+        );
+        let beta = write_skill(
+            &agent_dir.join("skills"),
+            "beta-skill",
+            "Another enabled skill",
+        );
+        let gamma = write_skill(
+            &agent_dir.join("skills"),
+            "gamma-skill",
+            "Disabled skill description",
+        );
+        // Pre-disable gamma through Pi's settings override so both groups start
+        // with content. Sorted positions: alpha 0, beta 1, gamma 2.
+        let override_path = |path: &Path| path.display().to_string().replace('\\', "/");
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            serde_json::json!({ "skills": [format!("-{}", override_path(&gamma))] }).to_string(),
+        )
+        .unwrap();
+        let (bridge, _commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            crate::i18n::set_language(crate::i18n::Language::En);
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            workspace.push_test_panel("skills-groups-test", cx);
+            workspace.set_skill_test_roots(roots);
+            workspace
+        });
+        vcx.run_until_parked();
+        open_skills_settings(&workspace, vcx);
+
+        let enabled_group = vcx
+            .debug_bounds("settings-skills-group-enabled")
+            .expect("enabled group heading paints");
+        let disabled_group = vcx
+            .debug_bounds("settings-skills-group-disabled")
+            .expect("disabled group heading paints");
+        assert!(
+            enabled_group.top() < disabled_group.top(),
+            "the enabled group leads: {enabled_group:?} vs {disabled_group:?}"
+        );
+        assert!(vcx.debug_bounds("settings-skills-enabled-empty").is_none());
+        assert!(vcx.debug_bounds("settings-skills-disabled-empty").is_none());
+        let alpha_row = vcx.debug_bounds("skill-row-0").unwrap();
+        let beta_row = vcx.debug_bounds("skill-row-1").unwrap();
+        let gamma_row = vcx.debug_bounds("skill-row-2").unwrap();
+        assert!(alpha_row.bottom() <= disabled_group.top() + px(0.5));
+        assert!(beta_row.bottom() <= disabled_group.top() + px(0.5));
+        assert!(
+            gamma_row.top() >= disabled_group.bottom(),
+            "the disabled skill sits below the disabled heading"
+        );
+        // Row selectors stay stable whichever group renders them.
+        let alpha_toggle = vcx.debug_bounds("skill-toggle-0").unwrap();
+        assert!(alpha_toggle.top() >= alpha_row.top() && alpha_toggle.bottom() <= alpha_row.bottom());
+
+        // Disabling an enabled skill moves its row into the disabled group.
+        let beta_toggle = vcx.debug_bounds("skill-toggle-1").unwrap();
+        vcx.simulate_click(beta_toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let disabled_group = vcx.debug_bounds("settings-skills-group-disabled").unwrap();
+        let beta_row = vcx.debug_bounds("skill-row-1").unwrap();
+        assert!(
+            beta_row.top() >= disabled_group.bottom(),
+            "the newly disabled skill moved under the disabled heading: {beta_row:?} {disabled_group:?}"
+        );
+        assert!(beta.join("SKILL.md").exists());
+        assert_eq!(
+            workspace.read_with(vcx, |w, _| {
+                w.skills_ui
+                    .catalog
+                    .skills
+                    .iter()
+                    .filter(|skill| skill.enabled)
+                    .count()
+            }),
+            1
+        );
+
+        // Disable the last enabled skill: the enabled group shows its empty hint.
+        let alpha_toggle = vcx.debug_bounds("skill-toggle-0").unwrap();
+        vcx.simulate_click(alpha_toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("settings-skills-enabled-empty").is_some());
+        assert!(vcx.debug_bounds("settings-skills-group-enabled").is_some());
+        assert!(vcx.debug_bounds("settings-skills-disabled-empty").is_none());
+        assert!(alpha.join("SKILL.md").exists());
+
+        // Re-enabling gamma moves it back above the disabled group; the
+        // enabled group fills again and the empty hint disappears. Row
+        // selectors stay stable across the move.
+        let gamma_toggle = vcx.debug_bounds("skill-toggle-2").unwrap();
+        vcx.simulate_click(gamma_toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let disabled_group = vcx.debug_bounds("settings-skills-group-disabled").unwrap();
+        let gamma_row = vcx.debug_bounds("skill-row-2").unwrap();
+        assert!(
+            gamma_row.bottom() <= disabled_group.top() + px(0.5),
+            "the re-enabled skill returned above the disabled group: {gamma_row:?} {disabled_group:?}"
+        );
+        assert!(vcx.debug_bounds("settings-skills-enabled-empty").is_none());
+        assert!(vcx.debug_bounds("settings-skills-disabled-empty").is_none());
+
+        // Enabling the remaining two skills empties the disabled group.
+        let alpha_toggle = vcx.debug_bounds("skill-toggle-0").unwrap();
+        vcx.simulate_click(alpha_toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let beta_toggle = vcx.debug_bounds("skill-toggle-1").unwrap();
+        vcx.simulate_click(beta_toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("settings-skills-enabled-empty").is_none());
+        assert!(vcx.debug_bounds("settings-skills-disabled-empty").is_some());
+        assert!(vcx.debug_bounds("settings-skills-group-disabled").is_some());
     }
 
     #[gpui::test]
