@@ -1214,6 +1214,44 @@ impl AgentEnv {
 
 /// Common pi options: built-in extension plus the loopback control channel.
 /// Child sessions also receive parent identity and their role instructions.
+/// Localized display name for the Personal Agent. UI-visible strings never
+/// say "Personal Agent".
+pub(crate) fn personal_display_name() -> &'static str {
+    prompts::PromptProfile::personal().role_display()
+}
+
+/// Sidebar label for a Personal Agent session that was relocated away.
+pub(crate) fn personal_previous_label() -> String {
+    personal_previous_label_for(jcode_desktop_i18n::language())
+}
+
+fn personal_previous_label_for(language: jcode_desktop_i18n::Language) -> String {
+    match language {
+        jcode_desktop_i18n::Language::ZhHans => "个人助理（旧）".to_string(),
+        jcode_desktop_i18n::Language::En => "Personal Assistant (previous)".to_string(),
+    }
+}
+
+/// Shown when a Personal Agent command reaches a bridge that does not serve it.
+pub(crate) fn personal_unavailable_reason() -> &'static str {
+    personal_unavailable_reason_for(jcode_desktop_i18n::language())
+}
+
+fn personal_unavailable_reason_for(language: jcode_desktop_i18n::Language) -> &'static str {
+    match language {
+        jcode_desktop_i18n::Language::ZhHans => "个人助理当前不可用",
+        jcode_desktop_i18n::Language::En => "Personal Assistant is not available",
+    }
+}
+
+/// The Personal Agent session is not registered in `personal.json`.
+pub(crate) fn personal_not_registered_reason() -> &'static str {
+    match jcode_desktop_i18n::language() {
+        jcode_desktop_i18n::Language::ZhHans => "个人助理会话未注册",
+        jcode_desktop_i18n::Language::En => "the Personal Assistant session is not registered",
+    }
+}
+
 pub(super) fn base_options(
     ctx: &BridgeContext,
     binding: Option<&SubagentBinding>,
@@ -1221,6 +1259,9 @@ pub(super) fn base_options(
     session_token: &str,
 ) -> PiSpawnOptions {
     let mut options = PiSpawnOptions::default();
+    // Personal and project sessions never need MCP: no servers connect and no
+    // MCP tools reach the model. Workers keep MCP.
+    options.no_mcp = matches!(env.role.as_str(), "personal" | "project");
     // pi must read and write only copie's own agent directory, never the
     // stock `~/.pi/agent`. Setting the variables also overrides any inherited
     // values from the shell that launched the desktop.
@@ -1515,7 +1556,7 @@ pub(super) fn handle_rpc(
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
             if caller.role != "personal" {
-                return Err("E_ROLE_TOOL_DENIED: only the Personal Agent can relocate itself".into());
+                return Err("E_ROLE_TOOL_DENIED: only the Personal Assistant can relocate itself".into());
             }
             let working_dir = param_string(params, "working_dir")
                 .ok_or_else(|| "E_LIMIT: working_dir is required".to_string())?;
@@ -1566,7 +1607,7 @@ pub(super) fn validate_spawn_parent(
         Some(record) => match record.role.as_deref() {
             Some("project") => Ok(()),
             Some("personal") => Err(
-                "E_ROLE_TOOL_DENIED: the Personal Agent creates projects with project_create, not subagents"
+                "E_ROLE_TOOL_DENIED: the Personal Assistant creates projects with project_create, not subagents"
                     .into(),
             ),
             _ => Err("E_ROLE_TOOL_DENIED: workers cannot spawn subagents".into()),
@@ -1656,7 +1697,7 @@ fn spawn_child(
     let caller = resolve_caller(ctx, parent_id);
     if caller.role == "personal" {
         return Err(
-            "E_ROLE_TOOL_DENIED: the Personal Agent creates projects with project_create, not subagents"
+            "E_ROLE_TOOL_DENIED: the Personal Assistant creates projects with project_create, not subagents"
                 .into(),
         );
     }
@@ -2374,7 +2415,7 @@ fn require_personal(caller: &Caller, method: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "E_ROLE_TOOL_DENIED: {method} is only available to the Personal Agent"
+            "E_ROLE_TOOL_DENIED: {method} is only available to the Personal Assistant"
         ))
     }
 }
@@ -2565,7 +2606,7 @@ fn project_create(
     let caller = resolve_caller(ctx, caller_session_id);
     if !matches!(caller.role.as_str(), "personal" | "project") {
         return Err(
-            "E_ROLE_TOOL_DENIED: only the Personal Agent or a project lead can create projects"
+            "E_ROLE_TOOL_DENIED: only the Personal Assistant or a project lead can create projects"
                 .into(),
         );
     }
@@ -2743,7 +2784,7 @@ fn project_send(
                 let created = ctx.grants.create(grant, now)?;
                 grant_ids.push(created.grant_id);
             }
-            let content = format!("[Message from Personal Agent]\n{segment}");
+            let content = format!("[Message from {}]\n{segment}", personal_display_name());
             let delivery = deliver_to_project(ctx, &project, content, mode)?;
             ctx.projects.update(&project_id, |project| {
                 project.status = projects::STATUS_WORKING.into();
@@ -2766,8 +2807,11 @@ fn project_send(
                 ctx.questions.close(question_id, now);
             }
             let header = match &question_id {
-                Some(question_id) => format!("[Message from Personal Agent] (answer to {question_id})"),
-                None => "[Message from Personal Agent]".to_string(),
+                Some(question_id) => format!(
+                    "[Message from {}] (answer to {question_id})",
+                    personal_display_name()
+                ),
+                None => format!("[Message from {}]", personal_display_name()),
             };
             let content = format!("{header}\n{answer}");
             let delivery = deliver_to_project(ctx, &project, content, mode)?;
@@ -2809,7 +2853,10 @@ fn project_clarify(
     }
     let now = now_ms();
     let (_, round) = ctx.questions.begin_clarify(&question_id, now)?;
-    let mut lines = vec![format!("[Message from Personal Agent] (clarify round {round})")];
+    let mut lines = vec![format!(
+        "[Message from {}] (clarify round {round})",
+        personal_display_name()
+    )];
     for (index, question) in asked.iter().enumerate() {
         lines.push(format!(
             "{}. {} (why: {}; impact: {})",
@@ -3007,7 +3054,8 @@ fn question_answer(
         && !project.agent_session_id.trim().is_empty()
     {
         let content = format!(
-            "[Message from Personal Agent] (answer to {question_id})\n{answer}"
+            "[Message from {}] (answer to {question_id})\n{answer}",
+            personal_display_name()
         );
         delivery = deliver_to_project(ctx, &project, content, InjectMode::FollowUp)?;
         ctx.projects.update(&record.project_id, |project| {
@@ -3257,7 +3305,7 @@ fn swarm_spawn(
     let caller = resolve_caller(ctx, parent_id);
     if caller.role == "personal" {
         return Err(
-            "E_ROLE_TOOL_DENIED: the Personal Agent dispatches to project leads, not workers"
+            "E_ROLE_TOOL_DENIED: the Personal Assistant dispatches to project leads, not workers"
                 .into(),
         );
     }
@@ -3656,7 +3704,7 @@ mod tests {
         )
         .unwrap();
         let config = config_at(&path);
-        assert!(config.personal, "the Personal Agent is on by default");
+        assert!(config.personal, "the Personal Assistant is on by default");
         assert!(config.background_wake);
         assert_eq!(config.project_workers, 3);
         assert_eq!(config.compact_percent, 80);
@@ -4513,7 +4561,10 @@ mod tests {
         assert_eq!(record.source, "personal");
         assert_eq!(record.basis, "project_decision");
         let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(content.contains("[Message from Personal Agent]"), "{content}");
+        assert!(
+            content.contains(&format!("[Message from {}]", personal_display_name())),
+            "{content}"
+        );
         assert!(content.contains("migration runner"));
         assert_eq!(
             ctx.projects.get("proj-1").unwrap().status,
@@ -4561,7 +4612,10 @@ mod tests {
         // A root-only target has no project memory scope to read.
         assert!(grant.memory_access.is_none());
         let content = lead_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(content.contains("[Message from Personal Agent]"), "{content}");
+        assert!(
+            content.contains(&format!("[Message from {}]", personal_display_name())),
+            "{content}"
+        );
 
         // A dispatch that names another project creates a grant with read-only
         // memory access limited to the declared topics.
@@ -4904,11 +4958,19 @@ mod tests {
         assert_eq!(value("COPIE_AGENT_ROLE"), Some("project".into()));
         assert_eq!(value("COPIE_PROJECT_ID"), Some("proj-1".into()));
         assert_eq!(value("COPIE_WORKER_FUNCTION"), None);
+        // Personal and project sessions never connect MCP servers.
+        assert!(options.no_mcp);
         let prompt = options.append_system_prompt.unwrap();
         let expected = prompts::static_system(&prompts::PromptProfile::project_lead())
             .unwrap()
             .0;
         assert_eq!(prompt, expected);
+
+        let personal = AgentEnv {
+            role: "personal".into(),
+            ..Default::default()
+        };
+        assert!(base_options(&ctx, None, &personal, "token").no_mcp);
 
         let worker = AgentEnv {
             role: "worker".into(),
@@ -4916,6 +4978,8 @@ mod tests {
             worker_function: Some("verify".into()),
         };
         let options = base_options(&ctx, None, &worker, "token");
+        // Workers keep MCP.
+        assert!(!options.no_mcp);
         let value = |key: &str| {
             options
                 .env
@@ -4932,6 +4996,42 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(prompt, expected);
+
+        // Legacy root sessions are unchanged.
+        assert!(!base_options(&ctx, None, &AgentEnv::default(), "token").no_mcp);
+    }
+
+    #[test]
+    fn personal_display_strings_never_say_personal_agent() {
+        use jcode_desktop_i18n::Language;
+        let name = personal_display_name();
+        assert!(
+            name == "个人助理" || name == "Personal Assistant",
+            "unexpected display name: {name}"
+        );
+        assert!(!name.contains("Personal Agent"));
+        assert_eq!(personal_previous_label_for(Language::ZhHans), "个人助理（旧）");
+        assert_eq!(
+            personal_previous_label_for(Language::En),
+            "Personal Assistant (previous)"
+        );
+        assert_eq!(
+            personal_unavailable_reason_for(Language::ZhHans),
+            "个人助理当前不可用"
+        );
+        assert_eq!(
+            personal_unavailable_reason_for(Language::En),
+            "Personal Assistant is not available"
+        );
+        for text in [
+            personal_previous_label_for(Language::ZhHans),
+            personal_previous_label_for(Language::En),
+            personal_unavailable_reason_for(Language::ZhHans).to_string(),
+            personal_unavailable_reason_for(Language::En).to_string(),
+            personal_not_registered_reason().to_string(),
+        ] {
+            assert!(!text.contains("Personal Agent"), "{text}");
+        }
     }
 
     #[test]

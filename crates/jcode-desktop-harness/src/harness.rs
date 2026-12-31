@@ -975,7 +975,7 @@ fn run_with_transports(
             } => {
                 let _ = updates.send(Update::CommandFailed {
                     session_id: request_id.unwrap_or_else(|| working_dir.clone()),
-                    reason: tr("the Personal Agent is not available on this bridge").into(),
+                    reason: crate::pi_backend::subagents::personal_unavailable_reason().into(),
                 });
             }
             Command::CreateSession {

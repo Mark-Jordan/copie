@@ -214,7 +214,7 @@ pub fn personal_meta(record: &super::projects::PersonalRecord) -> SessionMeta {
         id: record.session_id.clone(),
         path,
         cwd: Some(record.cwd.clone()).filter(|cwd| !cwd.trim().is_empty()),
-        name: Some("Personal Agent".into()),
+        name: Some(super::subagents::personal_display_name().into()),
         first_user: None,
         parent_session_id: None,
         updated_at_ms: record.updated_at_ms,
@@ -876,13 +876,19 @@ mod tests {
         let meta = &catalog[0];
         assert_eq!(meta.id, "personal-1");
         assert_eq!(meta.cwd.as_deref(), Some("/home/user"));
-        assert_eq!(meta.name.as_deref(), Some("Personal Agent"));
+        assert_eq!(
+            meta.name.as_deref(),
+            Some(super::super::subagents::personal_display_name())
+        );
         assert_eq!(meta.path, missing);
         assert_eq!(meta.bytes, 0);
         assert_eq!(meta.updated_at_ms, 42);
         let info = meta.info_with_personal("idle", None, None, true);
         assert_eq!(info.role.as_deref(), Some("personal"));
-        assert_eq!(info.title.as_deref(), Some("Personal Agent"));
+        assert_eq!(
+            info.title.as_deref(),
+            Some(super::super::subagents::personal_display_name())
+        );
         assert_eq!(info.working_dir.as_deref(), Some("/home/user"));
         assert_eq!(info.parent_session_id, None);
     }

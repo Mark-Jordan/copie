@@ -14,7 +14,7 @@ mod prompts;
 mod questions;
 mod rpc;
 mod sessions;
-mod subagents;
+pub(crate) mod subagents;
 #[cfg(test)]
 mod e2e_tests;
 
@@ -468,7 +468,7 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     }
     let canonical = std::fs::canonicalize(&target).unwrap_or(target);
     let previous = projects::load_personal_at(&ctx.personal_dir)
-        .ok_or_else(|| "the Personal Agent session is not registered".to_string())?;
+        .ok_or_else(|| subagents::personal_not_registered_reason().to_string())?;
     let previous_cwd = PathBuf::from(&previous.cwd);
     let previous_cwd = std::fs::canonicalize(&previous_cwd).unwrap_or(previous_cwd);
     if canonical == previous_cwd {
@@ -500,14 +500,14 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     let Some(new_id) = state.get("sessionId").and_then(Value::as_str).map(str::to_string) else {
         rpc.shutdown();
         ctx.control.revoke_token(&session_token);
-        return Err("pi did not report a new Personal session id".into());
+        return Err("pi did not report a new session id for the Personal Assistant".into());
     };
     ctx.control.bind_token(&session_token, &new_id);
     let session_file = state
         .get("sessionFile")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let _ = rpc.request_default(json!({"type": "set_session_name", "name": "Personal Agent"}));
+    let _ = rpc.request_default(json!({"type": "set_session_name", "name": subagents::personal_display_name()}));
     // Stop the old worker: its session file stays as history, never rewritten.
     if let Some(worker) = lock_workers(&ctx.workers).remove(&previous.session_id) {
         let _ = worker.send(PiSessionCommand::Stop);
@@ -528,7 +528,7 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     projects::save_personal_at(&ctx.personal_dir, &record)?;
     if let Some(mut old_record) = ctx.subagents.get(&previous.session_id) {
         old_record.role = None;
-        old_record.label = "Personal Agent (previous)".into();
+        old_record.label = subagents::personal_previous_label();
         old_record.updated_at_ms = subagents::now_ms();
         ctx.subagents.put(old_record);
     }
@@ -639,7 +639,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
     let launch = match PiLaunch::resolve() {
         Ok(launch) => launch,
         Err(error) => {
-            eprintln!("copie: could not start the Personal Agent: {error}");
+            eprintln!("copie: could not start the Personal Assistant: {error}");
             return None;
         }
     };
@@ -655,7 +655,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
     let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
         Ok(rpc) => rpc,
         Err(error) => {
-            eprintln!("copie: could not start the Personal Agent: {error}");
+            eprintln!("copie: could not start the Personal Assistant: {error}");
             ctx.control.revoke_token(&session_token);
             return None;
         }
@@ -663,7 +663,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
     let state = match fetch_state(&rpc) {
         Ok(state) => state,
         Err(error) => {
-            eprintln!("copie: could not start the Personal Agent: {error}");
+            eprintln!("copie: could not start the Personal Assistant: {error}");
             rpc.shutdown();
             ctx.control.revoke_token(&session_token);
             return None;
@@ -680,7 +680,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
         .get("sessionFile")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let _ = rpc.request_default(json!({"type": "set_session_name", "name": "Personal Agent"}));
+    let _ = rpc.request_default(json!({"type": "set_session_name", "name": subagents::personal_display_name()}));
     let now = subagents::now_ms();
     let record = projects::PersonalRecord {
         session_id: session_id.clone(),
@@ -694,7 +694,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
         updated_at_ms: now,
     };
     if let Err(error) = projects::save_personal_at(&ctx.personal_dir, &record) {
-        eprintln!("copie: could not record the Personal Agent session: {error}");
+        eprintln!("copie: could not record the Personal Assistant session: {error}");
     }
     let (tx, rx) = channel();
     let ctx_thread = ctx.clone();
@@ -2108,7 +2108,7 @@ mod tests {
             id: id.into(),
             path: std::env::temp_dir().join(format!("{id}.jsonl")),
             cwd: Some("/home/user".into()),
-            name: Some("Personal Agent".into()),
+            name: Some(subagents::personal_display_name().into()),
             first_user: None,
             parent_session_id: None,
             updated_at_ms: 7,

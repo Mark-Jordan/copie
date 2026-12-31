@@ -34,9 +34,43 @@ pub struct PiSpawnOptions {
     /// Fork an existing session into a new one in this process's cwd
     /// (`pi --fork <session file>`). Used to move the Personal Agent.
     pub fork: Option<std::path::PathBuf>,
+    /// `pi --no-mcp`: no MCP servers connect and no MCP tools are declared.
+    pub no_mcp: bool,
 }
 
 /// Keep pi's console window hidden when the desktop runs on Windows.
+/// The `pi` arguments for one session process, without the launch prefix.
+fn pi_args(session_file: Option<&Path>, options: &PiSpawnOptions) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec!["--mode".into(), "rpc".into()];
+    if let Some(fork) = &options.fork {
+        args.push("--fork".into());
+        args.push(fork.clone().into_os_string());
+    } else if let Some(session) = session_file {
+        args.push("--session".into());
+        args.push(session.as_os_str().to_owned());
+    }
+    for extension in &options.extensions {
+        args.push("--extension".into());
+        args.push(extension.clone().into_os_string());
+    }
+    if options.no_mcp {
+        args.push("--no-mcp".into());
+    }
+    if let Some(prompt) = &options.append_system_prompt {
+        args.push("--append-system-prompt".into());
+        args.push(prompt.clone().into());
+    }
+    if let Some(model) = &options.model {
+        args.push("--model".into());
+        args.push(model.clone().into());
+    }
+    if let Some(thinking) = &options.thinking {
+        args.push("--thinking".into());
+        args.push(thinking.clone().into());
+    }
+    args
+}
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -77,24 +111,7 @@ impl PiRpc {
         }
         let mut command = ProcessCommand::new(&launch.program);
         command.args(&launch.prefix_args);
-        command.arg("--mode").arg("rpc");
-        if let Some(fork) = &options.fork {
-            command.arg("--fork").arg(fork);
-        } else if let Some(session) = session_file {
-            command.arg("--session").arg(session);
-        }
-        for extension in &options.extensions {
-            command.arg("--extension").arg(extension);
-        }
-        if let Some(prompt) = &options.append_system_prompt {
-            command.arg("--append-system-prompt").arg(prompt);
-        }
-        if let Some(model) = &options.model {
-            command.arg("--model").arg(model);
-        }
-        if let Some(thinking) = &options.thinking {
-            command.arg("--thinking").arg(thinking);
-        }
+        command.args(pi_args(session_file, options));
         for (key, value) in &options.env {
             command.env(key, value);
         }
@@ -441,6 +458,45 @@ mod tests {
 
     fn cancelled(record: &Value) -> (Value, Value) {
         extension_dialog_cancellation(record).expect("a dialog must be answered")
+    }
+
+    #[test]
+    fn personal_and_project_processes_get_no_mcp_and_workers_do() {
+        let args = |options: &PiSpawnOptions| -> Vec<String> {
+            pi_args(None, options)
+                .into_iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let mut options = PiSpawnOptions {
+            no_mcp: true,
+            ..Default::default()
+        };
+        assert!(args(&options).iter().any(|arg| arg == "--no-mcp"));
+        options.no_mcp = false;
+        assert!(!args(&options).iter().any(|arg| arg == "--no-mcp"));
+
+        // `--fork` replaces `--session`.
+        let session = std::path::Path::new("/tmp/old.jsonl");
+        let with_session: Vec<String> = pi_args(Some(session), &PiSpawnOptions::default())
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(with_session.windows(2).any(|pair| pair == ["--session", "/tmp/old.jsonl"]));
+        let forked: Vec<String> = pi_args(
+            Some(session),
+            &PiSpawnOptions {
+                fork: Some(session.to_path_buf()),
+                no_mcp: true,
+                ..Default::default()
+            },
+        )
+        .into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+        assert!(forked.windows(2).any(|pair| pair == ["--fork", "/tmp/old.jsonl"]));
+        assert!(!forked.iter().any(|arg| arg == "--session"));
+        assert!(forked.iter().any(|arg| arg == "--no-mcp"));
     }
 
     #[test]
