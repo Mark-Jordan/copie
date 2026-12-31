@@ -1497,6 +1497,21 @@ pub(super) fn handle_rpc(
         | "memory_read" => memory_rpc(ctx, caller_session_id, method, params),
         "memory_candidates" | "memory_promote" | "memory_reject" | "memory_feedback"
         | "memory_demote" => memory_promotion_rpc(ctx, caller_session_id, method, params),
+        "memory_topics" => {
+            let caller = memory_caller(ctx, caller_session_id)?;
+            memory::topics(&caller, params)
+        }
+        "memory_archive" => {
+            let caller = memory_caller(ctx, caller_session_id)?;
+            memory::archive_before_compact(&caller, params)?;
+            Ok(json!({"ok": true}))
+        }
+        "memory_summary" => {
+            let caller = memory_caller(ctx, caller_session_id)?;
+            memory::write_compact_summary(&caller, params)?;
+            Ok(json!({"ok": true}))
+        }
+        "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id),
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
             if caller.role != "personal" {
@@ -1845,6 +1860,7 @@ fn spawn_child_inner(
             return Err(format!("E_SCOPE_DENIED: grant {grant_id} does not exist"));
         };
         let child_grant = grants::CrossProjectGrant {
+            grant_id: String::new(),
             parent_grant_id: Some(grant_id.clone()),
             session_id: Some(child_id.clone()),
             task_id: parent_grant.task_id.clone(),
@@ -2384,14 +2400,106 @@ fn memory_rpc(
     params: &Value,
 ) -> Result<Value, String> {
     let caller = memory_caller(ctx, caller_session_id)?;
+    let params = match method {
+        "memory_search" | "memory_read" => resolve_memory_grant(ctx, &caller, params)?,
+        _ => params.clone(),
+    };
     match method {
-        "memory_search" => memory::search(&caller, params),
-        "memory_save" => memory::save(&caller, params),
-        "memory_update" => memory::update(&caller, params),
-        "memory_forget" => memory::forget(&caller, params),
-        "memory_read" => memory::read(&caller, params),
+        "memory_search" => memory::search(&caller, &params),
+        "memory_save" => memory::save(&caller, &params),
+        "memory_update" => memory::update(&caller, &params),
+        "memory_forget" => memory::forget(&caller, &params),
+        "memory_read" => memory::read(&caller, &params),
         other => Err(format!("E_LIMIT: unknown memory method {other}")),
     }
+}
+
+/// Resolve a `grant_id` from the Bridge's grant store into the read-only grant
+/// object `memory.rs` consumes. The caller's own project and session must own
+/// the grant; a revoked or expired grant is passed through with `active: false`
+/// so memory.rs reports `E_SCOPE_AUTH_REQUIRED`.
+fn resolve_memory_grant(
+    ctx: &BridgeContext,
+    caller: &memory::Caller,
+    params: &Value,
+) -> Result<Value, String> {
+    let Some(grant_id) = param_string(params, "grant_id") else {
+        return Ok(params.clone());
+    };
+    if params.get("grant").is_some_and(Value::is_object) {
+        return Ok(params.clone());
+    }
+    ctx.grants.expire(now_ms());
+    let grant = ctx
+        .grants
+        .get(&grant_id)
+        .ok_or_else(|| format!("E_SCOPE_DENIED: grant {grant_id} does not exist"))?;
+    if caller.role != "personal"
+        && caller.project_id.as_deref() != Some(grant.from_project_id.as_str())
+    {
+        return Err("E_SCOPE_DENIED: that grant does not belong to this project".into());
+    }
+    if let Some(bound) = grant.session_id.as_deref()
+        && caller.role != "personal"
+        && bound != caller.session_id
+    {
+        return Err("E_SCOPE_DENIED: that grant is bound to another session".into());
+    }
+    let Some(access) = grant.memory_access.as_ref() else {
+        return Err(format!(
+            "E_SCOPE_AUTH_REQUIRED: grant {grant_id} does not include project memory access"
+        ));
+    };
+    let Some(target_project_id) = grant.target_project_id.clone() else {
+        return Err(format!(
+            "E_SCOPE_AUTH_REQUIRED: grant {grant_id} does not name a target project"
+        ));
+    };
+    let mut resolved = params.clone();
+    if let Some(object) = resolved.as_object_mut() {
+        let mut grant_object = json!({
+            "grant_id": grant.grant_id,
+            "from_project_id": grant.from_project_id,
+            "target_project_id": target_project_id,
+            "active": grant.is_active(),
+            "include": access.include,
+            "include_sessions": false,
+            "include_daily": false,
+        });
+        if !access.topics.is_empty() {
+            grant_object["topics"] = json!(access.topics);
+        }
+        object.insert("grant".into(), grant_object);
+    }
+    Ok(resolved)
+}
+
+/// `before_agent_start` dynamic context (`copie_memory`, `copie_projects`).
+fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    let mut sections = serde_json::Map::new();
+    if matches!(caller.role.as_str(), "personal" | "project") {
+        let memory = memory_caller(ctx, caller_session_id)
+            .map(|caller| memory::inject_block(&caller))
+            .unwrap_or_default();
+        if !memory.trim().is_empty() {
+            sections.insert("copie_memory".into(), json!(memory));
+        }
+    }
+    if caller.role == "personal" {
+        let mut lines = Vec::new();
+        for project in ctx.projects.list().into_iter().take(8) {
+            let summary: String = project.last_summary.chars().take(120).collect();
+            lines.push(format!(
+                "- {} ({}) [{}] {} — {}",
+                project.name, project.project_id, project.status, project.root, summary
+            ));
+        }
+        if !lines.is_empty() {
+            sections.insert("copie_projects".into(), json!(lines.join("\n")));
+        }
+    }
+    Ok(json!({"sections": Value::Object(sections)}))
 }
 
 fn memory_promotion_rpc(
@@ -4511,6 +4619,92 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+    }
+
+    #[test]
+    fn memory_rpc_resolves_bridge_grants_and_prompt_dynamic_injects_projects() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let other_root = tempfile::tempdir().unwrap();
+        ctx.projects
+            .put(projects::ProjectRecord {
+                project_id: "proj-2".into(),
+                name: "Backend".into(),
+                root: projects::canonical_root(other_root.path()),
+                agent_session_id: "lead-2".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let created = ctx
+            .grants
+            .create(
+                grants::dispatch_grant(
+                    "proj-1",
+                    Some("proj-2".into()),
+                    projects::canonical_root(other_root.path()),
+                    Vec::new(),
+                    vec!["read".into()],
+                    vec!["interfaces".into()],
+                    Some("task-1".into()),
+                    Some("lead-1".into()),
+                    Some("msg-1".into()),
+                    None,
+                    None,
+                    None,
+                ),
+                now_ms(),
+            )
+            .unwrap();
+        let caller = memory::Caller {
+            role: "project".into(),
+            session_id: "lead-1".into(),
+            project_id: Some("proj-1".into()),
+            root: None,
+        };
+        let resolved = resolve_memory_grant(
+            &ctx,
+            &caller,
+            &json!({"query": "x", "scope": "project:proj-2", "grant_id": created.grant_id}),
+        )
+        .unwrap();
+        assert_eq!(resolved["grant"]["from_project_id"], "proj-1");
+        assert_eq!(resolved["grant"]["target_project_id"], "proj-2");
+        assert_eq!(resolved["grant"]["active"], true);
+        assert_eq!(resolved["grant"]["topics"][0], "interfaces");
+        let other = memory::Caller {
+            role: "project".into(),
+            session_id: "lead-2".into(),
+            project_id: Some("proj-2".into()),
+            root: None,
+        };
+        assert!(
+            resolve_memory_grant(&ctx, &other, &json!({"grant_id": created.grant_id}))
+                .unwrap_err()
+                .starts_with("E_SCOPE_DENIED")
+        );
+        ctx.grants.revoke(&created.grant_id, "personal-1", now_ms());
+        let revoked = resolve_memory_grant(
+            &ctx,
+            &caller,
+            &json!({"grant_id": created.grant_id}),
+        )
+        .unwrap();
+        assert_eq!(revoked["grant"]["active"], false);
+
+        let dynamic = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        let projects = dynamic["sections"]["copie_projects"].as_str().unwrap();
+        assert!(projects.contains("proj-1") && projects.contains("proj-2"));
+        ctx.subagents.put(record("w1", "lead-1", "running"));
+        let worker = handle_rpc(&ctx, "w1", "prompt_dynamic", &json!({})).unwrap();
+        assert!(worker["sections"].as_object().unwrap().is_empty());
+        for (method, params) in [
+            ("memory_topics", json!({})),
+            ("memory_archive", json!({})),
+            ("memory_summary", json!({"summary": "x"})),
+        ] {
+            let error = handle_rpc(&ctx, "w1", method, &params).unwrap_err();
+            assert!(error.starts_with("E_SCOPE_DENIED"), "{method}: {error}");
+        }
     }
 
     #[test]

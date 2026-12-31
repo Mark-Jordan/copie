@@ -370,3 +370,12 @@ A 在 `mod.rs` 的 `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantS
 7. **`needs_user` 语义**：A 的 QuestionStore/策略引擎不得因 `needs_user=true` 直接置 `waiting_user`；B 的扩展提示/工具描述不得把 `needs_user` 描述成命令；C 的侧栏只读 `status`（`waiting_agent` vs `waiting_user`）。
 8. **旧记录兼容**：`SubagentRecord`/`ProjectRecord` 新字段必须 `#[serde(default)]`，`role=None` 视为 worker、`origin` 缺省 `"user"`，否则升级后现有 subagents/项目会话解析失败。
 9. **上限语义变更**：`is_active_status` 现把 `idle`/`blocked` 算活跃；改活跃判定（只 `running`/`starting`）必须与角色上限（Personal→项目 8、项目→worker 3）同一次改动上线，否则旧「每父 4」会直接撞线。
+
+## 9. 整合裁决（8.5.3，已落地）
+
+- **`E_LIMIT`**：沿用契约 §2.3 的 `E_LIMIT: ...` 前缀，A 在所有上限拒绝（clarify/卡片/worker 上限/消息/授权参数）统一使用；B 只透传，无需改动。
+- **高风险验证豁免字段**：采用 `report` 参数 `verification_exemption: "<非空说明>"`（A 实现并写审计）；契约 §3「且无豁免说明」即指该字段。
+- **`allowed_paths`**：MVP 中 `project_dispatch` 创建的 grant `allowed_paths` 为空 = 整个目标 root（`project_dispatch` 参数无 paths 字段）；更细粒度路径走 `request_cross_project_access(paths)`。
+- **`memory_search`/`memory_read` 的 `grant_id`**：由 Bridge 在转发前解析为只读 grant 对象（校验 grant 归属当前项目/会话、`ctx.grants.expire()` 后 `active` 透传；无 memory_access 或无目标项目 → `E_SCOPE_AUTH_REQUIRED`；越权/不存在 → `E_SCOPE_DENIED`），B 的 `memory.rs` 只消费解析后的对象。
+- **动态/压缩 RPC**：`handle_rpc` 已接 `prompt_dynamic`（`copie_projects`/`copie_memory`，worker 不注入）、`memory_topics`、`memory_archive`、`memory_summary`。
+- **worker child grant**：`spawn` 带 `grant_id` 时创建独立新 `grant_id` 的收窄子 grant（`session_id` 绑定子会话，父撤销级联）。

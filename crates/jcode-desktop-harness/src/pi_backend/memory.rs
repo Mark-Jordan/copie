@@ -3291,6 +3291,15 @@ pub fn read(caller: &Caller, args: &Value) -> Result<Value, String> {
     read_at(&MemoryStore::at_default(), caller, args)
 }
 
+pub fn topics(caller: &Caller, args: &Value) -> Result<Value, String> {
+    let caller = caller.to_memory_caller().map_err(error_string)?;
+    let store = MemoryStore::at_default();
+    let topics = store
+        .topics(&caller, args.get("scope").and_then(Value::as_str))
+        .map_err(error_string)?;
+    Ok(json!({"topics": topics}))
+}
+
 /// Promotion queue RPC (`memory_candidates`/`memory_promote`/`memory_reject`/
 /// `memory_feedback`/`memory_demote`). Dispatch by `action` (or `op`), with
 /// argument-shape fallbacks when the Bridge forwards the plain RPC params.
@@ -3367,6 +3376,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = MemoryStore::new(dir.path().join("memory"));
         (dir, store)
+    }
+
+    #[test]
+    fn memory_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("memory");
+        let caller = MemoryCaller::project("a-session", "proj-a");
+        {
+            let store = MemoryStore::new(root.clone());
+            store
+                .save(
+                    &caller,
+                    SaveRequest {
+                        text: "登录接口兼容旧 token".into(),
+                        topic: Some("interfaces".into()),
+                        title: Some("登录接口".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let reopened = MemoryStore::new(root);
+        let hits = reopened
+            .search(
+                &caller,
+                SearchRequest {
+                    query: "旧 token".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].heading, "登录接口");
     }
 
     #[test]
