@@ -106,7 +106,7 @@ pub fn is_source_build(executable: &Path) -> bool {
     let Some(binary) = components.last().and_then(|name| name.to_str()) else {
         return false;
     };
-    if binary != "jcode-desktop" && binary != "jcode-desktop.exe" {
+    if binary != "copie" && binary != "copie.exe" {
         return false;
     }
     for depth in [2, 3] {
@@ -549,15 +549,15 @@ pub(crate) mod tests {
         assert!(is_source_build(
             &checkout
                 .path()
-                .join("target/x86_64-pc-windows-msvc/debug/jcode-desktop.exe")
+                .join("target/x86_64-pc-windows-msvc/debug/copie.exe")
         ));
         assert!(!is_source_build(
-            &checkout.path().join("dist/jcode-desktop")
+            &checkout.path().join("dist/copie")
         ));
-        assert!(!is_source_build(Path::new("/usr/bin/jcode-desktop")));
+        assert!(!is_source_build(Path::new("/usr/bin/copie")));
         // A managed install staged by an acceptance test under target/.
         assert!(!is_source_build(&checkout.path().join(
-            "target/ui-review/home/.local/opt/jcode-desktop/0.5.0/jcode-desktop"
+            "target/ui-review/home/.local/opt/copie/0.5.0/copie"
         )));
         assert!(!is_source_build(
             &checkout.path().join("target/release/jcode")
