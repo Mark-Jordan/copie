@@ -652,8 +652,11 @@ pub fn history_from_messages(
                 } else {
                     text
                 };
-                match tool_rows.get(&call_id) {
-                    Some(&index) => rows[index].content = content,
+                let tool_row = match tool_rows.get(&call_id) {
+                    Some(&index) => {
+                        rows[index].content = content;
+                        index
+                    }
                     None => {
                         let index = rows.len();
                         tool_rows.insert(call_id.clone(), index);
@@ -668,8 +671,9 @@ pub fn history_from_messages(
                             }),
                             sent_at: None,
                         });
+                        index
                     }
-                }
+                };
                 for (media_type, data) in attached {
                     images.push(RenderedImage {
                         media_type,
@@ -681,7 +685,8 @@ pub fn history_from_messages(
                         anchor: Some(RenderedImageAnchor::ToolCall {
                             id: call_id.clone(),
                         }),
-                        history_message_index: None,
+                        // Insert after this tool row, before any later message.
+                        history_message_index: Some(tool_row + 1),
                     });
                 }
             }
@@ -1053,6 +1058,33 @@ mod tests {
         assert_eq!(rows[2].content, "ok");
         assert_eq!(rows[2].tool.as_ref().unwrap().name, "bash");
         assert_eq!(rows[3].content, "All green.");
+    }
+
+    #[test]
+    fn tool_result_images_anchor_after_their_tool_row() {
+        let messages = vec![
+            json!({"role":"user","content":"Look at the chart"}),
+            json!({"role":"assistant","content":[
+                {"type":"toolCall","id":"call_1","name":"read","arguments":{"path":"chart.png"}}
+            ]}),
+            json!({"role":"toolResult","toolCallId":"call_1","toolName":"read","content":[
+                {"type":"text","text":"Read image file chart.png [image/png]"},
+                {"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}
+            ],"isError":false}),
+            json!({"role":"assistant","content":[{"type":"text","text":"It shows three bars."}]}),
+        ];
+        let (rows, images) = history_from_messages(&messages, &[]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].role, "tool");
+        assert_eq!(rows[1].content, "Read image file chart.png [image/png]");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].media_type, "image/png");
+        assert_eq!(images[0].data, "iVBORw0KGgo=");
+        assert_eq!(images[0].history_message_index, Some(2));
+        assert_eq!(
+            images[0].anchor,
+            Some(RenderedImageAnchor::ToolCall { id: "call_1".into() })
+        );
     }
 
     #[test]

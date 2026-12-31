@@ -1530,7 +1530,8 @@ impl WorkerState {
                         name: name.clone(),
                     });
                 }
-                let output = tool_result_text(record.get("result").unwrap_or(&Value::Null));
+                let result = record.get("result").unwrap_or(&Value::Null);
+                let output = tool_result_text(result);
                 let is_error = record
                     .get("isError")
                     .and_then(Value::as_bool)
@@ -1538,11 +1539,18 @@ impl WorkerState {
                 self.partial_outputs.remove(&call_id);
                 self.emit(ApiEvent::ToolDone {
                     session_id: self.session_id.clone(),
-                    call_id,
-                    name,
+                    call_id: call_id.clone(),
+                    name: name.clone(),
                     output,
                     error: is_error.then(|| tr("Tool failed").to_string()),
                 });
+                let images = tool_result_images(result, &name, &call_id);
+                if !images.is_empty() {
+                    self.emit(ApiEvent::SidePaneImages {
+                        session_id: self.session_id.clone(),
+                        images,
+                    });
+                }
                 if self.streaming {
                     self.emit_status("generating");
                 }
@@ -1878,25 +1886,51 @@ impl WorkerState {
     }
 }
 
-/// Flatten a pi tool result (or partial result) into display text.
-fn tool_result_text(value: &Value) -> String {
+/// Split a pi tool result into display text and inline image payloads.
+fn tool_result_parts(value: &Value) -> (String, Vec<(String, String)>) {
     match value {
-        Value::String(text) => text.clone(),
+        Value::String(text) => (text.clone(), Vec::new()),
         Value::Object(object) => {
             if let Some(content) = object.get("content") {
-                let (text, _) = sessions::content_text_and_images(content);
-                if !text.is_empty() {
-                    return text;
-                }
+                return sessions::content_text_and_images(content);
             }
             if let Some(text) = object.get("text").and_then(Value::as_str) {
-                return text.to_string();
+                return (text.to_string(), Vec::new());
             }
-            serde_json::to_string(value).unwrap_or_default()
+            (serde_json::to_string(value).unwrap_or_default(), Vec::new())
         }
-        Value::Null => String::new(),
-        other => other.to_string(),
+        Value::Null => (String::new(), Vec::new()),
+        other => (other.to_string(), Vec::new()),
     }
+}
+
+/// Flatten a pi tool result (or partial result) into display text.
+fn tool_result_text(value: &Value) -> String {
+    tool_result_parts(value).0
+}
+
+/// Tool-result images must reach the transcript live, not only after reload.
+fn tool_result_images(
+    value: &Value,
+    tool_name: &str,
+    call_id: &str,
+) -> Vec<jcode_sdk::RenderedImage> {
+    tool_result_parts(value)
+        .1
+        .into_iter()
+        .map(|(media_type, data)| jcode_sdk::RenderedImage {
+            media_type,
+            data,
+            label: None,
+            source: jcode_sdk::RenderedImageSource::ToolResult {
+                tool_name: tool_name.to_string(),
+            },
+            anchor: Some(jcode_sdk::RenderedImageAnchor::ToolCall {
+                id: call_id.to_string(),
+            }),
+            history_message_index: None,
+        })
+        .collect()
 }
 
 const WORKER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
@@ -2888,6 +2922,44 @@ mod tests {
             update,
             Update::Event { event: ApiEvent::Error { .. }, .. }
         )));
+    }
+
+    #[test]
+    fn live_tool_images_reach_the_transcript_anchored_to_the_call() {
+        let (mut state, updates) = worker_for_test();
+        state.handle_event(json!({
+            "type": "tool_execution_start",
+            "toolCallId": "read-1",
+            "toolName": "read",
+            "args": {"path": "C:/tmp/chart.png"},
+        }));
+        state.handle_event(json!({
+            "type": "tool_execution_end",
+            "toolCallId": "read-1",
+            "toolName": "read",
+            "result": {
+                "content": [
+                    {"type": "text", "text": "Read image file C:/tmp/chart.png [image/png]"},
+                    {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}
+                ]
+            },
+            "isError": false,
+        }));
+        let pending = updates.take_pending_for_test();
+        assert!(pending.iter().any(|update| matches!(
+            update,
+            Update::Event { event: ApiEvent::SidePaneImages { images, .. }, .. }
+                if images.len() == 1
+                    && images[0].media_type == "image/png"
+                    && images[0].data == "iVBORw0KGgo="
+                    && images[0].anchor == Some(jcode_sdk::RenderedImageAnchor::ToolCall { id: "read-1".into() })
+                    && images[0].source == jcode_sdk::RenderedImageSource::ToolResult { tool_name: "read".into() }
+        )), "live tool image was not emitted: {pending:?}");
+        assert!(pending.iter().any(|update| matches!(
+            update,
+            Update::Event { event: ApiEvent::ToolDone { output, .. }, .. }
+                if output == "Read image file C:/tmp/chart.png [image/png]"
+        )), "tool output must keep only its text, not the image payload");
     }
 
     fn worker_for_test() -> (WorkerState, UpdateSender) {
