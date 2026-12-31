@@ -154,3 +154,139 @@ fn picked_video_survives_draft_restore_and_queue_recall_without_an_image_preview
             if item.is_video() && item.preview.is_none() && item.data == "GkXfow=="));
     });
 }
+
+/// Full interaction flow: drop an image, send it, click the transcript's Edit
+/// button, confirm the attachment returns to the composer, send again, then
+/// click Resend. Every turn must carry the original image bytes.
+#[gpui::test]
+fn editing_and_resending_a_sent_image_prompt_carries_the_image_end_to_end(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::input::bind_keys);
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("shot.png");
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(4, 3)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png_bytes = png.into_inner();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+    std::fs::write(&image, &png_bytes).unwrap();
+
+    let (bridge, commands) = crate::harness::spawn_recording();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        let mut panel = Panel::new("edit-image-e2e".into(), None, None, bridge, cx);
+        panel.history_loaded = true;
+        panel
+    });
+    vcx.update(|window, cx| {
+        Panel::connect_input(&panel, cx);
+        let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+        window.focus(&handle, cx);
+    });
+
+    let target = vcx.debug_bounds("prompt-input").unwrap().center();
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: target,
+        paths: ExternalPaths(vec![image].into()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending { position: target });
+    vcx.run_until_parked();
+    vcx.simulate_event(FileDropEvent::Submit { position: target });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("attachment-open-0").is_some());
+
+    vcx.simulate_input("describe this image");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let Command::Send {
+        content, images, ..
+    } = commands.try_recv().unwrap()
+    else {
+        panic!("expected the first send");
+    };
+    assert_eq!(content, "describe this image");
+    assert_eq!(images, vec![("image/png".into(), encoded.clone())]);
+    assert!(vcx.debug_bounds("transcript-image").is_some());
+    // The daemon acknowledges and finishes the turn before the user edits.
+    panel.update(vcx, |panel, cx| {
+        panel.apply(
+            &jcode_sdk::ApiEvent::MessageAccepted {
+                session_id: "edit-image-e2e".into(),
+            },
+            cx,
+        );
+        panel.apply(
+            &serde_json::from_value(serde_json::json!({
+                "ev": "turn_done",
+                "session_id": "edit-image-e2e"
+            }))
+            .unwrap(),
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+
+    let edit = vcx
+        .debug_bounds("edit-prompt-0")
+        .expect("edit button on the sent prompt");
+    vcx.simulate_click(edit.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    panel.read_with(vcx, |panel, cx| {
+        let draft = panel.input.read(cx).snapshot();
+        assert_eq!(draft.content, "describe this image");
+        assert_eq!(draft.attachments.len(), 1);
+        assert_eq!(draft.attachments[0].media_type, "image/png");
+        assert_eq!(draft.attachments[0].encoded, encoded);
+    });
+    assert!(
+        vcx.debug_bounds("attachment-open-0").is_some(),
+        "recalled image must render as a composer attachment"
+    );
+
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let mut edited_send = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Send {
+            content, images, ..
+        } = command
+        {
+            edited_send = Some((content, images));
+            break;
+        }
+    }
+    assert_eq!(
+        edited_send,
+        Some((
+            "describe this image".into(),
+            vec![("image/png".into(), encoded.clone())]
+        )),
+        "sending an edited prompt must keep its image"
+    );
+    assert!(vcx.debug_bounds("transcript-image").is_some());
+
+    let resend = vcx
+        .debug_bounds("resend-prompt-0")
+        .expect("resend button on the sent prompt");
+    vcx.simulate_click(resend.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    let mut resent_send = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Send {
+            content, images, ..
+        } = command
+        {
+            resent_send = Some((content, images));
+            break;
+        }
+    }
+    assert_eq!(
+        resent_send,
+        Some((
+            "describe this image".into(),
+            vec![("image/png".into(), encoded)]
+        )),
+        "resending a prompt must keep its image"
+    );
+}
