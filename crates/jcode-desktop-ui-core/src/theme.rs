@@ -279,11 +279,10 @@ impl Theme {
         if !Self::selected().is_translucent() {
             return gpui::WindowBackgroundAppearance::Opaque;
         }
-        if Self::background_opacity() < 1.0 {
+        if Self::background_opacity() < 1.0 || cfg!(target_os = "windows") {
             // Below full opacity the user is asking to see through the window.
-            // The acrylic backdrop blurs the desktop into one flat color, so
-            // lowering the alpha only washed the tint out instead of showing
-            // the desktop; a plain transparent backdrop keeps it visible.
+            // Windows' acrylic backdrop also tints and darkens light glass, so
+            // the palette's own alpha composites over the desktop directly.
             gpui::WindowBackgroundAppearance::Transparent
         } else {
             gpui::WindowBackgroundAppearance::Blurred
@@ -1758,6 +1757,20 @@ mod tests {
             (overlay.r, overlay.g, overlay.b),
             (theme.PANEL_BG.r, theme.PANEL_BG.g, theme.PANEL_BG.b)
         );
+    }
+
+    #[test]
+    fn glass_skips_the_acrylic_tint_on_windows() {
+        let _guard = test_theme_lock();
+        let original = Theme::active_preset();
+        Theme::select(ThemePreset::LightGlass);
+        if cfg!(target_os = "windows") {
+            assert_eq!(
+                Theme::window_background(),
+                gpui::WindowBackgroundAppearance::Transparent
+            );
+        }
+        Theme::select(original);
     }
 
     #[test]
