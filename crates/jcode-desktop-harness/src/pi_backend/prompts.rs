@@ -267,7 +267,7 @@ impl PromptProfile {
 
     pub fn role_display(&self) -> &'static str {
         match self.role() {
-            AgentRole::Personal => "Personal Agent（个人总调度）",
+            AgentRole::Personal => "个人助理（Personal Agent）",
             AgentRole::Project => "项目总管（Project Lead）",
             AgentRole::Worker => "Worker",
         }
@@ -479,7 +479,7 @@ pub fn static_system_text_lossy(profile: &PromptProfile) -> String {
 }
 
 /// Version string recorded on session/subagent records, e.g.
-/// `common@v2+personal@v7` or `common@v2+worker_base@v4+worker.dev@v2`.
+/// `common@v2+personal@v8` or `common@v2+worker_base@v4+worker.dev@v2`.
 pub fn prompt_version(profile: &PromptProfile) -> String {
     let manifest = manifest();
     let common = &manifest.common.version;
@@ -893,7 +893,7 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v2+personal@v7", "3943dfde4a5a12aa"),
+            (PromptProfile::personal(), "common@v2+personal@v8", "6928263e2c5a1fb8"),
             (PromptProfile::project_lead(), "common@v2+project_lead@v7", "09b533c823cadb41"),
             (PromptProfile::worker(WorkerFunction::Dev), "common@v2+worker_base@v4+worker.dev@v2", "a6b9c0168e14ce9c"),
         ];
@@ -901,6 +901,17 @@ mod tests {
             assert_eq!(prompt_version(&profile), version);
             assert_eq!(prompt_hash(&profile), expected_hash, "golden hash for {}", profile.key());
         }
+    }
+
+    #[test]
+    fn personal_prompt_identifies_as_personal_assistant() {
+        // User-facing naming: the personal role is the user's assistant, never
+        // a "dispatcher entry" label.
+        let personal = profile_text(&PromptProfile::personal());
+        assert!(personal.contains("个人助理"));
+        assert!(!personal.contains("调度"));
+        assert!(!personal.contains("入口"));
+        assert_eq!(PromptProfile::personal().role_display(), "个人助理（Personal Agent）");
     }
 
     #[test]
@@ -988,7 +999,7 @@ mod tests {
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v2");
-        assert_eq!(manifest.roles["personal"].version, "v7");
+        assert_eq!(manifest.roles["personal"].version, "v8");
         assert_eq!(manifest.roles["project_lead"].version, "v7");
         assert_eq!(manifest.roles["worker_base"].version, "v4");
         for spec in manifest.worker_functions.values() {

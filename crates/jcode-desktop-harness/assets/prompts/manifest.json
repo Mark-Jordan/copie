@@ -2,7 +2,7 @@
   "version": 1,
   "common": { "file": "common/base.md", "version": "v2", "budget_tokens": 600 },
   "roles": {
-    "personal": { "file": "roles/personal.md", "version": "v7", "budget_tokens": 1000 },
+    "personal": { "file": "roles/personal.md", "version": "v8", "budget_tokens": 1000 },
     "project_lead": { "file": "roles/project_lead.md", "version": "v7", "budget_tokens": 800 },
     "worker_base": { "file": "roles/worker_base.md", "version": "v4", "budget_tokens": 500 }
   },

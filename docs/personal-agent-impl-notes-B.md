@@ -34,7 +34,7 @@ let rendered = prompts::render_task_rendered(prompts::TaskTemplate::WorkerBrief,
 （注意：`static_system` 返回 `Result<(String, String), String>`、`render_task` 返回 `Result<String, String>`——与契约 §7 一致；A 当前 `subagents.rs` 草稿里把 `static_system(profile)` 当 `String`、`render_task(template, brief).map(|r| r.text)` 当 `RenderedTask` 使用，需按上面改成 `render_task_rendered` / 取 `.0`。）
 
 - 错误字符串：`PromptError::to_string()`；`render_task` 对未知模板返回 `E_INVALID: unknown task template: ...`。
-- 静态资产：`common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1`，预算与 hash 黄金测试见 `prompts.rs` 测试区。
+- 静态资产：`common v2 / personal v8 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1`，预算与 hash 黄金测试见 `prompts.rs` 测试区。
 - `static_system` 返回第二项 `"<version>#<hash>"`（`prompt_version_hash` 返回分开的 `(version, hash)`；`RenderedTask` 也带 `template_version`/`prompt_hash`）。
 - 任务段注入：二选一（不要重复注入）：(a) A 把 `render_task(...)` 的文本作为子会话首条用户消息（推荐，A 现有 spawn 已发 task）；或 (b) A 通过环境变量 `COPIE_TASK_SEGMENT` / `COPIE_TASK_SEGMENT_FILE` 传给子进程，扩展在首个 `before_agent_start` 注入为任务上下文消息（`copie-task-brief`）。
 
@@ -73,7 +73,7 @@ pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audi
 
 ## 2. 实现状态
 
-- [x] `assets/prompts/**` + `manifest.json`（common v2 / personal v7 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1）
+- [x] `assets/prompts/**` + `manifest.json`（common v2 / personal v8 / project_lead v7 / worker_base v4 / worker_functions v2 / tasks v1）
 - [x] `prompts.rs`（契约签名 + 拼装/预算/渲染/截断/hash + 16 个测试：黄金/预算/模板/角色边界/缓存前缀）
 - [x] `memory.rs`（契约签名 + 四层/项目隔离/注入预算/归档/晋升候选/只读 grant/密钥拒绝 + 9 个测试）
 - [x] `assets/copie-subagents.js`（角色工具矩阵/项目与记忆与问答工具/任务段/动态段/压缩归档/测试真实性校验/输出上限）+ `assets/copie-subagents.test.mjs`（10 个 headless 场景，node 本地 HTTP 控制通道 roundtrip；`prompts.rs::extension_headless_roundtrip` 调用）
@@ -86,3 +86,39 @@ pub fn audit_test_integrity(entry: &Value);                     // ~/.copie/audi
   3. spawn/resume 用 `prompts::static_system` 作为 system prompt（不再拼 `CHILD_SYSTEM_PROMPT`），用 `render_task` 渲染任务段并记录 `prompt_version`/`prompt_hash`。
   4. `handle_rpc` 做测试真实性硬校验（`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）并调 `memory::audit_test_integrity`。
 - C：无直接文件依赖；动态段 `copie_memory` 已在 B 侧实现。
+
+## 4. 2026-12-31 调整（称呼 + 提示词体量/成本）
+
+### 4.1 称呼：个人助理（personal v7 → v8）
+
+- `roles/personal.md` 开头改为「你是用户的个人助理（Personal Agent），用户默认的对话对象」，去掉「个人总调度 / 用户唯一默认入口 / 调度」措辞；`PromptProfile::personal().role_display()` 改为 `个人助理（Personal Agent）`。
+- `manifest.json` personal 版本升 `v8`，黄金测试 `common@v2+personal@v8` / hash `6928263e2c5a1fb8`；新增测试 `personal_prompt_identifies_as_personal_assistant` 断言含「个人助理」且不含「调度」「入口」。
+- 待 A 配合：`mod.rs` 中 `set_session_name "Personal Agent"` 如要侧栏也显示中文，可改为「个人助理」（B 不改 A 文件）。
+
+### 4.2 实测拆解（`~/.copie/agent/sessions/2026-12-31T01-21-46-526Z_01a2c9b0-...jsonl`，用户只发 `hi`，input=23819 tokens）
+
+| 来源 | tokens | 占比 |
+|---|---|---|
+| pi 注入的已安装 skills 列表（`~/.omp/agent/skills` 等 3 个目录） | 14,569 | 61.2% |
+| copie 扩展工具 schema（21 个：project_* 6 / 问答 2 / 跨项目 2 / memory_* 11） | 2,320 | 9.7% |
+| MCP serena 3 个 direct 工具 schema | 1,593 | 6.7% |
+| copie 静态提示词 addendum（common 598 + personal 999） | 1,597 | 6.7% |
+| pi 内置工具 schema（read/grep/find/ls/bash_task） | 883 | 3.7% |
+| pi 基础段（preamble 32 + tools 列表 442 + rules 233 + docs 318 + model 35 + cwd 9） | 1,069 | 4.5% |
+| 用户全局 ponytail 包 section | 722 | 3.0% |
+| codemode 工具 460 + tool_search 159 + codemode section 156 | 775 | 3.3% |
+| copie 工具 snippets/guidelines（tools/rules 段） | 510 | 2.1% |
+| 合计 | ≈23,694（实际 23,819，差值为模板开销） | 100% |
+
+结论：copie 自有静态提示词仅占 6.7%；最大头是 pi 全局已装 skills 列表（61%）和工具 schema（约 26%）。
+
+### 4.3 已实施的裁剪（`copie-subagents.js`）
+
+- personal / project 会话在 `before_agent_start` 置空 `event.systemPromptOptions.skills = []`（不注入 `<skills>` 段，省 14,569 tokens）；worker 保留完整 skills 列表（编码技能对 worker 有效）。
+- personal / project 的 `syncTools` 移除 `codemode`、`tool_search`、`mcp__*`（serena 3 个，省 1,593）；personal 另移除 `bash_task`（无 bash，省 106）。
+  - 注意：用户 `~/.copie/agent/mcp.json` 里 `rea` 默认 codemode exposure、`serena` deferred，MCP 扩展的 `ensureDiscoveryActive` 会在 copie 扩展之后重新激活 `codemode`/`tool_search`（约 +775）。要彻底去掉，请 A 在 personal/project 的 spawn 参数加 `--no-mcp`（约省 2.2k，个人助理不需要 MCP）。
+- 调整后估算：
+  - Personal：≈6.3k（+ 动态段上限 3.5k），较 23.8k 降 73%。
+  - Project Lead：静态 1,267 + 工具 4,310 + pi 基础 394 + ponytail 722 + 任务段 0.4~0.6k ≈ 7.1~7.3k（+ 动态段上限 1.8k）。
+  - Worker（dev/docs/general）：静态 1.2k + 任务段 0.4k + 工具 4.7k + pi 基础 0.4k + ponytail 0.7k + skills 14.6k ≈ 22.0k；verify/review/research ≈ 21.6k（无 edit/write）。worker 成本大头仍是全局 skills（66%），如要降本建议在 `~/.copie/agent/settings.json` 的 `skills` 目录或后续加按 worker function 的白名单。
+- 测试：`assets/copie-subagents.test.mjs` 的 personal/project/worker 场景新增 skills 置空/保留、codemode/tool_search/mcp__/bash_task 移除断言；`node copie-subagents.test.mjs` 10/10 通过。

@@ -16,7 +16,18 @@ import { fileURLToPath } from "node:url";
 
 const EXTENSION_URL = new URL("./copie-subagents.js", import.meta.url);
 const SELF = fileURLToPath(import.meta.url);
-const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "ls"];
+const DEFAULT_TOOLS = [
+  "read",
+  "bash",
+  "edit",
+  "write",
+  "grep",
+  "ls",
+  "bash_task",
+  "codemode",
+  "tool_search",
+  "mcp__serena__find_symbol",
+];
 
 function startServer(handler) {
   return new Promise((resolve) => {
@@ -146,7 +157,19 @@ async function scenarioPersonalTools() {
   });
   await pi.emit("session_start");
   const active = pi.activeTools();
-  for (const denied of ["bash", "edit", "write", "subagent", "swarm", "subagent_send", "subagent_report"]) {
+  for (const denied of [
+    "bash",
+    "edit",
+    "write",
+    "subagent",
+    "swarm",
+    "subagent_send",
+    "subagent_report",
+    "bash_task",
+    "codemode",
+    "tool_search",
+    "mcp__serena__find_symbol",
+  ]) {
     assert.ok(!active.includes(denied), `personal must not have ${denied}: ${active}`);
   }
   for (const allowed of [
@@ -179,6 +202,14 @@ async function scenarioPersonalTools() {
   assert.ok(pi.tools.has("project_dispatch"));
   assert.ok(pi.tools.has("memory_promote"));
   assert.ok(calls.some((call) => call.method === "config"));
+  // Personal skips the installed coding-skills list (~14.6k tokens).
+  const event = {
+    messageType: "user",
+    prompt: "hi",
+    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+  };
+  await pi.emit("before_agent_start", event, testContext());
+  assert.deepEqual(event.systemPromptOptions.skills, []);
   await close();
 }
 
@@ -203,6 +234,9 @@ async function scenarioProjectTools() {
     "memory_promote",
     "memory_reject",
     "memory_demote",
+    "codemode",
+    "tool_search",
+    "mcp__serena__find_symbol",
   ]) {
     assert.ok(!active.includes(denied), `project lead must not have ${denied}: ${active}`);
   }
@@ -229,6 +263,13 @@ async function scenarioProjectTools() {
   ]) {
     assert.ok(active.includes(allowed), `project lead must have ${allowed}: ${active}`);
   }
+  const event = {
+    messageType: "user",
+    prompt: "status",
+    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+  };
+  await pi.emit("before_agent_start", event, testContext());
+  assert.deepEqual(event.systemPromptOptions.skills, []);
   await close();
 }
 
@@ -256,9 +297,16 @@ async function scenarioWorkerTools() {
   ]) {
     assert.ok(!devActive.includes(denied), `worker.dev must not have ${denied}: ${devActive}`);
   }
-  for (const allowed of ["read", "bash", "edit", "write", "subagent_report"]) {
+  for (const allowed of ["read", "bash", "edit", "write", "subagent_report", "codemode", "tool_search", "mcp__serena__find_symbol"]) {
     assert.ok(devActive.includes(allowed), `worker.dev must have ${allowed}: ${devActive}`);
   }
+  const devEvent = {
+    messageType: "user",
+    prompt: "work",
+    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+  };
+  await dev.pi.emit("before_agent_start", devEvent, testContext());
+  assert.equal(devEvent.systemPromptOptions.skills.length, 1, "workers keep the skills list");
   await dev.close();
 
   const verify = await loadExtension({

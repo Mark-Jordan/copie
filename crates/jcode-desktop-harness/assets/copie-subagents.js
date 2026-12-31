@@ -366,6 +366,18 @@ export default function copieSubagents(pi) {
     }
     const active = new Set(pi.getActiveTools());
     for (const name of MANAGED_TOOLS) active.delete(name);
+    // Personal/project sessions never run code or shell jobs: drop scripted
+    // tool-calling and MCP code-navigation tools to keep their prompt small.
+    // (MCP may re-add codemode/tool_search when a server uses codemode
+    // exposure; the Bridge can pass --no-mcp for those roles to avoid it.)
+    if (ROOT_ROLE === "personal" || ROOT_ROLE === "project") {
+      for (const name of Array.from(active)) {
+        if (name === "codemode" || name === "tool_search" || name.startsWith("mcp__")) {
+          active.delete(name);
+        }
+      }
+    }
+    if (ROOT_ROLE === "personal") active.delete("bash_task");
     // Legacy root sessions (no COPIE_AGENT_ROLE): keep the original matrix.
     if (ROOT_ROLE === "root") {
       const management = ["subagent_send", "subagent_status", "subagent_abort"];
@@ -443,6 +455,12 @@ export default function copieSubagents(pi) {
     const sections = event?.systemPromptOptions?.sections;
     if (!sections) return;
     if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+    // The installed coding skills list costs ~14.6k tokens in every prompt.
+    // Personal and project-lead sessions do not run coding skills, so they
+    // skip it; workers keep the full list.
+    if (event.systemPromptOptions && Array.isArray(event.systemPromptOptions.skills)) {
+      event.systemPromptOptions.skills = [];
+    }
     let payload = null;
     try {
       payload = await control("prompt_dynamic", {
