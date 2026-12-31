@@ -724,7 +724,7 @@ impl Panel {
                     })
                     .map_err(|_| {
                         crate::i18n::tr(
-                            "Could not connect to Jcode. Try again when the connection is restored.",
+                            "Could not connect to copie. Try again when the connection is restored.",
                         )
                         .to_string()
                     })?;

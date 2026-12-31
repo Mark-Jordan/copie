@@ -12,7 +12,7 @@ pub(super) fn report_protocol_failure(
     let reason = format!(
         "Session protocol error. Automatic reconnect stopped to avoid repeatedly loading malformed or oversized conversation data. Start a new session, or reduce oversized tool output or repair this session history before reopening the panel. {error}"
     );
-    eprintln!("jcode desktop: session {session_id}: {reason}");
+    eprintln!("copie: session {session_id}: {reason}");
     let _ = updates.send(Update::SessionLost {
         session_id: session_id.to_owned(),
         reason: reason.clone(),

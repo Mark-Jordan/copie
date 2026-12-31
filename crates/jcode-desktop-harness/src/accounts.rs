@@ -119,7 +119,7 @@ impl BankedReset {
     }
 }
 
-pub const USAGE_ESTIMATE_NOTE: &str = "Recorded by Jcode. API-equivalent estimates, not your ChatGPT bill. Today starts at local midnight. Lifetime covers recorded history only.";
+pub const USAGE_ESTIMATE_NOTE: &str = "Recorded by copie. API-equivalent estimates, not your ChatGPT bill. Today starts at local midnight. Lifetime covers recorded history only.";
 
 /// `extra_info` key carrying the CLI's quota fetch error for a login.
 pub const USAGE_ERROR_KEY: &str = "Usage error";
@@ -166,7 +166,7 @@ impl UsageReport {
         let lower = error.to_ascii_lowercase();
         Some(if lower.contains("429") || lower.contains("rate limit") {
             jcode_desktop_i18n::tr(
-                "the provider's usage endpoint is rate limiting requests. Jcode will retry automatically",
+                "the provider's usage endpoint is rate limiting requests. copie will retry automatically",
             )
             .into()
         } else if lower.contains("expired") || lower.contains("401") {
@@ -348,7 +348,7 @@ pub fn spawn() -> Feed {
         let accounts = [
             ("openai", "OpenAI", "available", "OAuth"),
             ("claude", "Claude", "available", "OAuth"),
-            ("jcode", "Jcode", "available", "API key"),
+            ("jcode", "copie", "available", "API key"),
             ("gemini", "Gemini", "not_configured", "OAuth"),
             ("openrouter", "OpenRouter", "not_configured", "API key"),
             ("copilot", "Copilot", "expired", "device code"),
@@ -436,7 +436,7 @@ fn shared_poller() -> &'static Poller {
     static POLLER: OnceLock<Poller> = OnceLock::new();
     POLLER.get_or_init(|| {
         std::thread::Builder::new()
-            .name("jcode-accounts".into())
+            .name("copie-accounts".into())
             .spawn(|| {
                 loop {
                     let generation = *AUTH_REFRESH.0.lock().unwrap();
@@ -599,7 +599,7 @@ fn usage_provider_matches(account: &Account, provider_name: &str) -> bool {
         "anthropic-api" => name.starts_with("anthropic api"),
         "openai" => name.starts_with("openai (chatgpt)") || name.starts_with("openai - "),
         "openai-api" => name.starts_with("openai api"),
-        "jcode" => name.starts_with("jcode subscription"),
+        "jcode" => name.starts_with("jcode subscription") || name.starts_with("copie subscription"),
         id => {
             let id = id.replace(['-', '_'], " ");
             name == id || name.starts_with(&format!("{id} "))
@@ -680,7 +680,7 @@ pub fn pretty_provider_name(provider: &str) -> String {
         "cursor" => "Cursor".into(),
         "bedrock" | "aws bedrock" | "aws-bedrock" => "Bedrock".into(),
         "xai" | "grok" => "xAI".into(),
-        "jcode" => "Jcode".into(),
+        "jcode" => "copie".into(),
         _ => {
             // Keep unknown names readable, but drop the credential suffix.
             let len = base.len().min(provider.len());
@@ -1030,14 +1030,14 @@ mod tests {
     fn jcode_subscription_usage_attaches_daily_limits_and_upgrade_hint() {
         let mut accounts = parse(
             r#"{"any_available": true, "providers": [
-                {"id": "jcode", "display_name": "Jcode", "status": "available",
+                {"id": "jcode", "display_name": "copie", "status": "available",
                  "method": "API key", "auth_kind": "API key"}
             ]}"#,
         )
         .unwrap();
         merge_usage(
             &mut accounts,
-            r#"{"providers":[{"provider_name":"Jcode subscription","limits":[
+            r#"{"providers":[{"provider_name":"copie subscription","limits":[
                 {"name":"Memory recall (daily)","usage_percent":100.0,"reset_in":"20h 21m"},
                 {"name":"Browser automation (daily)","usage_percent":0.05,"reset_in":"20h 21m"}
               ],"extra_info":[["Plan","Plus"],["Upgrade","Pro raises daily limits: https://jcode.sh/pricing"]]}]}"#,
@@ -1057,7 +1057,7 @@ mod tests {
     #[test]
     fn upgrade_offer_only_for_jcode_with_jcode_sh_links() {
         let mut accounts = parse(
-            r#"{"providers":[{"id":"jcode","display_name":"Jcode","status":"available","auth_kind":"API key"},
+            r#"{"providers":[{"id":"jcode","display_name":"copie","status":"available","auth_kind":"API key"},
                              {"id":"openrouter","display_name":"OpenRouter","status":"available","auth_kind":"API key"}]}"#,
         )
         .unwrap();
@@ -1065,7 +1065,7 @@ mod tests {
         let other = accounts.iter().position(|a| a.id == "openrouter").unwrap();
         for index in [jcode, other] {
             accounts[index].usage_reports.push(UsageReport {
-                provider_name: "Jcode subscription".into(),
+                provider_name: "copie subscription".into(),
                 account_label: None,
                 banked_reset: None,
                 limits: Vec::new(),

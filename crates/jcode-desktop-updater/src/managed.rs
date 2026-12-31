@@ -207,7 +207,7 @@ impl Managed {
             // A launcher is a convenience. The version directory is complete
             // and redirects already find it, so a failure here is not fatal.
             if let Err(error) = self.switch_launcher(&destination) {
-                eprintln!("jcode-desktop update: could not update the launcher: {error:#}");
+                eprintln!("copie update: could not update the launcher: {error:#}");
             }
         }
         Ok(())
@@ -220,7 +220,7 @@ impl Managed {
             .context(tr("Launcher has no directory"))?;
         ensure_directory(bin)?;
         let switch = tempfile::Builder::new()
-            .prefix(".jcode-desktop-switch-")
+            .prefix(".copie-desktop-switch-")
             .tempdir_in(bin)?;
         let link = switch.path().join("launcher");
         symlink(destination.join(EXECUTABLE), &link)?;

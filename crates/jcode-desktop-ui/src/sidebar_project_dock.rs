@@ -204,7 +204,7 @@ mod tests {
         let dock = vcx.debug_bounds("sidebar-project-dock").unwrap();
         assert!(
             vcx.debug_bounds("sidebar-account").is_none(),
-            "copie has no Jcode account pill"
+            "copie has no copie account pill"
         );
         let alpha = vcx
             .debug_bounds("sidebar-project-dock-/nowhere/alpha")

@@ -946,7 +946,7 @@ fn cloud_startup_progress_and_failure_are_visible_in_the_composer(cx: &mut gpui:
         // A real managed-cloud failure, never an AWS login error.
         w.update_pending_remote_status(
             Some(Panel::STARTUP_SESSION_ID),
-            "Jcode Cloud requires an active paid Jcode subscription.",
+            "copie Cloud requires an active paid copie subscription.",
             true,
             cx,
         );
@@ -1423,7 +1423,7 @@ fn legacy_cloud_snapshot_migrates_to_managed_cloud_without_losing_prompts(
             assert_eq!(pending::remote_draft_host(&panel.session_id), Some(remotes::MANAGED_CLOUD_HOST));
             assert!(panel.status.contains(remotes::MANAGED_CLOUD_STARTING));
             assert!(!panel.status.contains("AWS"));
-            assert_eq!(panel.title.as_ref(), "Jcode Cloud");
+            assert_eq!(panel.title.as_ref(), "copie Cloud");
             assert_eq!(panel.input.read(cx).content.as_ref(), "unsent cloud draft");
             assert_eq!(serde_json::to_value(panel.snapshot(cx).prompt_queue).unwrap()["prompts"][0]["content"], "queued across cloud migration");
         });
@@ -1443,11 +1443,11 @@ fn legacy_cloud_snapshot_migrates_to_managed_cloud_without_losing_prompts(
     }
     assert!(
         managed >= 1,
-        "migrated draft must reconnect to managed Jcode Cloud"
+        "migrated draft must reconnect to managed copie Cloud"
     );
     workspace.update(vcx, |w, cx| {
         let id = w.slots[0].panel.read(cx).session_id.clone();
-        w.update_pending_remote_status(Some(&id), "Waking your Jcode Cloud machine…", false, cx);
+        w.update_pending_remote_status(Some(&id), "Waking your copie Cloud machine…", false, cx);
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pending-cloud-account").is_none());

@@ -170,7 +170,7 @@ fn summarize(entries: &[Entry], seen: Seen) -> Summary {
         ),
         Seen::FirstVisit => (
             crate::i18n::tr("Latest updates").to_string(),
-            crate::i18n::tr("A quick look at what’s changed in Jcode Desktop."),
+            crate::i18n::tr("A quick look at what’s changed in copie."),
             entries.len(),
         ),
         Seen::OutsideHistory => (
@@ -228,7 +228,7 @@ fn release_version(raw: &str) -> Option<semver::Version> {
 fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
     let mut result = ReleaseOverview {
         title: crate::i18n::tr_fmt(
-            "Jcode Desktop {}",
+            "copie {}",
             &[current.trim().trim_start_matches('v')],
         ),
         release: current.trim().trim_start_matches('v').to_owned(),
@@ -244,7 +244,7 @@ fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
         target.pre = semver::Prerelease::EMPTY;
         result.notes_version = target.to_string();
         result.title = crate::i18n::tr_fmt(
-            "Jcode Desktop {} · Development preview",
+            "copie {} · Development preview",
             &[&target.to_string()],
         );
         result.release = crate::i18n::tr_fmt("{} · Development preview", &[&target.to_string()]);
@@ -264,7 +264,10 @@ fn overview(raw: &str, current: &str) -> Option<ReleaseOverview> {
         if fenced {
             continue;
         }
-        if let Some(heading) = line.strip_prefix("### Jcode Desktop ") {
+        if let Some(heading) = line
+            .strip_prefix("### copie ")
+            .or_else(|| line.strip_prefix("### Jcode Desktop "))
+        {
             if matched {
                 break;
             }
@@ -396,15 +399,15 @@ mod tests {
         assert_eq!(shot_in(shots, "1.0.0", 2).map(|s| s.height), Some(4));
         assert!(shot_in(shots, "1.0.1", 0).is_none());
         assert!(theme_shot("0.4.0", 0).is_some(), "bundled 0.4.0 screenshot");
-        let notes = overview("### Jcode Desktop 1.0.0\n- A", "1.0.0-dev.3").unwrap();
+        let notes = overview("### copie 1.0.0\n- A", "1.0.0-dev.3").unwrap();
         assert_eq!(notes.notes_version, "1.0.0");
     }
 
     #[test]
     fn overview_matches_only_the_requested_desktop_release() {
-        let raw = "## What's new\n### Jcode Desktop 2.0.0\n- Future\n## Previous releases\n### Jcode Desktop 1.0.0\n- Current\nDownloads elsewhere.\n## Previous update\n- Unversioned";
+        let raw = "## What's new\n### copie 2.0.0\n- Future\n## Previous releases\n### copie 1.0.0\n- Current\nDownloads elsewhere.\n## Previous update\n- Unversioned";
         let notes = overview(raw, "v1.0.0+build.9").unwrap();
-        assert_eq!(notes.title, "Jcode Desktop 1.0.0+build.9");
+        assert_eq!(notes.title, "copie 1.0.0+build.9");
         assert_eq!(
             notes.sections,
             vec![ReleaseSection {
@@ -417,35 +420,35 @@ mod tests {
         }
         assert_eq!(overview("### Jcode 1.0.0\n- CLI only", "1.0.0"), None);
         assert_eq!(
-            overview("### Jcode Desktop 1.0.0\nNo bullets", "1.0.0"),
+            overview("### copie 1.0.0\nNo bullets", "1.0.0"),
             None
         );
     }
 
     #[test]
     fn editorial_headline_retains_version_and_ignores_footer_prose() {
-        let raw = "### Jcode Desktop 1.0.0\n\nClearer navigation and richer feedback\n\n#### Highlights\n- Native panels\n\nDownloads elsewhere.";
+        let raw = "### copie 1.0.0\n\nClearer navigation and richer feedback\n\n#### Highlights\n- Native panels\n\nDownloads elsewhere.";
         assert_eq!(
             overview(raw, "1.0.0").unwrap().title,
-            "Jcode Desktop 1.0.0 · Clearer navigation and richer feedback"
+            "copie 1.0.0 · Clearer navigation and richer feedback"
         );
         assert_eq!(
             overview(raw, "1.0.0-dev.1").unwrap().title,
-            "Jcode Desktop 1.0.0 · Development preview · Clearer navigation and richer feedback"
+            "copie 1.0.0 · Development preview · Clearer navigation and richer feedback"
         );
         assert_eq!(
-            overview("### Jcode Desktop 1.0.0\n- Notes\nDownloads", "1.0.0")
+            overview("### copie 1.0.0\n- Notes\nDownloads", "1.0.0")
                 .unwrap()
                 .title,
-            "Jcode Desktop 1.0.0"
+            "copie 1.0.0"
         );
     }
 
     #[test]
     fn development_preview_matches_base_but_other_prereleases_are_exact() {
-        let raw = "### Jcode Desktop 1.0.0\n- Stable\n### Jcode Desktop 1.0.0-beta.2\n- Beta";
+        let raw = "### copie 1.0.0\n- Stable\n### copie 1.0.0-beta.2\n- Beta";
         let preview = overview(raw, "1.0.0-dev.12+local").unwrap();
-        assert_eq!(preview.title, "Jcode Desktop 1.0.0 · Development preview");
+        assert_eq!(preview.title, "copie 1.0.0 · Development preview");
         assert_eq!(preview.sections[0].entries, ["Stable"]);
         let beta = overview(raw, "1.0.0-beta.2").unwrap();
         assert_eq!(beta.sections[0].entries, ["Beta"]);
@@ -455,7 +458,7 @@ mod tests {
 
     #[test]
     fn overview_preserves_editorial_sections_and_wrapped_text() {
-        let raw = "### Jcode Desktop 1.0.0\n#### Themes\n- Navigation\n  and clarity.\n\n#### Highlights\n* Native panels\n#### Improvements\n- Selection\n#### Fixes\n- Scrolling\n#### Downloads\n- Not a feature\n#### Fixes\n- Recovery\n```md\n### Jcode Desktop 9.0.0\n- Example only\n```\n## Previous releases\n- Never included";
+        let raw = "### copie 1.0.0\n#### Themes\n- Navigation\n  and clarity.\n\n#### Highlights\n* Native panels\n#### Improvements\n- Selection\n#### Fixes\n- Scrolling\n#### Downloads\n- Not a feature\n#### Fixes\n- Recovery\n```md\n### copie 9.0.0\n- Example only\n```\n## Previous releases\n- Never included";
         let notes = overview(raw, "1.0.0").unwrap();
         assert_eq!(
             notes.sections.iter().map(|s| s.label).collect::<Vec<_>>(),

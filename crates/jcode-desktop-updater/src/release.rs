@@ -57,7 +57,7 @@ pub(crate) fn client(user_agent: &str, timeout: Duration) -> Result<reqwest::blo
 
 /// Fetch metadata only. No assets, file writes, installer, or platform callbacks.
 pub fn latest() -> Result<Version> {
-    let client = client("Jcode-Desktop-Release-Check", Duration::from_secs(20))?;
+    let client = client("copie-Desktop-Release-Check", Duration::from_secs(20))?;
     fetch(
         &client,
         &format!("{PUBLIC_RELEASES}/desktop-latest/latest.json"),
@@ -129,7 +129,7 @@ impl Target {
 
     /// The archive's single top-level directory and the asset file name.
     pub fn archive_names(&self, version: &Version) -> (String, String) {
-        let root = format!("Jcode-{version}-{}-{}", self.platform, self.architecture);
+        let root = format!("copie-{version}-{}-{}", self.platform, self.architecture);
         let asset = format!("{root}.{}", if self.zip { "zip" } else { "tar.gz" });
         (root, asset)
     }
@@ -223,31 +223,31 @@ mod tests {
             (
                 "linux",
                 "x86_64",
-                "Jcode-0.5.1-linux-x86_64.tar.gz",
+                "copie-0.5.1-linux-x86_64.tar.gz",
                 "SHA256SUMS-linux",
             ),
             (
                 "linux",
                 "aarch64",
-                "Jcode-0.5.1-linux-aarch64.tar.gz",
+                "copie-0.5.1-linux-aarch64.tar.gz",
                 "SHA256SUMS-linux-aarch64",
             ),
             (
                 "freebsd",
                 "x86_64",
-                "Jcode-0.5.1-freebsd-x86_64.tar.gz",
+                "copie-0.5.1-freebsd-x86_64.tar.gz",
                 "SHA256SUMS-freebsd-x86_64",
             ),
             (
                 "windows",
                 "x86_64",
-                "Jcode-0.5.1-windows-x86_64.zip",
+                "copie-0.5.1-windows-x86_64.zip",
                 "SHA256SUMS-windows",
             ),
             (
                 "windows",
                 "aarch64",
-                "Jcode-0.5.1-windows-aarch64.zip",
+                "copie-0.5.1-windows-aarch64.zip",
                 "SHA256SUMS-windows-aarch64",
             ),
         ] {

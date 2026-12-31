@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn action_capture_appends_one_record_when_settled() {
         let path = std::env::temp_dir().join(format!(
-            "jcode-action-perf-{}-{}.jsonl",
+            "copie-action-perf-{}-{}.jsonl",
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn action_capture_marks_missing_presentation_samples_unavailable() {
         let path = std::env::temp_dir().join(format!(
-            "jcode-action-no-present-{}-{}.jsonl",
+            "copie-action-no-present-{}-{}.jsonl",
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));

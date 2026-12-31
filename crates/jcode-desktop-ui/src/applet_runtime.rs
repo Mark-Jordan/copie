@@ -272,7 +272,7 @@ impl Runtime {
         };
         let dropped = self.host.borrow_mut().restore(snapshot);
         if dropped > 0 {
-            eprintln!("jcode desktop: dropped {dropped} invalid persisted applet instances");
+            eprintln!("copie: dropped {dropped} invalid persisted applet instances");
         }
         self.bump();
     }
@@ -338,7 +338,7 @@ impl Runtime {
             && let Some(local) = discover(&dir).into_iter().find(|a| a.id == applet)
             && let Err(error) = self.start(&local)
         {
-            eprintln!("jcode desktop: {error}");
+            eprintln!("copie: {error}");
         }
         let focus = self.host.borrow_mut().launch(applet, index);
         self.flush();
@@ -374,7 +374,7 @@ impl Runtime {
         // providers. They only queue, so a registering fake can satisfy it.
         if !cfg!(test) && !crate::harness::screenshot_mode() {
             let dir = applets_dir()
-                .ok_or_else(|| crate::i18n::tr("no Jcode home directory").to_owned())?;
+                .ok_or_else(|| crate::i18n::tr("no copie home directory").to_owned())?;
             crate::bundled_applets::ensure(&dir, applet).map_err(|error| {
                 crate::i18n::tr_fmt(
                     "could not install applet {}: {}",
@@ -732,8 +732,8 @@ pub(crate) fn discover(root: &Path) -> Vec<LocalApplet> {
                 applet.dir = dir;
                 applets.push(applet);
             }
-            Ok(_) => eprintln!("jcode desktop: {} has an empty command", manifest.display()),
-            Err(error) => eprintln!("jcode desktop: invalid {}: {error}", manifest.display()),
+            Ok(_) => eprintln!("copie: {} has an empty command", manifest.display()),
+            Err(error) => eprintln!("copie: invalid {}: {error}", manifest.display()),
         }
     }
     applets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn local_process_provider_round_trips_over_stdio() {
-        let dir = std::env::temp_dir().join(format!("jcode-applet-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("copie-applet-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("echo")).unwrap();
         // A tiny provider: registers, mounts, then patches the title for every action.
         let script = r#"
@@ -820,7 +820,7 @@ for line in sys.stdin:
     #[test]
     fn bundled_github_applet_renders_valid_documents() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("jcode-gh-applet-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("copie-gh-applet-{}", std::process::id()));
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let log = root.join("gh.log");
@@ -917,7 +917,7 @@ else:
         for expected in [
             "pills → main",
             "lgtm",
-            "Ask Jcode",
+            "Ask copie",
             "host.start_chat",
             "review required",
             "\"Approve\"",
@@ -1059,14 +1059,14 @@ else:
     #[test]
     fn bundled_sheets_applet_renders_tool_cards() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("jcode-sheets-applet-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("copie-sheets-applet-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let fake_gog = r#"#!/usr/bin/env python3
 import json, sys
 args = [a for a in sys.argv[1:] if not a.startswith("--json") and a != "--no-input"]
 cmd = args[1]
 if cmd == "metadata":
-    print(json.dumps({"title": "Jcode CRM", "sheets": [
+    print(json.dumps({"title": "copie CRM", "sheets": [
         {"properties": {"title": "Contacts", "sheetId": 0}},
         {"properties": {"title": "Accounts", "sheetId": 7}}]}))
 elif cmd == "get":
@@ -1134,7 +1134,7 @@ else:
         wait("table card", &|r| doc(r).contains("Rhys Oxenham"));
         let card = doc(&runtime);
         for expected in [
-            "Jcode CRM · Contacts",
+            "copie CRM · Contacts",
             "\"table\"",
             "Open in Sheets",
             "Accounts",
@@ -1171,7 +1171,7 @@ mod agent_tests {
 
     /// Exact document a real `jcode run` mounted when the memory plan limit
     /// was hit (captured from ~/.jcode/agent_applets on 2026-09-26).
-    const PLAN_LIMIT_CARD: &str = r#"{"instances": [{"id": "jcode-plan-limit", "applet": "jcode.agent", "placement": {"kind": "inline", "session_id": "session_rooster_1790468182730_c30c6ec88cad7445", "anchor": {"kind": "end"}}, "scope": {"kind": "session", "session_id": "session_rooster_1790468182730_c30c6ec88cad7445"}, "lifetime": "session", "document": {"revision": 1, "title": "Jcode plan limit", "view": {"children": [{"align": "start", "children": [{"selectable": true, "style": "heading", "text": "Daily memory recall limit reached on your Plus plan", "tone": "default", "type": "text"}, {"selectable": true, "style": "body", "text": "Upgrade to Pro for a higher daily limit, or wait for it to reset within 24 hours.", "tone": "dim", "type": "text"}, {"align": "start", "children": [{"disabled": false, "label": "Upgrade to Pro", "on_press": {"action": "host.open_url", "args": {"url": "https://jcode.sh/pricing"}}, "type": "button", "variant": "primary"}, {"disabled": false, "label": "Dismiss", "on_press": {"action": "host.close"}, "type": "button", "variant": "secondary"}], "direction": "horizontal", "gap": "sm", "padding": "none", "type": "stack"}], "direction": "vertical", "gap": "sm", "padding": "none", "type": "stack"}], "title": "Jcode subscription", "type": "card"}, "state": {}}}]}"#;
+    const PLAN_LIMIT_CARD: &str = r#"{"instances": [{"id": "jcode-plan-limit", "applet": "jcode.agent", "placement": {"kind": "inline", "session_id": "session_rooster_1790468182730_c30c6ec88cad7445", "anchor": {"kind": "end"}}, "scope": {"kind": "session", "session_id": "session_rooster_1790468182730_c30c6ec88cad7445"}, "lifetime": "session", "document": {"revision": 1, "title": "copie plan limit", "view": {"children": [{"align": "start", "children": [{"selectable": true, "style": "heading", "text": "Daily memory recall limit reached on your Plus plan", "tone": "default", "type": "text"}, {"selectable": true, "style": "body", "text": "Upgrade to Pro for a higher daily limit, or wait for it to reset within 24 hours.", "tone": "dim", "type": "text"}, {"align": "start", "children": [{"disabled": false, "label": "Upgrade to Pro", "on_press": {"action": "host.open_url", "args": {"url": "https://jcode.sh/pricing"}}, "type": "button", "variant": "primary"}, {"disabled": false, "label": "Dismiss", "on_press": {"action": "host.close"}, "type": "button", "variant": "secondary"}], "direction": "horizontal", "gap": "sm", "padding": "none", "type": "stack"}], "direction": "vertical", "gap": "sm", "padding": "none", "type": "stack"}], "title": "copie subscription", "type": "card"}, "state": {}}}]}"#;
 
     #[test]
     fn plan_limit_card_renders_inline_and_upgrade_opens_pricing_without_consent() {

@@ -973,7 +973,7 @@ fn main() {
             }).expect("schedule initial workspace activation");
         } else {
             manager.borrow_mut().activate_initial(cx)
-                .expect("activate linked Jcode Desktop UI");
+                .expect("activate linked copie UI");
             checkpoint("ui-activated");
         }
         if let Some(path) = plugin_path.as_ref() {

@@ -173,7 +173,7 @@ fn command_unavailable_message(input: &str) -> String {
     let name = input.split_whitespace().next().unwrap_or(input);
     match registered_command(name) {
         Some(command) => crate::i18n::tr_fmt(
-            "`{}` is a Jcode command, but its {} behavior is not available in Desktop yet.",
+            "`{}` is a copie command, but its {} behavior is not available in Desktop yet.",
             &[name, &command.help.to_ascii_lowercase()],
         ),
         None => crate::i18n::tr_fmt(
@@ -1628,7 +1628,7 @@ impl Panel {
     ) {
         let (tx, rx) = async_channel::bounded(1);
         std::thread::Builder::new()
-            .name("jcode-todoist".into())
+            .name("copie-todoist".into())
             .spawn(move || {
                 let result = TodoistClient::from_env()
                     .and_then(operation)
@@ -1757,7 +1757,7 @@ impl Panel {
                     crate::i18n::tr("No open tasks in this view.").to_owned()
                 }
                 TodoistLoadState::Error(error) => crate::i18n::tr_fmt(
-                    "{}\n\nSet TODOIST_API_TOKEN, then refresh. The token is never written to Jcode config.",
+                    "{}\n\nSet TODOIST_API_TOKEN, then refresh. The token is never written to copie config.",
                     &[&error.to_string()],
                 ),
             };
@@ -2774,7 +2774,7 @@ impl Panel {
                     return;
                 }
                 eprintln!(
-                    "jcode desktop: provisional transcript items={} in {:?}",
+                    "copie: provisional transcript items={} in {:?}",
                     items.len(),
                     started.elapsed()
                 );
@@ -5756,7 +5756,7 @@ impl Render for Panel {
             }))
             .children(crate::harness::remote_host(&self.session_id).map(|host| {
                 let machine = if host == crate::managed_cloud::HOST {
-                    crate::i18n::tr("Jcode Cloud").to_string()
+                    crate::i18n::tr("copie Cloud").to_string()
                 } else {
                     crate::i18n::tr_fmt("SSH · {}", &[&host])
                 };
@@ -6797,7 +6797,7 @@ fn render_transcript_todo(
                 .py_1()
                 .text_size(markdown::scaled_px(12.0))
                 .text_color(Theme::global().TEXT_DIM)
-                .child(crate::i18n::tr("No tasks yet. Jcode will populate them as work is planned.")),
+                .child(crate::i18n::tr("No tasks yet. copie will populate them as work is planned.")),
         );
     } else {
         for (group_index, (group, todos)) in groups.into_iter().enumerate() {

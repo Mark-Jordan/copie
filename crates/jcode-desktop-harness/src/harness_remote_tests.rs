@@ -609,7 +609,7 @@ fn remote_create_preserves_request_id_and_sends_working_dir_only_as_json() {
     }
     wait_update(&updates, |update| {
         matches!(update, Update::RemoteStatus { message, request_id, failed, .. }
-        if message == "SSH connected. Creating Jcode session..."
+        if message == "SSH connected. Creating copie session..."
             && request_id.as_deref() == Some("draft-id") && !failed)
     });
     wait_update(&updates, |update| {
@@ -682,7 +682,7 @@ fn last_bridge_handle_stops_its_coordinator_for_ssh_cleanup() {
 /// path, without a model request. Reports cold and warm panel startup separately.
 #[cfg(unix)]
 #[test]
-#[ignore = "live: creates two sessions on the account's Jcode Cloud machine"]
+#[ignore = "live: creates two sessions on the account's copie Cloud machine"]
 fn managed_cloud_live_warm_panels_use_distinct_sessions() {
     let transports = transport::RemoteTransports::default();
     let mut clients = Vec::new();
@@ -749,7 +749,7 @@ fn managed_cloud_live_warm_panels_use_distinct_sessions() {
 /// that account's real cloud machine. Uses no AWS credentials or SSH config.
 /// Run: cargo test -p jcode-desktop-ui managed_cloud_live -- --ignored --nocapture
 #[test]
-#[ignore = "live: provisions the account's Jcode Cloud machine"]
+#[ignore = "live: provisions the account's copie Cloud machine"]
 fn managed_cloud_live_session_answers_a_prompt() {
     let (internal, created) = channel();
     let (tx, updates) = update_channel();

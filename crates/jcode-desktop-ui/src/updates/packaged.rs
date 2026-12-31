@@ -102,7 +102,7 @@ fn run(requested: bool) {
             if requested {
                 UpdateState::Finished {
                     message: crate::i18n::tr_fmt(
-                        "Jcode Desktop {} is up to date.",
+                        "copie {} is up to date.",
                         &[&version.to_string()]
                     ),
                 }
@@ -122,7 +122,7 @@ fn run(requested: bool) {
         // explains what went wrong.
         Err(failure) if requested => UpdateState::Failed {
             message: crate::i18n::tr_fmt(
-                "Jcode Desktop update failed: {}. Run /update to retry.",
+                "copie update failed: {}. Run /update to retry.",
                 &[&failure.to_string()]
             ),
         },
@@ -152,7 +152,7 @@ pub(super) fn install_now() -> bool {
         Err(error) => {
             set(UpdateState::Failed {
                 message: crate::i18n::tr_fmt(
-                    "Could not restart into the update ({}). Quit and reopen Jcode Desktop to use it.",
+                    "Could not restart into the update ({}). Quit and reopen copie to use it.",
                     &[&error.to_string()]
                 ),
             });

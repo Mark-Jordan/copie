@@ -35,7 +35,7 @@ if [ -f "$unit" ] && [ -x /opt/jcode-cloud/jcode ]; then
   cat > "$launcher.new" <<'EOF'
 #!/bin/sh
 # Serve every configured model provider once this machine has its own model
-# login. Otherwise route through the account's Jcode subscription.
+# login. Otherwise route through the account's copie subscription.
 d="${JCODE_HOME:-$HOME/.jcode}"
 c="${XDG_CONFIG_HOME:-$HOME/.config}/jcode"
 if [ -s "$d/auth.json" ] || [ -s "$d/openai-auth.json" ] ||
@@ -285,11 +285,11 @@ pub fn apply(options: &jcode_sdk::SshConnectOptions, snapshot: &Snapshot) -> Res
     }
     let output = options
         .run_script(snapshot.script().as_bytes(), SYNC_TIMEOUT)
-        .map_err(|_| tr("Could not copy your model settings to Jcode Cloud.").to_string())?;
+        .map_err(|_| tr("Could not copy your model settings to copie Cloud.").to_string())?;
     if String::from_utf8_lossy(&output.stdout).contains("jcode-cloud-parity-ok") {
         Ok(())
     } else {
-        Err(tr("Jcode Cloud did not accept your model settings.").into())
+        Err(tr("copie Cloud did not accept your model settings.").into())
     }
 }
 
@@ -308,7 +308,7 @@ pub fn apply_to_session(
             .set_model(session_id, model)
             .map_err(|error| {
                 tr_fmt(
-                    "Could not select {} on Jcode Cloud: {}",
+                    "Could not select {} on copie Cloud: {}",
                     &[model.as_str(), &error.to_string()],
                 )
             })?;

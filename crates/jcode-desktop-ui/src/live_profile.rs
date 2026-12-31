@@ -40,7 +40,7 @@ fn valid_request(request: &Request, now: u64) -> bool {
 
 fn request_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|root| PathBuf::from(root).join("jcode-desktop-profile.json"))
+        .map(|root| PathBuf::from(root).join("copie-desktop-profile.json"))
 }
 
 fn read_request(path: &PathBuf) -> Option<Request> {
@@ -295,7 +295,7 @@ pub fn spawn(window: &Window, cx: &App) -> Task<()> {
                     .collect();
                 sample.causes = crate::render_stats::cause_delta(&previous_causes, &causes);
                 let output = path.with_file_name(format!(
-                    "jcode-desktop-profile-{}-{}.jsonl",
+                    "copie-desktop-profile-{}-{}.jsonl",
                     std::process::id(),
                     capture_id
                 ));

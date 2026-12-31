@@ -188,7 +188,7 @@ impl Workspace {
         let runtime = crate::applet_runtime::get(cx);
         for message in showcase_messages() {
             if let Err(error) = runtime.apply(SHOWCASE_ID, message) {
-                eprintln!("jcode desktop: showcase applet rejected: {error}");
+                eprintln!("copie: showcase applet rejected: {error}");
             }
         }
         self.open_applet_instance(SHOWCASE_INSTANCE, window, cx);
@@ -210,7 +210,7 @@ impl Workspace {
             if applet.autostart
                 && let Err(error) = runtime.start(&applet)
             {
-                eprintln!("jcode desktop: {error}");
+                eprintln!("copie: {error}");
             }
         }
     }

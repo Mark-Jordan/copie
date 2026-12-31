@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use crate::theme::Theme;
 
 const LABELS: [&str; 5] = [
-    "Jcode account",
+    "copie account",
     "Cloud machine",
-    "Jcode installed",
+    "copie installed",
     "Secure connection",
-    "Jcode session",
+    "copie session",
 ];
 
 #[derive(Clone, Default, Debug)]
@@ -39,24 +39,26 @@ impl Progress {
         self.tick_at(now);
         for line in message.lines() {
             let line = line.to_ascii_lowercase();
-            let next = if line.contains("creating jcode session") {
+            // Accept both the legacy jcode wording and the copie wording.
+            let line = line.replace("jcode", "copie");
+            let next = if line.contains("creating copie session") {
                 Some(4)
             } else if !failed
                 && (line.starts_with("connected to ") || line.contains(": connected to "))
             {
                 Some(5)
-            } else if line.contains("connecting to your jcode cloud machine") {
+            } else if line.contains("connecting to your copie cloud machine") {
                 Some(3)
-            } else if line.contains("installing jcode") || line.contains("starting jcode on") {
+            } else if line.contains("installing copie") || line.contains("starting copie on") {
                 Some(2)
-            } else if line.contains("creating your jcode cloud machine")
-                || line.contains("recreating your jcode cloud machine")
-                || line.contains("waking your jcode cloud machine")
-                || line.contains("starting your jcode cloud machine")
+            } else if line.contains("creating your copie cloud machine")
+                || line.contains("recreating your copie cloud machine")
+                || line.contains("waking your copie cloud machine")
+                || line.contains("starting your copie cloud machine")
                 || line.contains("finishing sleep")
             {
                 Some(1)
-            } else if line.contains("checking your jcode cloud machine") {
+            } else if line.contains("checking your copie cloud machine") {
                 Some(0)
             } else {
                 None
@@ -182,11 +184,11 @@ mod tests {
         progress.observe("Something unrelated", false);
         assert!(progress.phase.is_none());
         for (phase, message) in [
-            "Checking your Jcode Cloud machine…",
-            "Creating your Jcode Cloud machine…",
-            "Installing Jcode on your cloud machine…",
-            "Connecting to your Jcode Cloud machine…",
-            "Connected. Creating Jcode session…",
+            "Checking your copie Cloud machine…",
+            "Creating your copie Cloud machine…",
+            "Installing copie on your cloud machine…",
+            "Connecting to your copie Cloud machine…",
+            "Connected. Creating copie session…",
             "Connected to jcode-cloud",
         ]
         .into_iter()
@@ -206,17 +208,17 @@ mod tests {
     #[test]
     fn waking_an_existing_machine_skips_straight_to_the_machine_step() {
         let mut progress = Progress::default();
-        progress.observe("Waking your Jcode Cloud machine…", false);
+        progress.observe("Waking your copie Cloud machine…", false);
         assert_eq!(progress.row(0), ("✓", "Done"));
         assert_eq!(progress.row(1), ("●", "In progress"));
-        progress.observe("Checking your Jcode Cloud machine…", false);
+        progress.observe("Checking your copie Cloud machine…", false);
         assert_eq!(progress.row(1), ("●", "In progress"), "never regresses");
     }
 
     #[test]
     fn checklist_failure_retains_finished_steps_and_ignores_late_progress() {
         let mut progress = Progress::default();
-        progress.observe("Connecting to your Jcode Cloud machine…", false);
+        progress.observe("Connecting to your copie Cloud machine…", false);
         progress.observe("Remote session failed: connection refused", true);
         assert_eq!(progress.row(2), ("✓", "Done"));
         assert_eq!(progress.row(3), ("!", "Failed"));
@@ -228,7 +230,7 @@ mod tests {
     #[test]
     fn checklist_early_error_does_not_claim_machine_ready() {
         let mut progress = Progress::default();
-        progress.observe("Sign in to your Jcode account to use Jcode Cloud.", true);
+        progress.observe("Sign in to your copie account to use copie Cloud.", true);
         assert_eq!(progress.row(0), ("!", "Failed"));
         assert_eq!(progress.row(1), ("○", "Waiting"));
         assert_eq!(progress.row(4), ("○", "Waiting"));
@@ -238,13 +240,13 @@ mod tests {
     fn elapsed_clock_never_completes_a_step_and_freezes_on_failure() {
         let start = Instant::now();
         let mut progress = Progress::default();
-        progress.observe_at("Checking your Jcode Cloud machine…", false, start);
+        progress.observe_at("Checking your copie Cloud machine…", false, start);
         assert!(!progress.tick_at(start + Duration::from_millis(500)));
         assert!(progress.tick_at(start + Duration::from_secs(12)));
         assert_eq!(progress.row(0), ("●", "In progress"));
         assert_eq!(progress.timing_label(), "12s elapsed · 12s on this step");
         progress.observe_at(
-            "Creating your Jcode Cloud machine…",
+            "Creating your copie Cloud machine…",
             false,
             start + Duration::from_secs(13),
         );

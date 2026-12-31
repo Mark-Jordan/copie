@@ -545,7 +545,7 @@ mod tests {
         assert!(error.to_string().contains("timed out"));
         assert!(start.elapsed() < Duration::from_secs(2));
         let error = run_poppler(
-            &mut Command::new("jcode-nonexistent-poppler-test"),
+            &mut Command::new("copie-nonexistent-poppler-test"),
             directory.path(),
             None,
             COMMAND_TIMEOUT,

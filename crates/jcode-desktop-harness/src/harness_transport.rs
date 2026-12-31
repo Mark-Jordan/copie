@@ -136,10 +136,10 @@ impl RemoteTransports {
             .take_spare(Instant::now())
             .filter(|client| !client.is_closed())
         {
-            progress(tr("Reusing ready Jcode Cloud connection…"));
+            progress(tr("Reusing ready copie Cloud connection…"));
             Ok(client)
         } else if let Some(owner) = cloud.reserve(WeakSharedSshTransport::upgrade) {
-            progress(tr("Reusing your Jcode Cloud connection…"));
+            progress(tr("Reusing your copie Cloud connection…"));
             owner.connect()
         } else {
             crate::managed_cloud::connect_with_sync_status(
@@ -150,7 +150,7 @@ impl RemoteTransports {
                     // account under the identity selected above.
                     if !same_cloud_account(&account, current) {
                         return Err(
-                            tr("Jcode account changed while connecting; reconnect explicitly")
+                            tr("copie account changed while connecting; reconnect explicitly")
                                 .into(),
                         );
                     }
@@ -180,7 +180,7 @@ impl RemoteTransports {
         if !unchanged {
             return Err(error(
                 tr(concat!(
-                    "Jcode account or cloud configuration changed while connecting; ",
+                    "copie account or cloud configuration changed while connecting; ",
                     "reconnect explicitly",
                 ))
                 .into(),

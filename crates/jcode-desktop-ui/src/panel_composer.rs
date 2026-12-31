@@ -67,7 +67,7 @@ impl Panel {
             .flatten()
             .map(|host| {
                 if host == crate::managed_cloud::HOST {
-                    "Jcode Cloud".to_string()
+                    "copie Cloud".to_string()
                 } else {
                     host
                 }

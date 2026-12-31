@@ -482,7 +482,7 @@ impl Panel {
                     div()
                         .text_color(theme.TEXT_DIM)
                         .child(crate::i18n::tr(
-                            "Your key is saved in Jcode's private credential store, never in chat.",
+                            "Your key is saved in copie's private credential store, never in chat.",
                         ))
                         .into_any_element(),
                 );

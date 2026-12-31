@@ -109,7 +109,7 @@ pub(super) fn observer(
                     .unwrap_or_default()
                     .as_millis();
                 eprintln!(
-                    "jcode desktop: panel_geometry_oscillation timestamp_ms={timestamp_ms} panel={entity_id:?} pattern=ABAB a={a:?} b={b:?} cooldown_ms={}",
+                    "copie: panel_geometry_oscillation timestamp_ms={timestamp_ms} panel={entity_id:?} pattern=ABAB a={a:?} b={b:?} cooldown_ms={}",
                     LOG_COOLDOWN.as_millis()
                 );
             }

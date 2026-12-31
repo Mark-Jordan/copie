@@ -846,7 +846,7 @@ fn revive_local_runtime() -> bool {
     match jcode_sdk::ensure_runtime(&options, &|_| {}) {
         Ok(()) => true,
         Err(error) => {
-            eprintln!("jcode desktop: could not revive local runtime: {error}");
+            eprintln!("copie: could not revive local runtime: {error}");
             false
         }
     }
@@ -900,7 +900,7 @@ fn start_local_runtime(updates: UpdateSender, ready: Sender<()>) {
     // desktop window.
     loop {
         if updates
-            .send(Update::Status(tr("starting jcode runtime...").into()))
+            .send(Update::Status(tr("starting copie runtime...").into()))
             .is_err()
         {
             return;
@@ -943,7 +943,7 @@ fn run(
     // Local startup must not gate SSH work. In particular a broken/missing
     // local runtime cannot strand restored remote panels or remote creates.
     std::thread::Builder::new()
-        .name("jcode-bridge-local-startup".into())
+        .name("copie-bridge-local-startup".into())
         .spawn({
             let updates = updates.clone();
             move || start_local_runtime(updates, ready)
@@ -987,7 +987,7 @@ fn run_with_transports(
                 let updates = updates.clone();
                 let internal = internal.clone();
                 std::thread::Builder::new()
-                    .name("jcode-bridge-create".into())
+                    .name("copie-bridge-create".into())
                     .spawn(move || {
                         loop {
                             // The panel adopts this connection without another hello.
@@ -1047,7 +1047,7 @@ fn run_with_transports(
                 let internal = internal.clone();
                 let transports = transports.clone();
                 std::thread::Builder::new()
-                    .name("jcode-bridge-ssh-create".into())
+                    .name("copie-bridge-ssh-create".into())
                     .spawn(move || {
                         let progress_updates = updates.clone();
                         let progress_host = host.clone();
@@ -1102,7 +1102,7 @@ fn run_with_transports(
                 request_id,
             } => {
                 let session_id = session.session_id.clone();
-                eprintln!("jcode desktop: adopting created session {session_id}");
+                eprintln!("copie: adopting created session {session_id}");
                 // The adopted worker can report SessionConnected immediately.
                 // Publish the panel first so readiness is not drained before the
                 // UI has somewhere to apply it. This loop still installs the
@@ -1213,7 +1213,7 @@ fn run_with_transports(
                     let updates = updates.clone();
                     let transports = transports.clone();
                     std::thread::Builder::new()
-                        .name("jcode-bridge-pin".into())
+                        .name("copie-bridge-pin".into())
                         .spawn(move || set_saved_detached(session_id, saved, updates, transports))
                         .expect("spawn pin worker");
                 }
@@ -1290,7 +1290,7 @@ fn create_remote_session(
         let _ = updates.send(Update::RemoteStatus {
             host: host.clone(),
             message: if managed {
-                "Checking your Jcode Cloud machine…".into()
+                "Checking your copie Cloud machine…".into()
             } else {
                 tr_fmt("Connecting to {} over SSH...", &[&host])
             },
@@ -1301,9 +1301,9 @@ fn create_remote_session(
         let _ = updates.send(Update::RemoteStatus {
             host: host.clone(),
             message: if managed {
-                tr("Connected. Creating Jcode session…").into()
+                tr("Connected. Creating copie session…").into()
             } else {
-                tr("SSH connected. Creating Jcode session...").into()
+                tr("SSH connected. Creating copie session...").into()
             },
             request_id: request_id.clone(),
             failed: false,
@@ -1378,7 +1378,7 @@ fn refresh_sessions(
     }
 
     std::thread::Builder::new()
-        .name("jcode-bridge-sessions".into())
+        .name("copie-bridge-sessions".into())
         .spawn(move || {
             if let Some(ready) = startup {
                 let started = std::time::Instant::now();
@@ -1386,7 +1386,7 @@ fn refresh_sessions(
                 jcode_sdk::enrich_sessions_from_local_swarm_state(&mut sessions);
                 jcode_sdk::enrich_sessions_from_local_edit_stats(&mut sessions);
                 eprintln!(
-                    "jcode desktop: local session metadata loaded in {:.1}ms ({} sessions)",
+                    "copie: local session metadata loaded in {:.1}ms ({} sessions)",
                     started.elapsed().as_secs_f64() * 1_000.0,
                     sessions.len()
                 );
@@ -1401,7 +1401,7 @@ fn refresh_sessions(
                     Ok(sessions) => sessions,
                     Err(error) => {
                         eprintln!(
-                            "jcode desktop: session list failed after {:.1}ms: {error}",
+                            "copie: session list failed after {:.1}ms: {error}",
                             started.elapsed().as_secs_f64() * 1_000.0
                         );
                         Vec::new()
@@ -1411,7 +1411,7 @@ fn refresh_sessions(
             jcode_sdk::enrich_sessions_from_local_swarm_state(&mut sessions);
             jcode_sdk::enrich_sessions_from_local_edit_stats(&mut sessions);
             eprintln!(
-                "jcode desktop: session list completed in {:.1}ms ({} sessions)",
+                "copie: session list completed in {:.1}ms ({} sessions)",
                 started.elapsed().as_secs_f64() * 1_000.0,
                 sessions.len()
             );
@@ -1992,7 +1992,7 @@ fn spawn_session_worker(
     let updates = updates.for_panel(&session_id);
     let transports = transports.clone();
     std::thread::Builder::new()
-        .name(format!("jcode-session-{session_id}"))
+        .name(format!("copie-session-{session_id}"))
         .spawn(move || session_worker_with_transports(session_id, rx, updates, None, transports))
         .expect("spawn session worker");
     tx
@@ -2008,7 +2008,7 @@ fn spawn_attached_session_worker(
     let updates = updates.for_panel(&session_id);
     let transports = transports.clone();
     std::thread::Builder::new()
-        .name(format!("jcode-session-{session_id}"))
+        .name(format!("copie-session-{session_id}"))
         .spawn(move || {
             session_worker_with_transports(session_id, rx, updates, Some(client), transports)
         })
@@ -2213,7 +2213,7 @@ fn session_worker_loop(
     mut connector: impl FnMut(&remote::SessionAddress) -> jcode_sdk::Result<JcodeClient>,
 ) {
     let lost = |reason: String| {
-        eprintln!("jcode desktop: session {session_id} lost: {reason}");
+        eprintln!("copie: session {session_id} lost: {reason}");
         let _ = updates.send(Update::SessionLost {
             session_id: session_id.clone(),
             reason,
@@ -2286,7 +2286,7 @@ fn session_worker_loop(
             // would silently send queued user input into a different chat.
             if !pinned && is_unknown_session(&error) {
                 eprintln!(
-                    "jcode desktop: session {session_id} missing on runtime ({error}); requesting replacement"
+                    "copie: session {session_id} missing on runtime ({error}); requesting replacement"
                 );
                 let _ = updates.send(Update::SessionMissing {
                     session_id: session_id.clone(),
@@ -2330,7 +2330,7 @@ fn session_worker_loop(
         let mut unaccepted_sends = VecDeque::new();
         let mut pending_model: Option<String> = None;
         let mut retry_countdown = None;
-        eprintln!("jcode desktop: session {session_id} connected");
+        eprintln!("copie: session {session_id} connected");
         let _ = updates.send(Update::SessionConnected {
             session_id: session_id.clone(),
         });
@@ -2760,7 +2760,7 @@ fn session_worker_loop(
                 {
                     Ok(()) => {
                         eprintln!(
-                            "jcode desktop: session {session_id} auto-retry {}/{}",
+                            "copie: session {session_id} auto-retry {}/{}",
                             turn_retry.attempts(),
                             turn_retry.policy().max_attempts
                         );
@@ -2778,7 +2778,7 @@ fn session_worker_loop(
                     }
                     Err(error) => {
                         eprintln!(
-                            "jcode desktop: session {session_id} auto-retry send failed: {error}"
+                            "copie: session {session_id} auto-retry send failed: {error}"
                         );
                         turn_retry.send_failed(std::time::Instant::now());
                     }
@@ -3009,7 +3009,7 @@ fn session_worker_loop(
                 // firm ceiling on CPU use until the transport reconnects.
                 if !reported_disconnected_events {
                     eprintln!(
-                        "jcode desktop: event stream for {session_id} returned immediately; backing off"
+                        "copie: event stream for {session_id} returned immediately; backing off"
                     );
                     reported_disconnected_events = true;
                 }
@@ -3889,7 +3889,7 @@ mod tests {
     #[test]
     fn persisted_sessions_fill_sidebar_in_last_interaction_order_without_duplicates_or_archives() {
         let home = std::env::temp_dir().join(format!(
-            "jcode-desktop-sessions-{}-{}",
+            "copie-desktop-sessions-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3948,7 +3948,7 @@ mod tests {
     #[test]
     fn persisted_sidebar_bounds_transcript_parsing_to_recent_sessions() {
         let home = std::env::temp_dir().join(format!(
-            "jcode-desktop-bounded-sessions-{}-{}",
+            "copie-desktop-bounded-sessions-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3974,7 +3974,7 @@ mod tests {
     #[test]
     fn persisted_sidebar_reads_large_transcript_metadata_from_file_edges() {
         let path = std::env::temp_dir().join(format!(
-            "jcode-desktop-large-session-{}-{}.json",
+            "copie-desktop-large-session-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3997,7 +3997,7 @@ mod tests {
     #[test]
     fn persisted_sidebar_uses_tui_todo_title_for_live_sessions() {
         let home = std::env::temp_dir().join(format!(
-            "jcode-desktop-todo-title-{}-{}",
+            "copie-desktop-todo-title-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4022,7 +4022,7 @@ mod tests {
     #[test]
     fn full_api_page_is_ready_without_scanning_persisted_transcripts() {
         let home = std::env::temp_dir().join(format!(
-            "jcode-desktop-api-page-{}-{}",
+            "copie-desktop-api-page-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

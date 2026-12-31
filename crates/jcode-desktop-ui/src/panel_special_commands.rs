@@ -127,7 +127,7 @@ impl Panel {
                 // Composer dispatches OpenAccounts before pending-session handling.
                 // Direct callers still get useful subscription information, never a charge.
                 self.items.push(Item::Assistant(
-                    crate::i18n::tr("Subscribe through the native Accounts dialog: choose Jcode, review the plan, then explicitly confirm checkout. `/account` opens that dialog. No checkout or payment was started.")
+                    crate::i18n::tr("Subscribe through the native Accounts dialog: choose copie, review the plan, then explicitly confirm checkout. `/account` opens that dialog. No checkout or payment was started.")
                         .into(),
                 ));
             }

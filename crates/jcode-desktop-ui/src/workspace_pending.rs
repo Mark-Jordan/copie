@@ -91,7 +91,7 @@ impl Workspace {
             request_id.clone(),
             None,
             if host == remotes::MANAGED_CLOUD_HOST {
-                crate::i18n::tr("Jcode Cloud unavailable").into()
+                crate::i18n::tr("copie Cloud unavailable").into()
             } else {
                 crate::i18n::tr_fmt("Connecting to {}…", &[&host])
             },

@@ -34,7 +34,7 @@ pub(super) fn start() {
                 Ok(message) => UpdateState::Finished { message },
                 Err(error) => UpdateState::Failed {
                     message: format!(
-                        "Jcode Desktop update failed: {error:#}. Run /update to retry."
+                        "copie update failed: {error:#}. Run /update to retry."
                     ),
                 },
             });
@@ -63,7 +63,7 @@ fn update() -> Result<String> {
             );
         }
         request_reload(&socket_path(&args))?;
-        return Ok("Requested Jcode Desktop's Ctrl+R rebuild-and-reload of the current checkout. This does not fetch Git changes or update the CLI. The current window stays open. Build and activation results are recorded in the desktop log.".into());
+        return Ok("Requested copie's Ctrl+R rebuild-and-reload of the current checkout. This does not fetch Git changes or update the CLI. The current window stays open. Build and activation results are recorded in the desktop log.".into());
     }
     bail!("not a source checkout")
 }
@@ -84,7 +84,8 @@ pub(super) fn source_executable(executable: &Path, checkout: &Path) -> bool {
     // nested elsewhere under target is not a source executable.
     match components.as_slice() {
         [profile, binary] | [_, profile, binary] => {
-            (*profile == "debug" || *profile == "release") && *binary == "jcode-desktop"
+            (*profile == "debug" || *profile == "release")
+                && (*binary == "copie" || *binary == "jcode-desktop")
         }
         _ => false,
     }
@@ -98,8 +99,8 @@ fn reload_enabled(args: &[std::ffi::OsString], environment: bool, development: b
 fn socket_path(args: &[std::ffi::OsString]) -> PathBuf {
     let name = match jcode_desktop_api::LaunchMode::instance_name_for_args(args, std::process::id())
     {
-        Some(name) => format!("jcode-desktop-{name}.sock"),
-        None => "jcode-desktop.sock".into(),
+        Some(name) => format!("copie-{name}.sock"),
+        None => "copie.sock".into(),
     };
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(runtime) => PathBuf::from(runtime).join(name),
@@ -140,26 +141,26 @@ mod tests {
                 std::env::var("USER").unwrap_or_else(|_| "user".into())
             )
         };
-        assert_eq!(normal, parent.join(format!("{prefix}jcode-desktop.sock")));
+        assert_eq!(normal, parent.join(format!("{prefix}copie.sock")));
         for alias in ["--no-sidebar", "--workspace"] {
             assert_eq!(
                 socket_path(&[alias.into()]),
-                parent.join(format!("{prefix}jcode-desktop-no-sidebar.sock"))
+                parent.join(format!("{prefix}copie-no-sidebar.sock"))
             );
             assert_eq!(
                 socket_path(&[alias.into(), "--single-panel".into()]),
-                parent.join(format!("{prefix}jcode-desktop-single-panel.sock"))
+                parent.join(format!("{prefix}copie-single-panel.sock"))
             );
         }
         // Shared single-panel windows reload their one host together.
         assert_eq!(
             socket_path(&["--single-panel".into()]),
-            parent.join(format!("{prefix}jcode-desktop-single-panel.sock"))
+            parent.join(format!("{prefix}copie-single-panel.sock"))
         );
         // `--new-process` is ignored: the window still reloads with the host.
         assert_eq!(
             socket_path(&["--single-panel".into(), "--new-process".into()]),
-            parent.join(format!("{prefix}jcode-desktop-single-panel.sock"))
+            parent.join(format!("{prefix}copie-single-panel.sock"))
         );
     }
 

@@ -88,10 +88,10 @@ mod unix {
     impl Server {
         pub fn start() -> io::Result<(Self, async_channel::Receiver<Pending>)> {
             let dir = std::env::var_os("XDG_RUNTIME_DIR")
-                .map(|runtime| PathBuf::from(runtime).join("jcode-desktop-preview"))
+                .map(|runtime| PathBuf::from(runtime).join("copie-desktop-preview"))
                 .unwrap_or_else(|| {
                     std::env::temp_dir().join(format!(
-                        "jcode-desktop-preview-{}",
+                        "copie-desktop-preview-{}",
                         jcode_desktop_sys::geteuid()
                     ))
                 });

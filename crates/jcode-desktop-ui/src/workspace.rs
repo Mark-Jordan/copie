@@ -339,7 +339,7 @@ const CORNER_RADIUS: f32 = 6.0;
 const PRESET_WIDTHS: [f32; 3] = [0.25, 0.5, 0.75];
 /// niri `default-column-width { proportion 0.5; }`.
 const DEFAULT_WIDTH: f32 = 0.5;
-const HELP_SESSION_PROMPT: &str = r#"Act as the in-app Jcode guide. Use the bundled Jcode documentation before answering questions about Jcode features or behavior.
+const HELP_SESSION_PROMPT: &str = r#"Act as the in-app copie guide. Use the bundled copie documentation before answering questions about copie features or behavior.
 
 The jcode-desktop shortcuts are:
 - Super+H/J/K/L: navigate panels
@@ -364,7 +364,7 @@ Composer shortcuts ported from the TUI:
 - Ctrl/Cmd+Z and Ctrl+Shift+Z: undo and redo
 - Escape: clear the draft
 
-Start with a concise orientation, then invite me to ask how to use Jcode."#;
+Start with a concise orientation, then invite me to ask how to use copie."#;
 const SIDEBAR_WIDTH: f32 = 224.0;
 // With no connector gap the gutter stays inside the sidebar in every layout.
 const SIDEBAR_SCROLLBAR_OUTSET: f32 = 0.0;
@@ -1387,13 +1387,13 @@ impl Workspace {
             {
                 &[
                     remotes::MANAGED_CLOUD_STARTING,
-                    crate::i18n::tr("Jcode Cloud requires an active paid Jcode subscription."),
+                    crate::i18n::tr("copie Cloud requires an active paid copie subscription."),
                 ]
             } else {
                 &[
                     remotes::MANAGED_CLOUD_STARTING,
-                    crate::i18n::tr("Creating your Jcode Cloud machine…"),
-                    crate::i18n::tr("Installing Jcode on your cloud machine…"),
+                    crate::i18n::tr("Creating your copie Cloud machine…"),
+                    crate::i18n::tr("Installing copie on your cloud machine…"),
                 ]
             };
             for (index, message) in phases.iter().enumerate() {
@@ -2083,7 +2083,7 @@ impl Workspace {
                 panel.update(cx, |panel, cx| {
                     panel.status = match pending::remote_draft_host(&panel.session_id) {
                         Some(remotes::MANAGED_CLOUD_HOST) => {
-                            panel.title = crate::i18n::tr("Jcode Cloud").into();
+                            panel.title = crate::i18n::tr("copie Cloud").into();
                             crate::i18n::tr_fmt(
                                 "{} Your queued prompts are preserved.",
                                 &[remotes::MANAGED_CLOUD_STARTING],
@@ -3928,7 +3928,7 @@ impl Workspace {
             // The provider mounts shortly and the applet loop opens its panel.
             Ok(None) => {}
             Err(error) => {
-                eprintln!("jcode desktop: {error}");
+                eprintln!("copie: {error}");
                 self.applet_toast = Some((
                     crate::i18n::tr_fmt("Could not open Gmail: {}", &[&error.to_string()]),
                     Instant::now(),
@@ -6123,7 +6123,7 @@ impl Workspace {
             .is_some_and(|slot| slot.panel.read(cx).session_id.starts_with("ssh://"))
         {
             return div().debug_selector(|| "remote-file-browser-notice".into()).p_3().text_size(px(11.0)).text_color(Theme::global().TEXT_DIM)
-                .child(crate::i18n::tr("This panel runs on a remote machine. Ask Jcode to inspect its files in chat. The local file browser is available on local panels."))
+                .child(crate::i18n::tr("This panel runs on a remote machine. Ask copie to inspect its files in chat. The local file browser is available on local panels."))
                 .into_any_element();
         }
         let root = self.file_browser_root(cx);
@@ -8108,7 +8108,7 @@ impl Workspace {
                                 .tooltip(|_, cx| {
                                     cx.new(|_| {
                                         remotes::HeaderTooltip(
-                                            crate::i18n::tr("Opens Jcode pricing in your browser. Nothing is purchased here.")
+                                            crate::i18n::tr("Opens copie pricing in your browser. Nothing is purchased here.")
                                                 .into(),
                                         )
                                     })
@@ -9218,7 +9218,7 @@ impl Workspace {
                         this.new_help_session(&NewHelpSession, window, cx);
                     }),
                 )
-                .child(crate::i18n::tr("Ask Jcode about the app"))
+                .child(crate::i18n::tr("Ask copie about the app"))
                 .child(
                     div()
                         .mt_1()
@@ -13543,7 +13543,7 @@ mod tests {
         let (workspace, vcx) =
             cx.add_window_view(|_, cx| Workspace::for_test(learning::Coach::new(), cx));
         // Real `jcode usage --json` shape captured from the live gateway.
-        let usage = r#"{"providers":[{"provider_name":"Jcode subscription","limits":[
+        let usage = r#"{"providers":[{"provider_name":"copie subscription","limits":[
             {"name":"Memory recall (daily)","usage_percent":100.0,"reset_in":"19h 34m"},
             {"name":"Browser automation (daily)","usage_percent":0.1,"reset_in":"19h 34m"}
           ],"extra_info":[["Plan","Plus"],["Upgrade","Pro raises daily limits: https://jcode.sh/pricing"]]}]}"#;
@@ -13551,7 +13551,7 @@ mod tests {
             w.sidebar_view = SidebarView::Accounts;
             w.accounts = accounts::parse(
                 r#"{"providers":[
-                {"id":"jcode","display_name":"Jcode","status":"available","auth_kind":"API key"}
+                {"id":"jcode","display_name":"copie","status":"available","auth_kind":"API key"}
             ]}"#,
             )
             .unwrap();
@@ -13799,7 +13799,7 @@ mod tests {
     }
 
     /// The accounts strip must actually paint both a regular provider logo and
-    /// Jcode's donut. Seeding bypasses the CLI so the test needs no runtime or
+    /// copie's donut. Seeding bypasses the CLI so the test needs no runtime or
     /// credentials.
     #[gpui::test]
     fn connected_accounts_paint_in_the_sidebar(cx: &mut gpui::TestAppContext) {
@@ -15306,7 +15306,7 @@ mod tests {
 
     #[test]
     fn help_session_prompt_carries_docs_instruction_and_visible_hints() {
-        assert!(HELP_SESSION_PROMPT.contains("bundled Jcode documentation"));
+        assert!(HELP_SESSION_PROMPT.contains("bundled copie documentation"));
         assert!(HELP_SESSION_PROMPT.contains("Super+H/J/K/L"));
         assert!(HELP_SESSION_PROMPT.contains("Super+/ or F1"));
         assert!(HELP_SESSION_PROMPT.contains("Super+Shift+/"));

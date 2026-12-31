@@ -90,7 +90,7 @@ impl Workspace {
         }
         // Real `.git` markers so the sidebar exercises its filesystem probe.
         let root =
-            std::env::temp_dir().join(format!("jcode-worktree-fixture-{}", std::process::id()));
+            std::env::temp_dir().join(format!("copie-worktree-fixture-{}", std::process::id()));
         let main = root.join("example");
         let _ = std::fs::create_dir_all(main.join(".git/worktrees/search"));
         let _ = std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n");

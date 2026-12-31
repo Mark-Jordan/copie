@@ -905,7 +905,7 @@ impl Persistence {
     fn spawn_worker() -> Self {
         let (sender, receiver) = std::sync::mpsc::channel::<String>();
         let _ = std::thread::Builder::new()
-            .name("jcode-learning-save".into())
+            .name("copie-learning-save".into())
             .spawn(move || {
                 while let Ok(mut snapshot) = receiver.recv() {
                     // A burst of navigation updates only needs its newest

@@ -78,7 +78,7 @@ fn record(name: &'static str, elapsed: Duration) {
                 let suppressed = std::mem::take(&mut table.suppressed_slow);
                 table.last_slow_log = Some(now);
                 eprintln!(
-                    "jcode-desktop perf: slow render {name} {:.1} ms (+{suppressed} more slow renders since last report)",
+                    "copie perf: slow render {name} {:.1} ms (+{suppressed} more slow renders since last report)",
                     elapsed.as_secs_f64() * 1_000.0
                 );
             } else {

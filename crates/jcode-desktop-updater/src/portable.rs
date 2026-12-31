@@ -20,7 +20,7 @@ use crate::{
 
 /// Infix of a file set aside by an update: `<name>.jcode-old-<token>`.
 pub(crate) const OLD_INFIX: &str = ".jcode-old-";
-const VERSION_FILE: &str = ".jcode-desktop-version";
+const VERSION_FILE: &str = ".copie-desktop-version";
 
 pub(crate) struct Portable {
     pub dir: PathBuf,
@@ -63,7 +63,7 @@ impl Portable {
             writable(&dir),
             "{}",
             tr_fmt(
-                "Jcode Desktop's folder {} is not writable. Move the Jcode folder somewhere you own, then update again",
+                "copie's folder {} is not writable. Move the copie folder somewhere you own, then update again",
                 &[&dir.display().to_string()]
             )
         );
@@ -124,7 +124,7 @@ impl Portable {
                 bail!(
                     "{}",
                     tr_fmt(
-                        "{}. Some files could not be restored. Reinstall Jcode Desktop from https://jcode.sh/desktop",
+                        "{}. Some files could not be restored. Reinstall copie from https://jcode.sh/desktop",
                         &[&format!("{error:#}")]
                     )
                 );
@@ -174,7 +174,7 @@ mod tests {
 
     fn bundle(target: Target, contents: &[u8]) -> (tempfile::TempDir, PathBuf) {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("Jcode");
+        let dir = root.path().join("copie");
         fs::create_dir(&dir).unwrap();
         for name in archive::files(&target) {
             fs::write(dir.join(name), contents).unwrap();

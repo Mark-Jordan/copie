@@ -989,7 +989,7 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .py_3()
-            .child(div().text_size(px(12.0)).child(crate::i18n::tr("Jcode account")))
+            .child(div().text_size(px(12.0)).child(crate::i18n::tr("copie account")))
             .child(
                 div()
                     .text_color(Theme::global().TEXT_DIM)
@@ -1203,7 +1203,7 @@ impl Workspace {
         let title = match &self.account_sign_in.stage {
             Stage::Code { .. } | Stage::Verifying { .. } => crate::i18n::tr("Check your email"),
             Stage::Complete { .. } => crate::i18n::tr("You're signed in"),
-            _ => crate::i18n::tr("Welcome to Jcode"),
+            _ => crate::i18n::tr("Welcome to copie"),
         };
         div()
             .flex()
@@ -1218,7 +1218,7 @@ impl Workspace {
                     .mb_2()
                     .child(
                         gpui::svg()
-                            .data(accounts::logo("jcode").expect("vendored Jcode logo"))
+                            .data(accounts::logo("jcode").expect("vendored copie logo"))
                             .size(px(28.0))
                             .text_color(theme.TEXT),
                     )
@@ -1226,7 +1226,7 @@ impl Workspace {
                         div()
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Jcode Desktop"),
+                            .child("copie"),
                     ),
             )
             .child(
@@ -1250,11 +1250,11 @@ impl Workspace {
             Stage::Complete { email } => {
                 Some(crate::i18n::tr_fmt("Signed in as {}", &[email]))
             }
-            _ if state.connected => Some(crate::i18n::tr("Signed in to Jcode").to_string()),
+            _ if state.connected => Some(crate::i18n::tr("Signed in to copie").to_string()),
             _ => None,
         };
         let mut section =
-            section(crate::i18n::tr("Jcode account")).debug_selector(|| "account-sign-in-email".into());
+            section(crate::i18n::tr("copie account")).debug_selector(|| "account-sign-in-email".into());
         if let Some(status) = signed_in {
             return section.child(
                 div()
@@ -1537,7 +1537,7 @@ impl Workspace {
         let importable = state.importable();
         let mut section = section(crate::i18n::tr("AI provider logins"));
 
-        section = section.child(subheading(crate::i18n::tr("In Jcode")));
+        section = section.child(subheading(crate::i18n::tr("In copie")));
         if in_jcode.is_empty() {
             section = section.child(empty_note("account-logins-in-jcode-empty", crate::i18n::tr("None yet")));
         } else {
@@ -1571,7 +1571,7 @@ impl Workspace {
             } else if state.candidates.is_empty() {
                 crate::i18n::tr("Nothing found in other tools")
             } else {
-                crate::i18n::tr("Nothing new. Jcode already has these.")
+                crate::i18n::tr("Nothing new. copie already has these.")
             };
             return section.child(empty_note("account-logins-import-empty", note));
         }

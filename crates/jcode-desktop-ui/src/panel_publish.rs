@@ -40,7 +40,7 @@ impl Panel {
             "pending",
         ];
         *self.items = vec![
-            Item::User("Commit, push, release, and publish Jcode Desktop.".into()),
+            Item::User("Commit, push, release, and publish copie.".into()),
             Item::Todos(TodoCardPayload {
                 todos: STAGES
                     .iter()
@@ -82,10 +82,10 @@ impl Panel {
             crate::i18n::tr("Publish")
         };
         let tooltip = if armed {
-            crate::i18n::tr("Click again to commit, push, release, and publish Jcode Desktop")
+            crate::i18n::tr("Click again to commit, push, release, and publish copie")
         } else {
             crate::i18n::tr(
-                "Commit, push, release, and publish Jcode Desktop, tracked in a new panel",
+                "Commit, push, release, and publish copie, tracked in a new panel",
             )
         };
         let icon_color = if armed {

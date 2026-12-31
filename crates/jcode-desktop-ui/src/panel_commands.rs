@@ -126,14 +126,14 @@ impl Panel {
             "/transcript" if args.is_empty() => {
                 if crate::harness::remote_host(&self.session_id).is_some() {
                     self.items.push(Item::Error(
-                        crate::i18n::tr("The session transcript lives on the remote host, not this Desktop. Use the remote terminal to access its Jcode sessions directory.").into(),
+                        crate::i18n::tr("The session transcript lives on the remote host, not this Desktop. Use the remote terminal to access its copie sessions directory.").into(),
                     ));
                 } else if valid_session_filename(&self.session_id) {
                     if let Some(home) = crate::harness::jcode_home() {
                         self.open_command_file(home.join("sessions").join(format!("{}.json", self.session_id)), crate::i18n::tr("Session transcript"), cx);
                     } else {
                         self.items.push(Item::Error(
-                            crate::i18n::tr("Could not locate the Jcode sessions directory.").into(),
+                            crate::i18n::tr("Could not locate the copie sessions directory.").into(),
                         ));
                     }
                 } else {
@@ -164,7 +164,7 @@ impl Panel {
                 eprintln!("[desktop /log marker] unix_ms={timestamp} session={} transcript_items={}", self.session_id, self.items.len());
                 let path = jcode_desktop_model::platform_dirs::state_dir()
                     .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
-                    .join("jcode-desktop.log");
+                    .join("copie.log");
                 self.items.push(Item::Assistant(crate::i18n::tr_fmt(
                     "Marked the current location in the Desktop log. Marker: `{}`. Log: `{}`. Use `/log open` to open it.",
                     &[&timestamp.to_string(), &path.display().to_string()],
@@ -173,7 +173,7 @@ impl Panel {
             "/log" if args == "open" => self.open_command_file(
                 jcode_desktop_model::platform_dirs::state_dir()
                     .unwrap_or_else(|| std::env::temp_dir().join("jcode-desktop"))
-                    .join("jcode-desktop.log"),
+                    .join("copie.log"),
                 crate::i18n::tr("Desktop log"),
                 cx,
             ),
@@ -323,7 +323,7 @@ impl Panel {
                     let result = cx.background_executor().spawn(async move {
                         use std::io::Write;
                         let sample = serde_json::json!({
-                            "format": "jcode-desktop-debug-demo", "schema_version": 1,
+                            "format": "copie-desktop-debug-demo", "schema_version": 1,
                             "elapsed_ms": elapsed_ms.to_string(), "panel": snapshot,
                         });
                         let mut bytes = serde_json::to_vec(&sample).map_err(|error| error.to_string())?;
@@ -399,7 +399,7 @@ impl Panel {
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move {
                 let value = serde_json::json!({
-                    "format": "jcode-desktop-debug-state", "schema_version": 1,
+                    "format": "copie-desktop-debug-state", "schema_version": 1,
                     "captured_unix_ns": timestamp.to_string(),
                     "desktop_version": crate::build_info::VERSION,
                     "display": crate::config::display(), "panel": snapshot,
@@ -578,7 +578,7 @@ mod tests {
         let first = std::fs::read_to_string(&path).unwrap();
         let sample: serde_json::Value =
             serde_json::from_str(first.lines().next().unwrap()).unwrap();
-        assert_eq!(sample["format"], "jcode-desktop-debug-demo");
+        assert_eq!(sample["format"], "copie-desktop-debug-demo");
         assert_eq!(sample["panel"]["session_id"], "demo-test");
         panel.update(cx, |panel, cx| {
             assert!(panel.handle_desktop_command("/record stop", cx))
@@ -609,7 +609,7 @@ mod tests {
         cx.run_until_parked();
         let original = std::fs::read(&path).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&original).unwrap();
-        assert_eq!(value["format"], "jcode-desktop-debug-state");
+        assert_eq!(value["format"], "copie-desktop-debug-state");
         assert_eq!(value["panel"]["session_id"], "debug-capture-test");
         assert!(String::from_utf8_lossy(&original).contains("capture fixture"));
         panel.update(cx, |panel, cx| {

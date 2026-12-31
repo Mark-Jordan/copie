@@ -122,7 +122,7 @@ pub(crate) fn refresh_installed(root: &Path) {
             && let Err(error) = ensure(root, bundled.id)
         {
             eprintln!(
-                "jcode desktop: could not update applet {}: {error}",
+                "copie: could not update applet {}: {error}",
                 bundled.id
             );
         }
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn installs_updates_and_never_clobbers_user_edits() {
-        let root = std::env::temp_dir().join(format!("jcode-bundled-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("copie-bundled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(ensure(&root, "nope").unwrap(), Outcome::NotBundled);
         assert_eq!(ensure(&root, "gmail").unwrap(), Outcome::Installed);

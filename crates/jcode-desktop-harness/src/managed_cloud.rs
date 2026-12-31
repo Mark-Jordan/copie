@@ -60,7 +60,7 @@ pub fn account() -> Result<Account, String> {
     let api_key = jcode_base::subscription_catalog::configured_api_key()
         .filter(|key| !key.trim().is_empty())
         .ok_or_else(|| {
-            tr("Sign in to your Jcode account to use Jcode Cloud. No local session was opened.")
+            tr("Sign in to your copie account to use copie Cloud. No local session was opened.")
                 .to_string()
         })?;
     let api_base = jcode_base::subscription_catalog::configured_api_base()
@@ -99,7 +99,7 @@ impl EphemeralKey {
                 .output()
                 .map_err(|e| {
                     tr_fmt(
-                        "ssh-keygen is required for Jcode Cloud: {}",
+                        "ssh-keygen is required for copie Cloud: {}",
                         &[&e.to_string()],
                     )
                 })?;
@@ -133,7 +133,7 @@ pub fn validated_target(
         .address
         .as_deref()
         .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
-        .ok_or_else(|| tr("Jcode Cloud returned an invalid host address").to_string())?;
+        .ok_or_else(|| tr("copie Cloud returned an invalid host address").to_string())?;
     let user = reply
         .user
         .as_deref()
@@ -143,7 +143,7 @@ pub fn validated_target(
                 && u.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
         })
-        .ok_or_else(|| tr("Jcode Cloud returned an invalid user").to_string())?;
+        .ok_or_else(|| tr("copie Cloud returned an invalid user").to_string())?;
     let keys: Vec<String> = reply
         .host_keys
         .iter()
@@ -158,7 +158,7 @@ pub fn validated_target(
         .cloned()
         .collect();
     if keys.is_empty() {
-        return Err(tr("Jcode Cloud did not provide verified host keys").into());
+        return Err(tr("copie Cloud did not provide verified host keys").into());
     }
     Ok((
         address.to_owned(),
@@ -190,17 +190,17 @@ pub fn request_connect(account: &Account, public_key: &str) -> Result<ConnectRep
         .bearer_auth(&account.api_key)
         .json(&serde_json::json!({ "public_key": public_key }))
         .send()
-        .map_err(|e| tr_fmt("Could not reach Jcode Cloud: {}", &[&e.to_string()]))?;
+        .map_err(|e| tr_fmt("Could not reach copie Cloud: {}", &[&e.to_string()]))?;
     let status = response.status();
     let body = response.text().map_err(|e| e.to_string())?;
     if status.is_success() {
         return serde_json::from_str(&body)
-            .map_err(|e| tr_fmt("Unexpected Jcode Cloud reply: {}", &[&e.to_string()]));
+            .map_err(|e| tr_fmt("Unexpected copie Cloud reply: {}", &[&e.to_string()]));
     }
     Err(match serde_json::from_str::<ErrorReply>(&body) {
         Ok(reply) => describe_error(status.as_u16(), &reply.error.code, &reply.error.message),
         Err(_) => tr_fmt(
-            "Jcode Cloud request failed (HTTP {})",
+            "copie Cloud request failed (HTTP {})",
             &[&status.to_string()],
         ),
     })
@@ -209,10 +209,10 @@ pub fn request_connect(account: &Account, public_key: &str) -> Result<ConnectRep
 fn describe_error(status: u16, code: &str, message: &str) -> String {
     match (status, code) {
         (401, _) => {
-            tr("Your Jcode sign-in has expired. Sign in again to use Jcode Cloud.").into()
+            tr("Your copie sign-in has expired. Sign in again to use copie Cloud.").into()
         }
         (402, "cloud_not_entitled") => {
-            tr("Jcode Cloud requires an active paid Jcode subscription.").into()
+            tr("copie Cloud requires an active paid copie subscription.").into()
         }
         (402, "cloud_allowance_exhausted") => message.to_owned(),
         _ => message.to_owned(),
@@ -248,14 +248,14 @@ pub(crate) fn connect_with_sync_status(
         let message = reply
             .message
             .clone()
-            .unwrap_or_else(|| tr_fmt("Jcode Cloud machine is {}…", &[&reply.state]));
+            .unwrap_or_else(|| tr_fmt("copie Cloud machine is {}…", &[&reply.state]));
         if message != last {
             progress(&message);
             last = message;
         }
         if Instant::now() >= deadline {
             return Err(
-                tr("Jcode Cloud did not become ready in time. Retry to keep waiting.").into(),
+                tr("copie Cloud did not become ready in time. Retry to keep waiting.").into(),
             );
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -265,7 +265,7 @@ pub(crate) fn connect_with_sync_status(
         &key.known_hosts(),
         &known_hosts_contents(&address, port, &host_keys),
     )?;
-    progress("Connecting to your Jcode Cloud machine…");
+    progress("Connecting to your copie Cloud machine…");
     let options = SshConnectOptions {
         supports_inline_html: crate::supports_inline_html(),
         // Temporarily disabled until inline tool responses have broader testing.

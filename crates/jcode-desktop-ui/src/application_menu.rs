@@ -107,7 +107,7 @@ pub fn init(cx: &mut App) {
 #[cfg(any(target_os = "macos", test))]
 fn menus() -> Vec<Menu> {
     vec![
-        Menu::new("Jcode").items([
+        Menu::new("copie").items([
             MenuItem::action(crate::i18n::tr("About copie"), About),
             MenuItem::separator(),
             MenuItem::action(crate::i18n::tr("New Session"), workspace::NewPanel),
@@ -119,11 +119,11 @@ fn menus() -> Vec<Menu> {
                 SystemMenuType::Services,
             ),
             MenuItem::separator(),
-            MenuItem::action(crate::i18n::tr("Hide Jcode"), Hide),
+            MenuItem::action(crate::i18n::tr("Hide copie"), Hide),
             MenuItem::action(crate::i18n::tr("Hide Others"), HideOthers),
             MenuItem::action(crate::i18n::tr("Show All"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action(crate::i18n::tr("Quit Jcode"), workspace::Quit),
+            MenuItem::action(crate::i18n::tr("Quit copie"), workspace::Quit),
         ]),
         Menu::new(crate::i18n::tr("Edit")).items([
             MenuItem::os_action(crate::i18n::tr("Undo"), input::Undo, OsAction::Undo),
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn application_menu_exposes_expected_commands_and_services() {
         let menus = menus();
-        assert_eq!(menus[0].name.as_ref(), "Jcode");
+        assert_eq!(menus[0].name.as_ref(), "copie");
         let labels: Vec<_> = menus[0]
             .items
             .iter()
@@ -198,10 +198,10 @@ mod tests {
                 "Settings…",
                 "Check for Updates…",
                 "Services",
-                "Hide Jcode",
+                "Hide copie",
                 "Hide Others",
                 "Show All",
-                "Quit Jcode",
+                "Quit copie",
             ]
         );
         assert!(menus[0].items.iter().any(|item| matches!(

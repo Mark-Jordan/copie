@@ -43,7 +43,7 @@ impl HistoryRecovery {
                 });
             }
             Err(error) => {
-                eprintln!("jcode desktop: session {session_id} history read failed: {error}");
+                eprintln!("copie: session {session_id} history read failed: {error}");
                 if self.failed(Instant::now()) {
                     let _ = updates.send(super::Update::CommandFailed {
                         session_id: session_id.to_owned(),

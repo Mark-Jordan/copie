@@ -169,7 +169,7 @@ pub fn update(running: &Version, progress: &mut dyn FnMut(Progress)) -> Result<O
     let environment = Environment::current().stage("platform", None)?;
     ensure_not_source(&environment.executable).stage("source_build", None)?;
     let latest = latest().stage("check", None)?;
-    let client = release::client("Jcode-Desktop-Updater", Duration::from_secs(600))
+    let client = release::client("copie-Desktop-Updater", Duration::from_secs(600))
         .stage("platform", None)?;
     let base = format!("{}/desktop-v{latest}", release::PUBLIC_RELEASES);
     let fetch = |asset: &str, writer: &mut dyn std::io::Write| -> Result<()> {

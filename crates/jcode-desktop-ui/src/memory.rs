@@ -57,7 +57,7 @@ pub fn trim() {
         // that separates live heap growth from allocator fragmentation.
         static TRIMS: AtomicU64 = AtomicU64::new(0);
         if TRIMS.fetch_add(1, Ordering::Relaxed) % 10 == 0 {
-            eprintln!("jcode desktop heap: before {before} after {}", heap_stats());
+            eprintln!("copie heap: before {before} after {}", heap_stats());
         }
     }
 }

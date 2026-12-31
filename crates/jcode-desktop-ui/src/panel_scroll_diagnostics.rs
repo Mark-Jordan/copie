@@ -114,7 +114,7 @@ impl Recorder {
                 "reason": reason,
                 "samples": self.recent,
             });
-            eprintln!("jcode desktop: {record}");
+            eprintln!("copie: {record}");
         }
     }
 

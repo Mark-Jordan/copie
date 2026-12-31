@@ -27,7 +27,7 @@ pub(super) fn create(
     // UI thread or exporting telemetry. The public native profiler joins these
     // records to rendered panel IDs. Failed connects have no create duration.
     eprintln!(
-        "jcode desktop spawn: {}",
+        "copie spawn: {}",
         record(
             connect_elapsed,
             connected.then(|| total.saturating_sub(connect_elapsed)),

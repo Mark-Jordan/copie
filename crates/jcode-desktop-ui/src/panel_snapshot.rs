@@ -52,7 +52,7 @@ impl Panel {
 
     pub(super) fn restore_transcript(&mut self, snapshot: TranscriptSnapshot) {
         eprintln!(
-            "jcode desktop: restored transcript items={} text_bytes={} reasoning_bytes={}",
+            "copie: restored transcript items={} text_bytes={} reasoning_bytes={}",
             snapshot.items.len(),
             snapshot.streaming_text.len(),
             snapshot.streaming_reasoning.len()

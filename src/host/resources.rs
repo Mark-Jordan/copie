@@ -201,7 +201,7 @@ fn spawn_terminal(working_dir: Option<&str>) -> anyhow::Result<TerminalResource>
         command.arg(arg);
     }
     command.env("TERM", "xterm-256color");
-    command.env("TERM_PROGRAM", "jcode-desktop");
+    command.env("TERM_PROGRAM", "copie");
     command.env("COLORTERM", "truecolor");
     if let Some(dir) = working_dir {
         command.cwd(dir);
@@ -234,7 +234,7 @@ fn spawn_terminal_command(
     let output = Arc::new(Mutex::new(Output::default()));
     let reader_output = output.clone();
     std::thread::Builder::new()
-        .name("jcode-terminal-host-reader".into())
+        .name("copie-terminal-host-reader".into())
         .spawn(move || {
             let mut buffer = [0u8; 8192];
             loop {
@@ -261,7 +261,7 @@ fn spawn_terminal_command(
                 .closed = true;
         })?;
     std::thread::Builder::new()
-        .name("jcode-terminal-host-waiter".into())
+        .name("copie-terminal-host-waiter".into())
         .spawn(move || {
             // Reap the child, but only the reader may declare EOF. The PTY can
             // still contain output, or descendants can still hold its slave open.
@@ -578,12 +578,12 @@ mod tests {
             if let Some(responses) = parser.drain_responses() {
                 assert!(host.terminal_write(same, &responses));
             }
-            if parser.grid.get_all_text().contains("jcode-pty-preserved") {
+            if parser.grid.get_all_text().contains("copie-pty-preserved") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(parser.grid.get_all_text().contains("jcode-pty-preserved"));
+        assert!(parser.grid.get_all_text().contains("copie-pty-preserved"));
         host.terminal_release(same);
     }
 
@@ -687,7 +687,7 @@ mod tests {
             if parser
                 .grid
                 .get_all_text()
-                .contains("jcode-terminal-ready jcode-desktop|truecolor")
+                .contains("copie-terminal-ready copie|truecolor")
             {
                 ran = true;
                 break;
@@ -782,7 +782,7 @@ mod tests {
             if parser
                 .grid
                 .get_all_text()
-                .contains("jcode-terminal-ready jcode-desktop|truecolor")
+                .contains("copie-terminal-ready copie|truecolor")
             {
                 command_ran = true;
                 break;
@@ -807,10 +807,10 @@ mod tests {
         use jcode_desktop_model::terminal_shell::ShellKind;
         match (cfg!(windows), shell_kind()) {
             (true, ShellKind::GitBash) | (false, _) => {
-                b"printf '%s%s\\n' jcode-pty- preserved\r"
+                b"printf '%s%s\\n' copie-pty- preserved\r"
             }
-            (true, ShellKind::Cmd) => b"echo jcode-pty-preserved\r",
-            (true, _) => b"Write-Output 'jcode-pty-preserved'\r",
+            (true, ShellKind::Cmd) => b"echo copie-pty-preserved\r",
+            (true, _) => b"Write-Output 'copie-pty-preserved'\r",
         }
     }
 
@@ -818,13 +818,13 @@ mod tests {
         use jcode_desktop_model::terminal_shell::ShellKind;
         match (cfg!(windows), shell_kind()) {
             (true, ShellKind::GitBash) | (false, _) => {
-                b"printf '%s%s %s|%s\\n' jcode-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"
+                b"printf '%s%s %s|%s\\n' copie-terminal- ready \"$TERM_PROGRAM\" \"$COLORTERM\"\r"
             }
             (true, ShellKind::Cmd) => {
-                b"echo jcode-terminal-ready %TERM_PROGRAM%^|%COLORTERM%\r"
+                b"echo copie-terminal-ready %TERM_PROGRAM%^|%COLORTERM%\r"
             }
             (true, _) => {
-                b"Write-Output ('jcode-terminal-ready ' + $env:TERM_PROGRAM + '|' + $env:COLORTERM)\r"
+                b"Write-Output ('copie-terminal-ready ' + $env:TERM_PROGRAM + '|' + $env:COLORTERM)\r"
             }
         }
     }

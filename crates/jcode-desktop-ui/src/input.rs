@@ -3641,7 +3641,7 @@ mod tests {
     #[gpui::test]
     fn closed_session_todos_become_the_rendered_example_prompts(cx: &mut TestAppContext) {
         let home = std::env::temp_dir().join(format!(
-            "jcode-desktop-example-prompts-{}-{}",
+            "copie-desktop-example-prompts-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

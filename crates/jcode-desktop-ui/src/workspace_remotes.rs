@@ -3,7 +3,7 @@ use super::*;
 
 /// Reserved managed destination, never an SSH alias or the personal AWS alpha.
 pub(super) const MANAGED_CLOUD_HOST: &str = "jcode-cloud";
-pub(super) const MANAGED_CLOUD_STARTING: &str = "Checking your Jcode Cloud machine…";
+pub(super) const MANAGED_CLOUD_STARTING: &str = "Checking your copie Cloud machine…";
 
 pub(super) fn managed_destination(host: &str) -> bool {
     matches!(host, MANAGED_CLOUD_HOST | cloud_alpha::HOST)
@@ -329,7 +329,7 @@ impl Workspace {
                                         .h(px(16.))
                                         .text_color(theme.TEXT_DIM),
                                 )
-                                .child(crate::i18n::tr("Jcode Cloud")),
+                                .child(crate::i18n::tr("copie Cloud")),
                         )
                     })
                     .child(
@@ -392,7 +392,7 @@ impl Workspace {
                                     .id("pending-cloud-account")
                                     .debug_selector(|| "pending-cloud-account".into())
                                     .px_3().py_1().rounded_full().bg(theme.ACCENT_DIM)
-                                    .cursor_pointer().child(crate::i18n::tr("Jcode account"))
+                                    .cursor_pointer().child(crate::i18n::tr("copie account"))
                                     .on_click(|_, _, cx| {
                                         cx.stop_propagation();
                                         cx.open_url("https://jcode.sh/account");
@@ -561,7 +561,7 @@ impl Workspace {
                     && slot.panel.read(cx).is_pending_session()
                 {
                     slot.panel.update(cx, |panel, cx| {
-                        panel.title = crate::i18n::tr("Jcode Cloud").into();
+                        panel.title = crate::i18n::tr("copie Cloud").into();
                         cx.notify();
                     });
                 }
@@ -1080,7 +1080,7 @@ impl Workspace {
             );
         }
         picker.child(div().text_color(theme.TEXT_DIM)
-                .child(crate::i18n::tr("Uses your SSH config and keys. First connect in a terminal to trust the host and set up key access. Jcode must be installed on the remote machine.")))
+                .child(crate::i18n::tr("Uses your SSH config and keys. First connect in a terminal to trust the host and set up key access. copie must be installed on the remote machine.")))
             .child(div().text_color(theme.TEXT_DIM)
                 .child(crate::i18n::tr("Remote panels start in the remote home. Folder browsing and terminal panels stay local.")))
             .children(self.remotes.notice.as_ref().map(|notice| div()
@@ -1096,7 +1096,7 @@ impl Workspace {
     ) -> gpui::AnyElement {
         let is_default = self.remotes.default_host == host;
         let label = match host.as_deref() {
-            Some(MANAGED_CLOUD_HOST) => crate::i18n::tr("Jcode Cloud").into(),
+            Some(MANAGED_CLOUD_HOST) => crate::i18n::tr("copie Cloud").into(),
             Some(cloud_alpha::HOST) => {
                 crate::i18n::tr("Personal cloud alpha (existing sessions only)").into()
             }
@@ -1108,7 +1108,7 @@ impl Workspace {
             .as_deref()
             .is_some_and(managed_destination)
             .then(|| {
-                crate::i18n::tr("Your own machine, run by Jcode. Sleeps when idle.").to_owned()
+                crate::i18n::tr("Your own machine, run by copie. Sleeps when idle.").to_owned()
             });
         div()
             .px_2()

@@ -269,7 +269,10 @@ fn is_desktop_process(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         fs::read_link(format!("/proc/{pid}/exe"))
-            .map(|exe| exe.to_string_lossy().contains("jcode-desktop"))
+            .map(|exe| {
+                let exe = exe.to_string_lossy();
+                exe.contains("copie") || exe.contains("jcode-desktop")
+            })
             .unwrap_or(false)
     }
     #[cfg(not(target_os = "linux"))]
@@ -327,8 +330,8 @@ fn read_manifests(dir: &Path, log: &mut Log) -> Vec<Manifest> {
 
 fn instance_socket(name: Option<&str>) -> PathBuf {
     let socket = match name {
-        Some(name) => format!("jcode-desktop-{name}.sock"),
-        None => "jcode-desktop.sock".to_owned(),
+        Some(name) => format!("copie-{name}.sock"),
+        None => "copie.sock".to_owned(),
     };
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
         return PathBuf::from(runtime).join(socket);

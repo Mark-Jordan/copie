@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn relaunches_the_rebuilt_binary_after_an_in_place_rebuild() {
-        let root = std::env::temp_dir().join(format!("jcode-relaunch-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("copie-relaunch-test-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let binary = root.join("jcode-desktop");
         fs::write(&binary, []).unwrap();
@@ -110,7 +110,7 @@ mod tests {
     fn finds_an_executable_bundle_companion_without_using_path() {
         use std::os::unix::fs::PermissionsExt;
 
-        let root = std::env::temp_dir().join(format!("jcode-bundle-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("copie-bundle-test-{}", std::process::id()));
         let macos = root.join("Jcode.app/Contents/MacOS");
         fs::create_dir_all(&macos).unwrap();
         let desktop = macos.join("jcode-desktop");
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn ignores_a_non_executable_bundle_companion() {
         let root =
-            std::env::temp_dir().join(format!("jcode-bundle-mode-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("copie-bundle-mode-test-{}", std::process::id()));
         let macos = root.join("Jcode.app/Contents/MacOS");
         fs::create_dir_all(&macos).unwrap();
         let cli = macos.join("jcode");

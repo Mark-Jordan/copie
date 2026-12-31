@@ -161,7 +161,7 @@ fn timestamp() -> String {
 #[cfg(target_os = "linux")]
 fn spawn_cpu_monitor() {
     std::thread::Builder::new()
-        .name("jcode-lag-monitor".into())
+        .name("copie-lag-monitor".into())
         .spawn(|| {
             let Some(ticks_per_second) = jcode_desktop_sys::clock_ticks_per_second() else {
                 return;
@@ -233,7 +233,7 @@ fn spawn_cpu_monitor() {
     // the main thread is stalled under memory pressure. No subprocesses or
     // retained sample history, and failure to start diagnostics is nonfatal.
     if let Err(error) = std::thread::Builder::new()
-        .name("jcode-memory-monitor".into())
+        .name("copie-memory-monitor".into())
         .spawn(|| {
             let mut memory = MemoryMonitor::default();
             if let Some(sample) = MemorySample::read() {
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn log_path_uses_the_platform_state_dir() {
         let path = log_path();
-        assert!(path.ends_with("jcode-desktop.log"));
+        assert!(path.ends_with("copie.log"));
         assert!(path.is_absolute(), "{}", path.display());
     }
 

@@ -132,13 +132,13 @@ fn credentials() -> Result<(String, String), String> {
 }
 
 /// Marker for a rejected key. The menu turns it into a "Sign in again" action.
-const SIGN_IN_EXPIRED: &str = "Your Jcode sign-in has expired.";
+const SIGN_IN_EXPIRED: &str = "Your copie sign-in has expired.";
 
 fn describe(error: AccountApiError) -> String {
     match error {
         AccountApiError::Unauthorized => SIGN_IN_EXPIRED.into(),
         AccountApiError::Offline(_) => {
-            crate::i18n::tr("Could not reach Jcode. Check your connection.").into()
+            crate::i18n::tr("Could not reach copie. Check your connection.").into()
         }
         AccountApiError::Http {
             code: Some(code), ..
@@ -641,7 +641,7 @@ impl Workspace {
                                 "Signed out on this computer. The key could not be revoked online.",
                             )
                             .into(),
-                            _ => crate::i18n::tr("Signed out of Jcode").into(),
+                            _ => crate::i18n::tr("Signed out of copie").into(),
                         };
                         sidebar_account::JcodeAccount::invalidate();
                         accounts::request_refresh();
@@ -667,13 +667,13 @@ impl Workspace {
             .map(|s| s.email.clone())
             .or(account.email.clone())
             .filter(|_| show_email)
-            .unwrap_or_else(|| crate::i18n::tr("Jcode account").into());
+            .unwrap_or_else(|| crate::i18n::tr("copie account").into());
         let plan = match snapshot {
             Some(snapshot) => snapshot.plan_label(),
             None => account
                 .plan
                 .map(|plan| crate::i18n::tr_fmt("{} plan", &[plan]))
-                .unwrap_or_else(|| crate::i18n::tr("Jcode account").into()),
+                .unwrap_or_else(|| crate::i18n::tr("copie account").into()),
         };
         let status = snapshot
             .map(|s| s.status.as_str())
