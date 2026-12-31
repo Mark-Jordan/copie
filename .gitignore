@@ -3,6 +3,9 @@
 /target-*/
 __pycache__/
 
+# Optional local output of `cargo vendor` (never committed).
+/vendor/
+
 # Local user configuration and secrets.
 # Only *.example.* templates are tracked; never commit the real files.
 /config.toml

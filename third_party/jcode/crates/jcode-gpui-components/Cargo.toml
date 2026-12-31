@@ -1,0 +1,12 @@
+[package]
+name = "jcode-gpui-components"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpui = { version = "0.2.2", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
