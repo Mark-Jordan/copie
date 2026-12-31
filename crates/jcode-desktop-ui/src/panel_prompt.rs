@@ -334,6 +334,26 @@ impl Panel {
         }
     }
 
+    /// Images and videos sent with the prompt at `index`. They sit directly
+    /// after it in the transcript, ahead of any tool or assistant output.
+    fn prompt_attachments(&self, index: usize) -> Vec<(String, String)> {
+        if !matches!(self.items.get(index), Some(Item::User(_))) {
+            return Vec::new();
+        }
+        self.items
+            .iter()
+            .skip(index + 1)
+            .take_while(|item| {
+                matches!(item, Item::Image(image)
+                    if image.source == jcode_sdk::RenderedImageSource::UserInput)
+            })
+            .filter_map(|item| match item {
+                Item::Image(image) => Some((image.media_type.clone(), image.data.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Copy the prompt's text to the clipboard.
     pub(crate) fn copy_prompt(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(text) = self.prompt_text(index) else {
@@ -349,8 +369,9 @@ impl Panel {
         let Some(text) = self.prompt_text(index) else {
             return;
         };
+        let images = self.prompt_attachments(index);
         self.pending_rewind = Some((index, self.user_prompt_ordinal(index)));
-        self.submit_or_queue(text, Vec::new(), false, cx);
+        self.submit_or_queue(text, images, false, cx);
     }
 
     /// Put this prompt back in the composer. Sending it later cuts the context
@@ -364,9 +385,10 @@ impl Panel {
         let Some(text) = self.prompt_text(index) else {
             return;
         };
+        let images = self.prompt_attachments(index);
         self.pending_rewind = Some((index, self.user_prompt_ordinal(index)));
         self.input
-            .update(cx, |input, cx| input.recall_prompt(&text, Vec::new(), cx));
+            .update(cx, |input, cx| input.recall_prompt(&text, images, cx));
         let focus = self.input.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
         cx.notify();
@@ -2055,5 +2077,87 @@ mod tests {
             row.right(),
             "pinned prompt right edge should align with the transcript column"
         );
+    }
+
+    #[gpui::test]
+    fn editing_a_prompt_recalls_its_images_and_videos(cx: &mut gpui::TestAppContext) {
+        let (panel, vcx) = cx.add_window_view(|_, cx| {
+            let mut panel = Panel::new(
+                "prompt-attachments".into(),
+                None,
+                None,
+                crate::harness::spawn_inert(),
+                cx,
+            );
+            panel.history_loaded = true;
+            *panel.items = vec![
+                Item::User("Review these attachments".into()),
+                Item::Image(TranscriptImage::new(
+                    "image/png".into(),
+                    "aGVsbG8=".into(),
+                    Some("shot.png".into()),
+                )),
+                Item::Image(TranscriptImage::new(
+                    "video/mp4".into(),
+                    "AAAA".into(),
+                    None,
+                )),
+                Item::Assistant("Done".into()),
+                Item::Image(TranscriptImage::from_rendered(jcode_sdk::RenderedImage {
+                    history_message_index: None,
+                    media_type: "image/png".into(),
+                    data: "dG9vbA==".into(),
+                    label: None,
+                    source: jcode_sdk::RenderedImageSource::ToolResult {
+                        tool_name: "call".into(),
+                    },
+                    anchor: None,
+                })),
+            ];
+            panel
+        });
+        panel.update_in(vcx, |panel, window, cx| panel.edit_prompt(0, window, cx));
+        panel.read_with(vcx, |panel, cx| {
+            let draft = panel.input.read(cx).snapshot();
+            assert_eq!(draft.content, "Review these attachments");
+            assert_eq!(draft.attachments.len(), 2);
+            assert_eq!(draft.attachments[0].media_type, "image/png");
+            assert_eq!(draft.attachments[0].encoded, "aGVsbG8=");
+            assert_eq!(draft.attachments[1].media_type, "video/mp4");
+            assert_eq!(draft.attachments[1].encoded, "AAAA");
+            assert_eq!(panel.pending_rewind, Some((0, 0)));
+        });
+    }
+
+    #[gpui::test]
+    fn resending_a_prompt_keeps_its_attachments(cx: &mut gpui::TestAppContext) {
+        let (bridge, commands) = crate::harness::spawn_recording();
+        let panel = cx.new(|cx| {
+            let mut panel = Panel::new("resend-attachments".into(), None, None, bridge, cx);
+            panel.history_loaded = true;
+            panel.status = "idle".into();
+            *panel.items = vec![
+                Item::User("Try again".into()),
+                Item::Image(TranscriptImage::new(
+                    "image/png".into(),
+                    "aGVsbG8=".into(),
+                    Some("shot.png".into()),
+                )),
+            ];
+            panel
+        });
+        panel.update(cx, |panel, cx| panel.resend_prompt(0, cx));
+        loop {
+            match commands.try_recv().expect("resend sends a command") {
+                Command::Send {
+                    content, images, ..
+                } => {
+                    assert_eq!(content, "Try again");
+                    assert_eq!(images, vec![("image/png".into(), "aGVsbG8=".into())]);
+                    break;
+                }
+                _ => continue,
+            }
+        }
     }
 }
