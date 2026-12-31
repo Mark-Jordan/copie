@@ -181,7 +181,7 @@ def main():
             assert preference()["default_remote_host"] == "workstation"
             click_word(words, "Machines", sidebar=True)
             words = capture("ready-to-type")
-            windows = command("xdotool", "search", "--onlyvisible", "--class", "^jcode-desktop$").splitlines()
+            windows = command("xdotool", "search", "--onlyvisible", "--class", "^copie$").splitlines()
             command("xdotool", "windowactivate", "--sync", windows[-1])
             time.sleep(0.3)
             # Opening the Machines panel must focus its real host input, just

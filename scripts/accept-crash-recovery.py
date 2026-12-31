@@ -92,7 +92,7 @@ def main():
     # Cargo may replace the executable or remove deps/*.so during this run.
     # Reuse one immutable artifact pair across all process restarts and reloads.
     source_binary, source_plugin = binary, plugin
-    binary = root / "jcode-desktop"
+    binary = root / "copie"
     subprocess.run(["cp", "--reflink=auto", "--preserve=mode", "--",
                     str(source_binary), str(binary)], check=True, timeout=60)
     if plugin is not None:
@@ -177,7 +177,7 @@ def main():
         wait(label + " settled render", lambda: (s := navigation(state_path)) is not None
              and len(panels(s)) == expected_count and not s["camera_motion"] and s)
         subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--class",
-                        "^jcode-desktop$", "windowactivate", "--sync"], env=env,
+                        "^copie$", "windowactivate", "--sync"], env=env,
                        check=True, timeout=15)
         return app
 

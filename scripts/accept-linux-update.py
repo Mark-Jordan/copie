@@ -168,7 +168,7 @@ def main():
             if app.poll() is not None or time.monotonic() >= deadline:
                 raise AssertionError("Desktop did not render")
             time.sleep(.1)
-        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync"])
+        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync"])
 
         # No input at all: the update must arrive by itself. When it is ready
         # the workspace's version pill offers a "Restart" action.
@@ -191,7 +191,7 @@ def main():
 
         # Click the pill's Restart action, which runs the same install as the
         # update chip. The pill is the top-left status pill of the workspace.
-        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync"])
+        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync"])
         click_text("Restart")
 
         deadline = time.monotonic() + 120
@@ -205,7 +205,7 @@ def main():
             raise AssertionError(f"Restart did not replace the desktop. Before {old_pids}, now {desktop_pids()}")
         evidence["new_processes"] = fresh
         time.sleep(8)
-        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync"],
+        run(["xdotool", "search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync"],
             timeout=60)
         text = screen_text("2-restarted")
         for pid, exe in fresh:

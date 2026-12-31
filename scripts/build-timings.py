@@ -48,7 +48,7 @@ def git(*args: str) -> str:
 
 def cargo_cmd(release: bool) -> list[str]:
     # Mirrors rebuild_ui() in src/main.rs.
-    cmd = [os.environ.get("CARGO", "cargo"), "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"]
+    cmd = [os.environ.get("CARGO", "cargo"), "build", "-p", "copie", "-p", "copie-desktop-ui"]
     if release:
         cmd.append("--release")
     return cmd

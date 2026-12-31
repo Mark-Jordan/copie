@@ -329,7 +329,7 @@ def main():
         # Current real first launch shows a beta overlay and release notes.
         # Dismiss them as a user would, only on this run's private X server.
         subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--class",
-                        "^jcode-desktop$", "windowactivate", "--sync"],
+                        "^copie$", "windowactivate", "--sync"],
                        env=env, check=True, timeout=10)
         for _ in range(3):
             subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"],

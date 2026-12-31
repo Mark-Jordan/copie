@@ -103,7 +103,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
         raise ValueError("invalid private display dimensions")
     binary = Path(binary or REPO / "target/debug/copie").resolve()
     if not no_build:
-        command = ["cargo", "build", "-p", "jcode-desktop"]
+        command = ["cargo", "build", "-p", "copie"]
         if binary.parent.name == "release":
             command.append("--release")
         subprocess.run(command, cwd=REPO, check=True)

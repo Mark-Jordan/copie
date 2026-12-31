@@ -186,7 +186,7 @@ def main():
         state_path = root / 'state'
         wait(lambda: any(p.get('session', '').startswith('session_') for p in panels(navigation(state_path))))
         subprocess.run(['xdotool', 'search', '--sync', '--onlyvisible', '--class',
-                        '^jcode-desktop$', 'windowactivate', '--sync'],
+                        '^copie$', 'windowactivate', '--sync'],
                        env=env, check=True, timeout=10)
         # Exercise the real first-launch controls, rather than leaving a beta
         # overlay or release-notes panel in front of the editor being measured.

@@ -146,7 +146,7 @@ def main():
     try:
         print("JCODE_CHECKPOINT " + json.dumps({"message": "Building paired Desktop host/UI with real Cargo"}), flush=True)
         with (root / "paired-build.log").open("w") as build_log:
-            subprocess.run(["/usr/bin/cargo", "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"],
+            subprocess.run(["/usr/bin/cargo", "build", "-p", "copie", "-p", "copie-desktop-ui"],
                            cwd=repo, env=env, stdout=build_log, stderr=build_log, check=True, timeout=900)
         report["checks"]["paired_build"] = True
         binary = repo / "target/debug/copie"

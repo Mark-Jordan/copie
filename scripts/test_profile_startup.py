@@ -72,7 +72,7 @@ class StartupProfileTests(unittest.TestCase):
     def test_main_snapshots_binary_away_from_packaged_companion(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            binary = root / 'jcode-desktop'
+            binary = root / 'copie'
             binary.write_bytes(b'host binary')
             companion = root / 'jcode'
             companion.write_bytes(b'companion binary')

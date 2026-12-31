@@ -165,16 +165,12 @@ impl Theme {
         }
     }
 
-    /// Fill for a text input. A translucent palette already paints the single
-    /// glass layer for the whole window; painting `INPUT_BG` on top would add
-    /// a second layer and Windows accumulates destination alpha, so the field
-    /// would turn into an opaque dark block against the glass around it.
+    /// Fill for a text input. Inputs sit over transcript rows that keep
+    /// scrolling behind the floating composer, so the fill must stay opaque:
+    /// a translucent or clear field lets the rows show through its background.
+    /// The surrounding glass pane still supplies the single translucent layer.
     pub fn input_background(&self) -> Rgba {
-        if self.is_translucent() {
-            gpui::transparent_black().into()
-        } else {
-            self.INPUT_BG
-        }
+        Self::opaque(self.INPUT_BG)
     }
 
     pub fn global() -> &'static Self {
@@ -1611,6 +1607,18 @@ mod tests {
         let surface = over(glass_dimmed.BG, rgb_c(0xffffff));
         assert!(contrast(glass_dimmed.TEXT, surface) >= 4.5);
         assert!(contrast(glass_dimmed.TEXT_DIM, surface) >= 4.5);
+    }
+
+    #[test]
+    fn input_fields_stay_opaque_over_scrolling_content() {
+        for (preset, raw) in ThemePreset::ALL.into_iter().zip(raw_themes()) {
+            for opacity in [0.5, 1.0] {
+                let theme = Theme::configured(raw.clone(), opacity);
+                let fill = theme.input_background();
+                assert_eq!(fill.a, 1.0, "{} at {opacity}", preset.id());
+                assert_eq!(fill, Theme::opaque(theme.INPUT_BG));
+            }
+        }
     }
 
     #[test]

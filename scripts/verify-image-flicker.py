@@ -31,7 +31,7 @@ def main():
         (output / "results.json").write_text(json.dumps(results, indent=2))
         return completed.returncode == 0
 
-    if not run("build-app", ["cargo", "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"]):
+    if not run("build-app", ["cargo", "build", "-p", "copie", "-p", "copie-desktop-ui"]):
         raise SystemExit(1)
     if not run("build-tests", ["cargo", "test", "-p", "copie-desktop-ui", "--lib",
                                "--no-run", "--message-format=json"]):

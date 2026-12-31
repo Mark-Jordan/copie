@@ -205,7 +205,7 @@ def main():
                 process = spawn(name, [str(binary), "--no-hot-reload", *mode], child_env)
                 suffix = "-single-panel" if name == "single" else (
                     "-no-sidebar" if name == "no-sidebar" else "")
-                path = root / "runtime" / ("jcode-desktop" + suffix + ".sock")
+                path = root / "runtime" / ("copie" + suffix + ".sock")
                 wait_for(lambda: socket_ready(path), name + " socket", processes)
                 ids = wait_for(lambda: windows(process.pid), name + " native window", processes)
                 assert len(ids) == 1, (name, ids)

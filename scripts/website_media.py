@@ -72,7 +72,7 @@ def main():
     args = parser.parse_args()
     if not shutil.which("magick"):
         parser.error("requires ImageMagick 7 (magick) for WebP output")
-    subprocess.run(["cargo", "build", "-p", "jcode-desktop"], cwd=REPO, check=True)
+    subprocess.run(["cargo", "build", "-p", "copie"], cwd=REPO, check=True)
     args.out.mkdir(parents=True, exist_ok=True)
     wanted = lambda name: not args.only or name in args.only
     with tempfile.TemporaryDirectory(prefix="website-media-") as scratch:

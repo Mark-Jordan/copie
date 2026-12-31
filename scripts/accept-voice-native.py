@@ -90,7 +90,7 @@ def main():
     root.mkdir(parents=True, mode=0o700, exist_ok=False)
     for name in ("home", "runtime", "config", "cache", "data", "jcode", "logs", "empty-bin", "bin"):
         (root / name).mkdir(mode=0o700)
-    native_binary = root / "bin/jcode-desktop"
+    native_binary = root / "bin/copie"
     shutil.copyfile(binary, native_binary)
     native_binary.chmod(0o700)
     key_copy = root / "jcode/config/jcode/nari.env"
@@ -173,7 +173,7 @@ def main():
                 # Known intermittent X11 startup leaves the window unmapped.
                 # Repair only this private display, and disclose the intervention.
                 if not map_requested and time.monotonic() - render_started > 5:
-                    windows = run("xdotool", "search", "--class", "jcode-desktop", check=False).stdout.split()
+                    windows = run("xdotool", "search", "--class", "copie", check=False).stdout.split()
                     if len(windows) == 1:
                         properties = run("xprop", "-id", windows[0], "WM_STATE", "_NET_WM_STATE").stdout
                         (root / "pre-map-properties.txt").write_text(properties)
@@ -185,7 +185,7 @@ def main():
 
             wait_for(rendered, 60, "normal native host did not render")
             time.sleep(1)
-            windows = run("xdotool", "search", "--onlyvisible", "--class", "jcode-desktop").stdout.split()
+            windows = run("xdotool", "search", "--onlyvisible", "--class", "copie").stdout.split()
             if len(windows) != 1:
                 raise AssertionError("expected one private native window")
             run("xdotool", "windowactivate", "--sync", windows[0])

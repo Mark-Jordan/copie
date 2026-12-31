@@ -239,7 +239,7 @@ def main():
             # Activation must identify the window, including after hot reload.
             # This queries only our private X11 display, not the compositor.
             identified = subprocess.check_output(
-                ['xdotool', 'search', '--onlyvisible', '--class', '^jcode-desktop$'],
+                ['xdotool', 'search', '--onlyvisible', '--class', '^copie$'],
                 env=env, text=True, timeout=10).splitlines()
             assert len(identified) == 1, identified
             # Every position, both edges and reversals. One chord means one hop.

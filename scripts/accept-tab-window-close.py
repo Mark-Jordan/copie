@@ -53,7 +53,7 @@ def main():
     wm_config.write_text('<openbox_config xmlns="http://openbox.org/3.4/rc">'
                          '<applications><application class="*"><maximized>yes</maximized>'
                          '</application></applications></openbox_config>')
-    binary = root / 'jcode-desktop'
+    binary = root / 'copie'
     shutil.copy2(args.binary.resolve(), binary)
     processes, logs = [], []
     state_path = root / 'state'

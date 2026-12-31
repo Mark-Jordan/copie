@@ -92,7 +92,7 @@ def main():
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
     for name in ("home", "runtime", "config", "cache", "data", "jcode", "tmp"):
         (root / name).mkdir(mode=0o700)
-    binary, plugin = root / "jcode-desktop", root / "prebuilt-ui.so"
+    binary, plugin = root / "copie", root / "prebuilt-ui.so"
     for source, dest in [(source_binary, binary)] + ([(source_plugin, plugin)] if args.hot_reload else []):
         subprocess.run(["cp", "--reflink=auto", "--preserve=mode", "--", str(source), str(dest)], check=True, timeout=60)
     env = isolated_env(root)
@@ -203,7 +203,7 @@ def main():
         state_path.unlink(missing_ok=True)
         app = launch(label, [str(binary)] + (["--hot-reload", str(plugin)] if args.hot_reload else ["--no-hot-reload"]))
         wait(label + " initial frame", lambda: navigation(state_path))
-        ui.native("search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync")
+        ui.native("search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync")
         # Every fresh process starts with the beta notice owning keyboard focus.
         # Dismiss it through native input before asserting changelog focus.
         key("Escape")

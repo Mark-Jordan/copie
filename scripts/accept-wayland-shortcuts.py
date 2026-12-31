@@ -337,7 +337,7 @@ print(json.dumps(result))
             stable_after_release('super-enter-key-release-stops')
             queries = [json.loads(line) for line in (root / 'focus-queries.jsonl').read_text().splitlines()]
             assert len(queries) >= 9, queries
-            assert all(q and q['app_id'] == 'jcode-desktop' for q in queries), queries
+            assert all(q and q['app_id'] == 'copie' for q in queries), queries
             print('PASS: held direct/global navigation, Super+Q, and Super+Enter repeat and stop on release; empty workspace reopens', flush=True)
             return
         for count in [2, 3]:
@@ -409,7 +409,7 @@ print(json.dumps(result))
         (root / 'empty-reopen-creation.json').write_text(json.dumps(record, indent=2) + '\n')
         queries = [json.loads(line) for line in (root / 'focus-queries.jsonl').read_text().splitlines()]
         assert len(queries) == (19 if baseline else 15) + len(launch_commands) + close_count + 1, queries
-        assert all(q['app_id'] == 'jcode-desktop' for q in queries), queries
+        assert all(q['app_id'] == 'copie' for q in queries), queries
         assert not any(message in diagnostics.read_text() for message in ['UI rebuild failed', 'UI reload failed'])
         print('PASS: real global Super keys, real wtype forwarding, native Wayland focus, reload and configured creation', flush=True)
     finally:

@@ -38,7 +38,7 @@ class FocusShortcutHelperTests(unittest.TestCase):
     def test_desktop_receives_both_navigation_aliases(self):
         for action, key in [('previous', 'Page_Up'), ('next', 'Page_Down')]:
             with self.subTest(action=action):
-                self.assertEqual(self.route({'app_id': 'jcode-desktop'}, action),
+                self.assertEqual(self.route({'app_id': 'copie'}, action),
                                  ['-M', 'ctrl', '-k', key, '-m', 'ctrl'])
 
     def test_all_existing_firefox_actions_are_preserved(self):
@@ -57,11 +57,11 @@ class FocusShortcutHelperTests(unittest.TestCase):
                     self.assertEqual(self.route(window, action), [])
 
     def test_desktop_new_uses_pinned_directory_shortcut(self):
-        self.assertEqual(self.route({'app_id': 'jcode-desktop'}, 'new'),
+        self.assertEqual(self.route({'app_id': 'copie'}, 'new'),
                          ['-M', 'ctrl', '-M', 'alt', '-k', 'Return', '-m', 'alt', '-m', 'ctrl'])
 
     def test_desktop_close_uses_panel_alias_not_prompt_delete_word(self):
-        self.assertEqual(self.route({'app_id': 'jcode-desktop'}, 'close'),
+        self.assertEqual(self.route({'app_id': 'copie'}, 'close'),
                          ['-M', 'ctrl', '-M', 'shift', '-k', 'w', '-m', 'shift', '-m', 'ctrl'])
 
     def test_invalid_action_fails_before_query_or_input(self):

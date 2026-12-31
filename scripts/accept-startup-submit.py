@@ -147,7 +147,7 @@ def main():
         time.sleep(.5)
         spawn("desktop", [str(desktop), "--no-hot-reload"])
         wait("real pending startup mounted", lambda: any(p["session"] == "startup://draft" for p in panels()))
-        native("search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync")
+        native("search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync")
         native("key", "--clearmodifiers", "Escape")
         time.sleep(.3)
         if any(p["session"] == "desktop://changelog" for p in panels()):

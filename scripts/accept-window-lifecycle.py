@@ -75,7 +75,7 @@ def main():
                          '<keyboard><keybind key="A-F4"><action name="Close"/></keybind></keyboard>'
                          '<applications><application class="*"><maximized>yes</maximized>'
                          '</application></applications></openbox_config>')
-    binary = root / 'jcode-desktop'
+    binary = root / 'copie'
     shutil.copy2(args.binary.resolve(), binary)
     command = [str(binary), '--no-hot-reload']
     if args.hot_reload:

@@ -424,7 +424,7 @@ def integration_checks(name, binary, hwnd, app, env, root, out_dir):
     text = log.read_text(errors="ignore") if log.exists() else ""
     (out_dir / f"{name}-desktop.log").write_text(text)
     check("diagnostics log exists", log.exists(), str(log))
-    check("diagnostics log records startup", "jcode-desktop started" in text, f"{len(text)} bytes")
+    check("diagnostics log records startup", "copie started" in text, f"{len(text)} bytes")
     check("RUST_LOG=debug reaches the log", " DEBUG " in text or " INFO " in text,
           "no log records" if " DEBUG " not in text else "")
 

@@ -128,7 +128,7 @@ class WindowWatch:
         try:
             while not self.stop.is_set():
                 result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--limit', '1',
-                                         '--class', '^jcode-desktop$'], env=self.env,
+                                         '--class', '^copie$'], env=self.env,
                                         capture_output=True, text=True, timeout=5)
                 seen_at = time.perf_counter()
                 if result.returncode == 0:

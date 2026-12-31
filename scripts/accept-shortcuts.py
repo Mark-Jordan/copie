@@ -101,9 +101,9 @@ exec "{jcode}" "$@"
 import json, subprocess, sys
 assert sys.argv[1:] == ['msg', '-j', 'focused-window']
 active = subprocess.check_output(['xdotool', 'getactivewindow'], text=True).strip()
-desktop = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--class', '^jcode-desktop$'], text=True).splitlines()
+desktop = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--class', '^copie$'], text=True).splitlines()
 assert active in desktop, (active, desktop)
-print(json.dumps({'app_id': 'jcode-desktop'}))
+print(json.dumps({'app_id': 'copie'}))
 ''',
             'wtype': '''#!/usr/bin/python3
 import subprocess, sys

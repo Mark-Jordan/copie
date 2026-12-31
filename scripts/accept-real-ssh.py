@@ -152,7 +152,7 @@ def main():
             return focused().get("session") in ids() and navigation().get("keyboard_panel") == focused().get("slot")
 
         def activate(initial=False):
-            command("xdotool", "search", "--sync", "--onlyvisible", "--class", "^jcode-desktop$", "windowactivate", "--sync")
+            command("xdotool", "search", "--sync", "--onlyvisible", "--class", "^copie$", "windowactivate", "--sync")
             time.sleep(.5)
             if not initial:
                 return
@@ -305,7 +305,7 @@ def main():
             Path(env["JCODE_DESKTOP_STATE"]).unlink(missing_ok=True)
             app = launch("desktop-restored", [str(desktop), "--no-hot-reload"], env)
             wait("remote identities restored", lambda: set(ids()) == set(remote_ids))
-            diagnostic = Path(env["XDG_STATE_HOME"]) / "jcode-desktop/copie.log"
+            diagnostic = Path(env["XDG_STATE_HOME"]) / "copie/copie.log"
             wait("SSH reattachment after process restart", lambda: diagnostic.exists() and all(diagnostic.read_text().count(f"session {sid} connected") >= 2 for sid in remote_ids))
             activate()
             assert preference() == "jcode-test"
@@ -402,7 +402,7 @@ def main():
             for log in logs:
                 log.close()
             for name, environment in envs.items():
-                diagnostic = Path(environment["XDG_STATE_HOME"]) / "jcode-desktop/copie.log"
+                diagnostic = Path(environment["XDG_STATE_HOME"]) / "copie/copie.log"
                 if diagnostic.exists():
                     (output/f"{name}-desktop-diagnostics.log").write_text(diagnostic.read_text())
             state = Path(env["JCODE_DESKTOP_STATE"])
