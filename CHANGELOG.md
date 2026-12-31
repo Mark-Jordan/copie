@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Images returned by pi tools, such as a screenshot or reading an image file, now appear inline in the conversation right after their tool row while the turn is still running, instead of staying hidden until the session is reopened and then collecting at the end of the transcript.
+
 - The composer input background is opaque again in glass themes and at any background-opacity setting, so transcript rows scrolling behind the floating composer can no longer show through the input field.
 
 - Image annotations now draw the numbered colored boxes onto a lossless PNG copy of the sent image and include a one-line legend explaining that the borders are user-added marks with percentages measured from the top-left corner, so the model sees the marked region directly instead of reconstructing it from text coordinates alone.
