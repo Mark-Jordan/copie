@@ -73,7 +73,7 @@ def plugin_mappings(text):
 
 def host_diagnostics(root):
     """Host redirects stderr here after diagnostics::install, not app.log."""
-    path = root / "logs/jcode-desktop/jcode-desktop.log"
+    path = root / "logs/copie/copie.log"
     try:
         return path.read_text()
     except FileNotFoundError:
@@ -241,7 +241,7 @@ def run_mode(mode, pair, root, args):
                 elif generation:
                     before = set(mappings())
                     count = activation_count()
-                    socket_path = root / "runtime/jcode-desktop.sock"
+                    socket_path = root / "runtime/copie.sock"
                     with socket.socket(socket.AF_UNIX) as control:
                         control.settimeout(5)
                         control.connect(str(socket_path))
@@ -337,7 +337,7 @@ def main(argv=None):
     if output.exists():
         parser.error(f"refusing to overwrite artifacts: {output}")
     # Linux sockaddr_un has a 108-byte path limit. Check before spawning.
-    if len(os.fsencode(output / "plugin/runtime/jcode-desktop.sock")) >= 108:
+    if len(os.fsencode(output / "plugin/runtime/copie.sock")) >= 108:
         parser.error("output path too long for private Unix socket")
     output.mkdir(parents=True, mode=0o700)
     report = {"passed": False, "scope": "private offline prebuilt release pair", "modes": []}

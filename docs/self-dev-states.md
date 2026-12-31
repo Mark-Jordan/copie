@@ -9,7 +9,7 @@ renderers, not HTML mockups or copied error cards.
 
 Run Desktop in self-development mode (`--hot-reload`, the debug-checkout default,
 or `JCODE_DESKTOP_UI`). After changing UI code, use **Ctrl+R** to rebuild and reload.
-The equivalent noninteractive request is `target/debug/jcode-desktop --reload-ui`.
+The equivalent noninteractive request is `target/debug/copie --reload-ui`.
 
 ```sh
 python3 scripts/preview-state.py --list
@@ -51,8 +51,8 @@ The control endpoint is Unix-only and disabled in normal packaged runs. Explicit
 `JCODE_DESKTOP_SELF_DEV=1` enables it for isolated acceptance harnesses. Screenshot
 runs do not inherit the development default. `--no-hot-reload` disables implicit
 self-dev mode. The endpoint uses a private user-owned directory and a mode-0600
-Unix socket under `$XDG_RUNTIME_DIR/jcode-desktop-preview/`,
-with a private `jcode-desktop-preview-UID` directory in the system temporary
+Unix socket under `$XDG_RUNTIME_DIR/copie-desktop-preview/`,
+with a private `copie-desktop-preview-UID` directory in the system temporary
 directory when XDG runtime is absent (for example, on macOS). Requests are bounded,
 time-limited, newline-delimited JSON:
 

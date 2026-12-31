@@ -19,7 +19,7 @@ class PanelSpawnProfileTests(unittest.TestCase):
             line = 'jcode desktop spawn: ' + json.dumps(record) + '\n'
             (root / 'desktop.log').write_text(line)
             self.assertEqual(profile.spawn_timings(root), [record])
-            redirected = root / 'logs/jcode-desktop/jcode-desktop.log'
+            redirected = root / 'logs/copie/copie.log'
             redirected.parent.mkdir(parents=True)
             redirected.write_text('unrelated log\n' + line)
             (root / 'desktop.log').write_text('')

@@ -75,7 +75,7 @@ was not described further.
 
 The exact same acceptance script was also run against the retained original
 executable (`/proc/69554/exe`, launched before these fixes) and the rebuilt
-`target/debug/jcode-desktop`. Both used `--linked-ui --reloads 0`, separate
+`target/debug/copie`. Both used `--linked-ui --reloads 0`, separate
 private displays, and newly created real sessions, so neither could silently
 load a newer plugin.
 

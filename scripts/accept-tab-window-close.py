@@ -23,7 +23,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=repo / 'target/debug/jcode-desktop')
+    parser.add_argument('--binary', type=Path, default=repo / 'target/debug/copie')
     args = parser.parse_args()
     for tool in ('Xvfb', 'openbox', 'xdotool', 'xprop', 'import'):
         if not shutil.which(tool, path='/usr/bin:/bin'):
@@ -32,7 +32,7 @@ def main():
     if not drivers or not args.binary.is_file():
         parser.error('requires Mesa lavapipe and a freshly built host')
     root = args.output.resolve()
-    if len(os.fsencode(root / 'runtime/jcode-desktop.sock')) >= 104:
+    if len(os.fsencode(root / 'runtime/copie.sock')) >= 104:
         parser.error('output path is too long for a private Unix socket')
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
     for name in ('home', 'runtime', 'config', 'cache', 'data', 'jcode', 'tmp', 'logs'):

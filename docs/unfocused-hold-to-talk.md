@@ -85,7 +85,7 @@ The full end-to-end check runs the production path, with no fixture:
 
 ```sh
 python3 scripts/accept-global-voice-e2e.py target/voice-e2e \
-  --binary target/debug/jcode-desktop \
+  --binary target/debug/copie \
   --sway-prefix target/headless-sway-tools --speech phrase.wav
 ```
 
@@ -108,7 +108,7 @@ cargo build -p jcode-desktop -p copie-desktop-ui
 python3 -m unittest discover -s scripts -p test_accept_global_voice_overlay.py
 python3 scripts/screenshot.py target/global-voice-ui-review.png --preview-state voice-listening
 python3 scripts/accept-global-voice-overlay.py target/global-voice-wayland \
-  --binary target/debug/jcode-desktop \
+  --binary target/debug/copie \
   --sway-prefix target/headless-sway-tools
 ```
 

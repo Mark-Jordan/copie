@@ -65,11 +65,11 @@ jobs:
           if ('${{ inputs.profile }}' -eq 'release') {
             cargo build --manifest-path jcode-desktop/Cargo.toml --release --bin jcode-desktop
             if ($LASTEXITCODE) { throw 'Desktop build failed' }
-            Copy-Item jcode-desktop/target/release/jcode-desktop.exe jcode-desktop/target/jcode-desktop-under-test.exe
+            Copy-Item jcode-desktop/target/release/copie.exe jcode-desktop/target/jcode-desktop-under-test.exe
           } else {
             cargo build --manifest-path jcode-desktop/Cargo.toml --bin jcode-desktop
             if ($LASTEXITCODE) { throw 'Desktop build failed' }
-            Copy-Item jcode-desktop/target/debug/jcode-desktop.exe jcode-desktop/target/jcode-desktop-under-test.exe
+            Copy-Item jcode-desktop/target/debug/copie.exe jcode-desktop/target/jcode-desktop-under-test.exe
           }
       - name: Capture screenshots
         shell: pwsh

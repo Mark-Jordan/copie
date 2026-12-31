@@ -444,7 +444,7 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for persistent artifacts")
-    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parents[1] / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parents[1] / "target/debug/copie")
     parser.add_argument("--no-kitty", action="store_true", help="explicitly skip image acceptance for the old engine")
     parser.add_argument("--theme", choices=("warm-neutral", "neutral-light"), default="warm-neutral")
     parser.add_argument("--require-debug-state", action="store_true",

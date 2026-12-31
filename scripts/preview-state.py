@@ -44,8 +44,8 @@ def main():
     if args.list and (args.state or args.reset) or not args.list and not args.state:
         parser.error("use --list, STATE, or --reset STATE")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    directory = (Path(runtime) / "jcode-desktop-preview" if runtime
-                 else Path(tempfile.gettempdir()) / f"jcode-desktop-preview-{os.geteuid()}")
+    directory = (Path(runtime) / "copie-desktop-preview" if runtime
+                 else Path(tempfile.gettempdir()) / f"copie-desktop-preview-{os.geteuid()}")
     meta = directory.lstat()
     if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
         raise RuntimeError("preview directory must be owned by this user with mode 0700")

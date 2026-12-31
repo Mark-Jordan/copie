@@ -70,7 +70,7 @@ cargo test -p copie-desktop-ui --lib updates::
 cargo test -p copie-desktop-ui --lib update_command_submits -- --test-threads=1
 cargo test -p copie-desktop-ui --lib the_update_chip -- --test-threads=1
 JCODE_DESKTOP_VERSION=0.1.0-beta.24 cargo build --release -p jcode-desktop -p copie-desktop-ui
-python3 scripts/screenshot.py target/ui-review.png --binary target/release/jcode-desktop --no-build
+python3 scripts/screenshot.py target/ui-review.png --binary target/release/copie --no-build
 python3 scripts/accept-linux-update.py target/linux-update-current
 python3 scripts/accept-linux-update.py target/linux-update-download --version 0.1.0-beta.23 --expect-version 0.1.0-beta.24
 ```

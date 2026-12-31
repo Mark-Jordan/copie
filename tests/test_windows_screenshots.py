@@ -49,7 +49,7 @@ class WindowsIntegrationChecksTests(unittest.TestCase):
             struct.pack_into('<I', pe, 0x3C, 128)
             struct.pack_into('<H', pe, 128 + 24 + 68, 2)
             binary.write_bytes(pe)
-            log = root / 'localappdata' / 'Jcode Desktop' / 'jcode-desktop.log'
+            log = root / 'localappdata' / 'Jcode Desktop' / 'copie.log'
             log.parent.mkdir(parents=True)
             log.write_text('jcode-desktop started\n[unix 0] DEBUG fixture ready\n')
             app = SimpleNamespace(pid=pid, poll=lambda: None)

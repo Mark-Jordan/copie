@@ -27,7 +27,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=repo / 'target/debug/jcode-desktop')
+    parser.add_argument('--binary', type=Path, default=repo / 'target/debug/copie')
     parser.add_argument('--hot-reload', action='store_true',
                         help='also send R with CARGO=/usr/bin/true and a matching prebuilt UI')
     parser.add_argument('--plugin', type=Path, default=repo / 'target/debug/libcopie_desktop_ui.so')
@@ -50,7 +50,7 @@ def main():
     if args.hot_reload and not args.plugin.is_file():
         parser.error('build a matching UI library first, then supply --plugin')
     root = args.output.resolve()
-    instance = root / 'runtime/jcode-desktop.sock'
+    instance = root / 'runtime/copie.sock'
     if len(os.fsencode(instance)) >= 104:
         parser.error('output path is too long for a private Unix socket')
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -85,7 +85,7 @@ def main():
         command = [str(binary), '--hot-reload', str(plugin)]
     processes, logs, evidence = [], [], []
     state_path = root / 'state'
-    host_log = root / 'logs/jcode-desktop/jcode-desktop.log'
+    host_log = root / 'logs/copie/copie.log'
     recovery = host_log.parent / 'crash-recovery.json'
     report = {'status': 'running', 'scope': 'Linux shared real host close/reopen paths only',
               'macos_native_event_proof': False, 'hot_reload': args.hot_reload,

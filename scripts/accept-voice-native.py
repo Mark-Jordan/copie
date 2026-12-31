@@ -53,7 +53,7 @@ def native_env(root, display, driver):
 
 
 def draft_snapshot(root):
-    path = root / "logs/jcode-desktop/crash-recovery.json"
+    path = root / "logs/copie/crash-recovery.json"
     try:
         snapshot = json.loads(path.read_text())["snapshot"]
         panels = [slot["panel"] for slot in snapshot["slots"]]
@@ -242,7 +242,7 @@ def main():
                     key_copy.chmod(0o600)
                     secret.write(key_bytes)
                 del key_bytes
-                socket_inode = (root / "runtime/jcode-desktop.sock").stat().st_ino
+                socket_inode = (root / "runtime/copie.sock").stat().st_ino
                 run(*jail, str(native_binary), "--toggle-voice", env=app_env)
                 wait_for(lambda: "streaming to nari" in image_text("recording"),
                          15, "real native recording state did not appear")
@@ -293,7 +293,7 @@ def main():
                     raise AssertionError("final transcript is not visibly rendered")
                 if pump.failure or pump.bytes_drained / BYTES_PER_SECOND > 8:
                     raise AssertionError("virtual capture failed or exceeded bounded audio")
-                if (root / "runtime/jcode-desktop.sock").stat().st_ino != socket_inode:
+                if (root / "runtime/copie.sock").stat().st_ino != socket_inode:
                     raise AssertionError("voice request replaced the native host")
                 if list((root / "runtime").glob("absent-*.sock")):
                     raise AssertionError("unexpected daemon/API socket")

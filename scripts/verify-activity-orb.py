@@ -126,7 +126,7 @@ def capture_case(binary, root, *, theme, reduced=False, transcript="streaming"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/jcode-desktop"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/copie"))
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     root = args.output.resolve()

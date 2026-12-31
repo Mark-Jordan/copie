@@ -113,7 +113,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for retained evidence")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop",
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie",
                         help="already-built Desktop host with current linked UI")
     args = parser.parse_args()
     for tool in ("Xvfb", "openbox", "xdotool", "import"):
@@ -141,7 +141,7 @@ def main():
                    JCODE_DESKTOP_CONFIG=str(root / "desktop.toml"))
         for name in ("home", "runtime", "config", "cache", "data", "logs", "jcode"):
             (root / name).mkdir(mode=0o700)
-        if len(str(root / "runtime/jcode-desktop-single-panel-99999999.sock").encode()) >= 104:
+        if len(str(root / "runtime/copie-single-panel-99999999.sock").encode()) >= 104:
             parser.error("checkout path is too long for private Unix sockets")
         (root / "desktop.toml").write_text('[appearance]\nlayout_mode = "folder_tabs"\ntheme = "warm-neutral"\n')
         (root / "openbox.xml").write_text('''<openbox_config xmlns="http://openbox.org/3.4/rc">

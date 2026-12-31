@@ -74,7 +74,7 @@ def run_case(root, fixture, binary, plugin, reloads):
     wm_config.write_text('''<openbox_config xmlns="http://openbox.org/3.4/rc">
 <applications><application class="*"><decor>no</decor>
 <maximized>yes</maximized></application></applications></openbox_config>''')
-    diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+    diagnostics = root / "logs/copie/copie.log"
     state = root / "state"
     # Distinct from all fixtures. Avoid random hexadecimal suffixes because
     # OCR legitimately confuses 0/O and 1/l, obscuring the reload assertion.
@@ -242,7 +242,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?", help="new artifact directory")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--reloads", type=int, choices=range(1, 6), default=2,
                         help="Ctrl+R activations after the first cdylib activation")
@@ -262,7 +262,7 @@ def main():
     binary, plugin = args.binary.resolve(strict=True), args.plugin.resolve(strict=True)
     root = args.output.resolve()
     # The host creates an AF_UNIX instance socket beneath XDG_RUNTIME_DIR.
-    if len(os.fsencode(root / "tool-streaming/runtime/jcode-desktop.sock")) >= 108:
+    if len(os.fsencode(root / "tool-streaming/runtime/copie.sock")) >= 108:
         parser.error("artifact path is too long for Unix sockets, use a short target/ path")
     root.mkdir(parents=True, exist_ok=False)
     fixtures = ("streaming", "tool-streaming") if args.fixture == "both" else (args.fixture,)

@@ -26,7 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--desktop", type=Path, default=Path("target/release/jcode-desktop"))
+    parser.add_argument("--desktop", type=Path, default=Path("target/release/copie"))
     parser.add_argument("--expect-silent-startup", action="store_true",
                         help="negative control: Enter retains editor text with no queue or session")
     args = parser.parse_args()

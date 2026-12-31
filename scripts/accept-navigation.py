@@ -131,7 +131,7 @@ def main():
     (root / 'desktop.toml').write_text('[workspace]\ncoaching_hints = false\n')
     processes, logs = [], []
     state_path = root / 'state'
-    diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+    diagnostics = root / 'logs/copie/copie.log'
 
     def launch(name, command, **kwargs):
         log = (root / (name + '.log')).open('w')
@@ -206,7 +206,7 @@ def main():
         wm = root / 'openbox.xml'
         wm.write_text('<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application class="*"><decor>no</decor><maximized>yes</maximized></application></applications></openbox_config>')
         launch('wm', ['openbox', '--sm-disable', '--config-file', str(wm)])
-        app = launch('app', [str(args.binary.absolute() if args.binary else repo / 'target/debug/jcode-desktop')]
+        app = launch('app', [str(args.binary.absolute() if args.binary else repo / 'target/debug/copie')]
                + (['--no-hot-reload'] if args.linked_ui else
                   [] if args.default_launch else ['--hot-reload']))
         wait_until(lambda: (s := navigation_state(state_path)) is not None and len(s['rows'][0]['panels']) == 1,

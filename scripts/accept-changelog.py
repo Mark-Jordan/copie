@@ -62,7 +62,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new private artifact directory")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--hot-reload", action="store_true", help="verify Ctrl+R using the prebuilt plugin, without compilation")
     parser.add_argument("--timeout", type=float, default=60)
@@ -87,7 +87,7 @@ def main():
     if not version_match:
         parser.error("changelog development acceptance requires a numbered dev binary: " + build_version)
     root = args.output.resolve()
-    if len(str(root / "runtime/jcode-desktop.sock").encode()) >= 104:
+    if len(str(root / "runtime/copie.sock").encode()) >= 104:
         parser.error("output path is too long for private Unix sockets")
     root.mkdir(parents=True, exist_ok=False, mode=0o700)
     for name in ("home", "runtime", "config", "cache", "data", "jcode", "tmp"):
@@ -111,7 +111,7 @@ def main():
     wm_config = root / "openbox.xml"
     wm_config.write_text('<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application class="*"><decor>no</decor><maximized>yes</maximized></application></applications></openbox_config>')
     state_path = root / "state"
-    log_path = root / "logs/jcode-desktop/jcode-desktop.log"
+    log_path = root / "logs/copie/copie.log"
     recovery = log_path.parent / "crash-recovery.json"
     processes, logs = [], []
     app = None

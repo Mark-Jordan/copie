@@ -196,7 +196,7 @@ def mirror_transcripts(real_home, external, limit=TRANSCRIPTS_PER_HARNESS):
 
 def desktop_binary(explicit=None):
     candidates = [Path(explicit)] if explicit else [
-        REPO / "target/release/jcode-desktop", REPO / "target/debug/jcode-desktop",
+        REPO / "target/release/copie", REPO / "target/debug/copie",
     ]
     candidates = [p.resolve() for p in candidates if p.is_file() and os.access(p, os.X_OK)]
     if not candidates:
@@ -350,7 +350,7 @@ def stop_children():
 
 
 def host_ready(root, pid):
-    path = root / "runtime/jcode-desktop.sock"
+    path = root / "runtime/copie.sock"
     try:
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(0.2)

@@ -34,7 +34,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--accounts", action="store_true",
                         help="open the Accounts panel with offline multi-account fixtures")
@@ -574,7 +574,7 @@ def main():
                 while not state.exists() or expected_widths not in state.read_text():
                     if app.poll() is not None or time.monotonic() > deadline:
                         app_log.seek(0)
-                        diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+                        diagnostics = root / "logs/copie/copie.log"
                         detail = diagnostics.read_text() if diagnostics.exists() else ""
                         raise RuntimeError("App failed to render:\n" + app_log.read() + detail)
                     time.sleep(0.1)
@@ -769,7 +769,7 @@ def main():
                     try:
                         verify(output, env, root)
                     except Exception:
-                        diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+                        diagnostics = root / "logs/copie/copie.log"
                         if diagnostics.exists():
                             print(diagnostics.read_text())
                         raise

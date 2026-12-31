@@ -20,7 +20,7 @@ from model_picker_acceptance import phrase_bounds
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/jcode-desktop')
+    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/copie')
     parser.add_argument('--picker', action='store_true')
     parser.add_argument('--start', choices=('first', 'middle', 'last'), default='middle')
     parser.add_argument('--rate', type=int, default=25)

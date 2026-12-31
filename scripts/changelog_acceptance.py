@@ -59,7 +59,7 @@ def main():
                 processes.append(subprocess.Popen(['openbox', '--sm-disable', '--config-file', str(wm_config)],
                                                    env=env, stdout=log, stderr=log))
                 time.sleep(.5)
-                processes.append(subprocess.Popen([str(repo / 'target/debug/jcode-desktop')],
+                processes.append(subprocess.Popen([str(repo / 'target/debug/copie')],
                                                    env=env, cwd=root, stdout=log, stderr=log))
                 deadline = time.monotonic() + 45
                 while not (root / 'state').exists():

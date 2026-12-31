@@ -74,7 +74,7 @@ sys.stdout.write(text)
         time.sleep(0.5)
         initial = capture(f"-ready-{attempt}")
     if not initial:
-        diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+        diagnostics = root / "logs/copie/copie.log"
         raise AssertionError("App never painted text: " + (diagnostics.read_text() if diagnostics.exists() else "no diagnostics"))
     text = " ".join(row["text"] for row in initial)
     assert "src/session.rs" in text and "tests/session.rs" in text, text

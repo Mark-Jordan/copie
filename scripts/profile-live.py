@@ -178,7 +178,7 @@ def main():
         args.perf = False
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     pid = args.pid or desktop_pid()
-    control = runtime / "jcode-desktop-profile.json"
+    control = runtime / "copie-desktop-profile.json"
     capture_id = uuid.uuid4().hex
     output = (args.output or Path("target/live-profile") / capture_id).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -202,7 +202,7 @@ def main():
     perf = None
     perf_log = None
     stopped_early = None
-    source = runtime / f"jcode-desktop-profile-{pid}-{capture_id}.jsonl"
+    source = runtime / f"copie-desktop-profile-{pid}-{capture_id}.jsonl"
     print(f"Capturing live desktop PID {pid} for {args.seconds}s. Use the app normally.\nOutput: {output}", flush=True)
     try:
         if args.perf:

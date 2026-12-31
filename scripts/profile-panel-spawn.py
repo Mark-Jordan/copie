@@ -33,7 +33,7 @@ def panels(state):
 
 def spawn_timings(root):
     prefix = 'jcode desktop spawn: '
-    path = root / 'logs/jcode-desktop/jcode-desktop.log'
+    path = root / 'logs/copie/copie.log'
     if not path.exists():
         path = root / 'desktop.log'
     return [json.loads(line.partition(prefix)[2]) for line in path.read_text().splitlines()
@@ -96,7 +96,7 @@ class DelayedCreates:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/debug/jcode-desktop'))
+    parser.add_argument('--binary', type=Path, default=Path('target/debug/copie'))
     parser.add_argument('--samples', type=int, default=8)
     parser.add_argument('--jcode', type=Path, help='runtime binary to measure')
     parser.add_argument('--create-delay', type=float, default=0,

@@ -203,7 +203,7 @@ def main():
         app.wait(timeout=args.timeout)
         wait_frame('owner-shutdown', lambda image: changed_bounds(baseline, image) is None)
         # Production redirects stderr into XDG_STATE_HOME after startup.
-        diagnostic = root / 'logs/jcode-desktop/jcode-desktop.log'
+        diagnostic = root / 'logs/copie/copie.log'
         protocol = (root / 'app.log').read_text(errors='replace')
         if diagnostic.exists():
             protocol += diagnostic.read_text(errors='replace')

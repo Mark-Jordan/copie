@@ -39,7 +39,7 @@ class NativeVoiceSafetyTests(unittest.TestCase):
     def test_only_one_unsubmitted_startup_draft_is_accepted(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            file = root / "logs/jcode-desktop/crash-recovery.json"
+            file = root / "logs/copie/crash-recovery.json"
             file.parent.mkdir(parents=True)
             panel = {"session_id": "startup://draft", "draft": {"content": native.PREFIX}}
             payload = {"snapshot": {"slots": [{"panel": panel}]}}

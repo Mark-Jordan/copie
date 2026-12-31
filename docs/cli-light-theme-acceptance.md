@@ -1,7 +1,7 @@
 # Real CLI light-theme acceptance
 
 Verified 2026-09-18 using `scripts/accept-cli-light-theme.py`, the prebuilt
-`target/debug/jcode-desktop`, and real Jcode CLI binaries. The CLI's actual
+`target/debug/copie`, and real Jcode CLI binaries. The CLI's actual
 session picker runs on Desktop's embedded terminal PTY, with three synthetic
 saved sessions. Arrow keys change the preview without resuming a session.
 

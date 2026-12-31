@@ -77,7 +77,7 @@ class WaylandHarnessTests(unittest.TestCase):
         app.app.poll.return_value = 1 if fail else None
         app.navigation = Mock(return_value=None)
         (root / 'runtime').mkdir()
-        (root / 'runtime/jcode-desktop-profile-123-idle.jsonl').write_text(
+        (root / 'runtime/copie-desktop-profile-123-idle.jsonl').write_text(
             '\n'.join(json.dumps(f) for f in [
                 {'unix_ms': 2000, 'interval_ms': 100},  # straddles start, exclude
                 {'unix_ms': 2100, 'interval_ms': 100},
@@ -104,7 +104,7 @@ class WaylandHarnessTests(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0], ['wtype', '-s', '1000', '-s', '2300'])
             keyboard.send_signal.assert_called_once_with(signal.SIGTERM)
             keyboard.wait.assert_called_once()
-            self.assertFalse((root / 'runtime/jcode-desktop-profile.json').exists())
+            self.assertFalse((root / 'runtime/copie-desktop-profile.json').exists())
         return result
 
     def test_idle_keeps_one_keyboard_through_measurement_and_filters_intervals(self):
@@ -136,7 +136,7 @@ class WaylandHarnessTests(unittest.TestCase):
                 self.assertTrue(launch.call_args_list[0].kwargs['stderr'].closed)
                 sampler.send_signal.assert_called_once_with(signal.SIGINT)
                 keyboard.send_signal.assert_called_once_with(signal.SIGTERM)
-                self.assertFalse((root / 'runtime/jcode-desktop-profile.json').exists())
+                self.assertFalse((root / 'runtime/copie-desktop-profile.json').exists())
 
     def test_width_setup_waits_for_state_before_sending_another_cycle(self):
         app = suite.App.__new__(suite.App)

@@ -4,4 +4,4 @@
 set -eu
 root=$(cd -- "$(dirname -- "$0")" && pwd -P)
 exec env -u WAYLAND_DEBUG GPUI_NAV_PRESENTATION_TRACE_DIR="$PWD" \
-    "$root/jcode-desktop/target/release/jcode-desktop" "$@"
+    "$root/jcode-desktop/target/release/copie" "$@"

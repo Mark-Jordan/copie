@@ -26,11 +26,11 @@ class ProfileLiveTests(unittest.TestCase):
             root = Path(directory)
             output = root / 'capture'
             def first_sample(pid):
-                capture_id = json.loads((root / 'jcode-desktop-profile.json').read_text())['capture_id']
+                capture_id = json.loads((root / 'copie-desktop-profile.json').read_text())['capture_id']
                 frame = dict(unix_ms=1000, interval_ms=1000, input_frame_count=0, draw_count=1,
                              ui_wake_lag_ms=0, draw_max_ms=2, input_max_ms=None,
                              animation_present_p95_ms=None)
-                (root / f'jcode-desktop-profile-{pid}-{capture_id}.jsonl').write_text(json.dumps(frame) + '\n')
+                (root / f'copie-desktop-profile-{pid}-{capture_id}.jsonl').write_text(json.dumps(frame) + '\n')
                 return dict(unix_ms=1000)
             def exited(_):
                 raise ProcessLookupError()
@@ -47,7 +47,7 @@ class ProfileLiveTests(unittest.TestCase):
             self.assertTrue((output / 'frames.jsonl').exists())
             self.assertIn('stopped_early_reason', json.loads((output / 'capture.json').read_text()))
             self.assertEqual(json.loads((output / 'summary.json').read_text())['draws'], 1)
-            self.assertFalse((root / 'jcode-desktop-profile.json').exists())
+            self.assertFalse((root / 'copie-desktop-profile.json').exists())
 
     def test_cadence_weights_intervals_and_excludes_idle(self):
         frames = [dict(draw_count=2, draw_mean_ms=3, animation_present_count=2,

@@ -80,7 +80,7 @@ def fingerprint(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/debug/jcode-desktop'))
+    parser.add_argument('--binary', type=Path, default=Path('target/debug/copie'))
     parser.add_argument('--jcode', type=Path)
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--messages', type=int, default=20)

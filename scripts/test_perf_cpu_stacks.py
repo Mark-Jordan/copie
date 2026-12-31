@@ -118,7 +118,7 @@ class CpuStackTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'input failed'):
                     app.measure('idle', [], 1)
             self.assertEqual(events, ['start', 'flush', 'cleanup', 'cleanup'])
-            self.assertFalse((app.root / 'runtime/jcode-desktop-profile.json').exists())
+            self.assertFalse((app.root / 'runtime/copie-desktop-profile.json').exists())
 
     def test_sampled_runs_record_overhead_and_skip_baseline_comparison(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -191,7 +191,7 @@ class EnvironmentTests(unittest.TestCase):
             root = Path(name)
             (root / "runtime").mkdir()
             with socket.socket(socket.AF_UNIX) as server:
-                server.bind(str(root / "runtime/jcode-desktop.sock"))
+                server.bind(str(root / "runtime/copie.sock"))
                 server.listen(5)
                 self.assertFalse(launcher.host_ready(root, os.getpid()))
                 (root / "desktop-state.txt").touch()
@@ -221,7 +221,7 @@ root = pathlib.Path(os.environ["HOME"]).parent
 child = subprocess.Popen(["/usr/bin/python3", "-c", "import time; time.sleep(600)"], start_new_session=True)
 (root / "descendant.pid").write_text(str(child.pid))
 server = socket.socket(socket.AF_UNIX)
-server.bind(str(root / "runtime/jcode-desktop.sock"))
+server.bind(str(root / "runtime/copie.sock"))
 server.listen()
 (root / "desktop-state.txt").write_text("rendered production root")
 while True:

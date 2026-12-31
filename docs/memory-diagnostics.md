@@ -17,7 +17,7 @@ whose owner is no longer alive and never touches a live host's directory.
 
 ## Memory telemetry
 
-The host diagnostics thread (`~/.local/state/jcode-desktop/jcode-desktop.log`)
+The host diagnostics thread (`~/.local/state/jcode-desktop/copie.log`)
 records a `memory startup:` line, then a `memory:` sample every 10 minutes with
 RSS split into anonymous (heap/GPUI), file (mapped code, including retained
 generations), shmem, and swap. It logs `memory warning:` when RSS first

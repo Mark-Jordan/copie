@@ -217,7 +217,7 @@ for line in sys.stdin:
         except subprocess.TimeoutExpired:
             clipboard.kill()
             clipboard.wait()
-        log = root / "logs/jcode-desktop/jcode-desktop.log"
+        log = root / "logs/copie/copie.log"
         if log.exists():
             output.with_suffix(".paste-diagnostics.log").write_text(log.read_text())
 

@@ -251,7 +251,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new artifact directory")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--timeout", type=float, default=60, help="state/presentation timeout seconds")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:

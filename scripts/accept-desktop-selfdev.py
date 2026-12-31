@@ -149,7 +149,7 @@ def main():
             subprocess.run(["/usr/bin/cargo", "build", "-p", "jcode-desktop", "-p", "copie-desktop-ui"],
                            cwd=repo, env=env, stdout=build_log, stderr=build_log, check=True, timeout=900)
         report["checks"]["paired_build"] = True
-        binary = repo / "target/debug/jcode-desktop"
+        binary = repo / "target/debug/copie"
         plugin = repo / "target/debug/libcopie_desktop_ui.so"
         assert binary.is_file() and plugin.is_file()
         read_fd, write_fd = os.pipe()
@@ -187,7 +187,7 @@ def main():
             return value
 
         host = spawn([str(binary), "--hot-reload", str(plugin)], "host.log")
-        diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+        diagnostics = root / "logs/copie/copie.log"
 
         def generation():
             if not diagnostics.exists():

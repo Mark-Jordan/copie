@@ -3,7 +3,7 @@
 Desktop records privacy-safe diagnostic events in its normal application log:
 
 ```sh
-tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/jcode-desktop/jcode-desktop.log" \
+tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/jcode-desktop/copie.log" \
   | grep -E 'desktop-image|panel_geometry_oscillation'
 ```
 

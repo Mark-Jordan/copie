@@ -98,7 +98,7 @@ def comparison(reference_path, actual_path, crop):
 def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--plugin", type=Path, default=repo / "target/debug/libcopie_desktop_ui.so")
     parser.add_argument("--output-dir", type=Path, default=repo / "target/accept-mermaid")
     parser.add_argument("--size", default="1500x950")
@@ -187,7 +187,7 @@ def main():
                 )
                 processes.append(app)
                 state = root / "state"
-                diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+                diagnostics = root / "logs/copie/copie.log"
                 wait_for("fixture render", lambda: state.exists() and "widths=1.00" in state.read_text(), app, app_log, 60)
                 wait_for(
                     "startup plugin activation",
@@ -254,8 +254,8 @@ def main():
                         process.kill()
                         process.wait()
             # Preserve diagnostics even on failure.
-            for source in (app_log_file, xvfb_log_file, root / "logs/jcode-desktop/jcode-desktop.log"):
-                destination = output / ("desktop.log" if source.name == "jcode-desktop.log" else source.name)
+            for source in (app_log_file, xvfb_log_file, root / "logs/copie/copie.log"):
+                destination = output / ("desktop.log" if source.name == "copie.log" else source.name)
                 if source.exists() and not destination.exists():
                     shutil.copy2(source, destination)
 

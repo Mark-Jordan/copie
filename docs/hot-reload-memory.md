@@ -75,7 +75,7 @@ Run the release acceptance with:
 
 ```sh
 python3 scripts/hot_reload_memory_acceptance.py --no-build \
-  --host target/release/jcode-desktop \
+  --host target/release/copie \
   --plugin target/release/libcopie_desktop_ui.so \
   --output target/hot-reload-memory
 ```

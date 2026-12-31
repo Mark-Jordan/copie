@@ -155,7 +155,7 @@ def verify(output, env, root):
         raise
     finally:
         for source, suffix in ((root / "app.log", "rename-app.log"),
-                               (root / "logs/jcode-desktop/jcode-desktop.log", "rename-desktop.log")):
+                               (root / "logs/copie/copie.log", "rename-desktop.log")):
             if source.exists():
                 shutil.copyfile(source, ui.artifact(suffix))
         output.with_suffix(".rename.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -46,7 +46,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='new directory for evidence')
     parser.add_argument('--binary', type=Path,
-                        help='existing desktop host (default: target/debug/jcode-desktop)')
+                        help='existing desktop host (default: target/debug/copie)')
     parser.add_argument('--timeout', type=int, default=600,
                         help='seconds allowed after releasing each blocked process')
     parser.add_argument('--runtime-delay', type=float, default=2,
@@ -75,7 +75,7 @@ def main():
     drivers = sorted(Path('/usr/share/vulkan/icd.d').glob('lvp_icd*.json'))
     if not drivers:
         parser.error('missing Mesa lavapipe Vulkan driver')
-    binary = (args.binary or repo / 'target/debug/jcode-desktop').resolve(strict=True)
+    binary = (args.binary or repo / 'target/debug/copie').resolve(strict=True)
     real_jcode = Path(shutil.which('jcode')).resolve()
     cargo_home = Path(os.environ.get('CARGO_HOME', str(Path.home() / '.cargo')))
     real_cargo = cargo_home / 'bin/cargo'
@@ -137,7 +137,7 @@ exec "{cargo}" "$@"
         'TMPDIR': str(root / 'tmp'),
     })
     state_path = root / 'state'
-    diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+    diagnostics = root / 'logs/copie/copie.log'
     started = time.monotonic()
     processes, logs = [], []
 

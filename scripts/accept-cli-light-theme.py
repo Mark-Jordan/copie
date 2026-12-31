@@ -221,7 +221,7 @@ def main():
     parser.add_argument('output', type=Path, help='new persistent artifact directory')
     parser.add_argument('--binary', type=Path, required=True, help='Jcode CLI executable under test')
     parser.add_argument('--desktop-binary', type=Path,
-                        default=Path(__file__).resolve().parents[1] / 'target/debug/jcode-desktop')
+                        default=Path(__file__).resolve().parents[1] / 'target/debug/copie')
     parser.add_argument('--theme', choices=('both', 'light', 'dark'), default='both')
     parser.add_argument('--min-light-contrast', type=float,
                         help='fail if measured light metadata/selected/footer raster contrast is below this ratio')

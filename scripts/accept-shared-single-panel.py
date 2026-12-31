@@ -44,7 +44,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for retained evidence")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--windows", type=int, default=4, help="shared windows to open")
     args = parser.parse_args()
     for tool in ("Xvfb", "openbox", "xdotool", "import"):
@@ -79,7 +79,7 @@ def main():
 <maximized>yes</maximized></application></applications></openbox_config>''')
         processes = []
         read_fd, write_fd = os.pipe()
-        shared_socket = root / "runtime" / "jcode-desktop-single-panel.sock"
+        shared_socket = root / "runtime" / "copie-single-panel.sock"
 
         def spawn(name, command, child_env):
             log = stack.enter_context((output / (name + ".log")).open("w"))
@@ -157,7 +157,7 @@ def main():
             processes.remove(legacy)
             assert legacy.wait(timeout=20) == 0, "legacy --new-process launch did not forward"
             wait_for(lambda: len(windows(host.pid)) == args.windows + 1, "legacy window", [host])
-            assert not list((root / "runtime").glob("jcode-desktop-single-panel-*.sock"))
+            assert not list((root / "runtime").glob("copie-single-panel-*.sock"))
             report["checks"].append("--new-process is ignored and joins the shared host")
 
             for index, window in enumerate(ids[:2]):

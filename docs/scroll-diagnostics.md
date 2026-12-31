@@ -6,7 +6,7 @@ memory. There is nothing to enable. Suspicious movement emits a single JSON
 local desktop log:
 
 ```sh
-tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/jcode-desktop/jcode-desktop.log" \
+tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/jcode-desktop/copie.log" \
   | grep --line-buffered '"event":"scroll_anomaly"'
 ```
 
@@ -44,7 +44,7 @@ Other entries in the shared desktop log can contain unrelated diagnostic data.
 If a jump is noticed, retain its approximate time. Search for `scroll_anomaly`
 and the existing `panel_geometry_oscillation` records around that time. The
 host rotates its log at startup once it reaches 5 MiB, retaining
-`jcode-desktop.log.previous`, so inspect that file too after a restart.
+`copie.log.previous`, so inspect that file too after a restart.
 
 Regression checks:
 

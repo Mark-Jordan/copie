@@ -175,7 +175,7 @@ def main():
         wm_config.write_text('<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application class="*"><decor>no</decor><maximized>yes</maximized></application></applications></openbox_config>')
         launch('wm', ['openbox', '--sm-disable', '--config-file', str(wm_config)])
         time.sleep(0.5)
-        launch('desktop', [str(repo / 'target/debug/jcode-desktop')])
+        launch('desktop', [str(repo / 'target/debug/copie')])
         wait_until(lambda: re.search(r'widths=\d', state()), 'First SDK-created panel rendered')
         key(width_key)
         for created in range(2, count + 1):
@@ -195,7 +195,7 @@ def main():
                 for y in range(top + 8, top + 22)
             )
             assert ink > 30, 'An unnamed real session must still paint its folder label'
-        diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+        diagnostics = root / 'logs/copie/copie.log'
         ids = list(dict.fromkeys(re.findall(r'adopting created session (session_\S+)', diagnostics.read_text())))
         assert len(ids) == count
         refreshes = diagnostics.read_text().count('session list completed')
@@ -285,7 +285,7 @@ def main():
         click(35, 36)
         wait_until(lambda: 'sidebar=Sessions' in state(), 'Native chat navigation restored')
         capture('folder-mode-restored')
-        log = (root / 'logs/jcode-desktop/jcode-desktop.log').read_text()
+        log = (root / 'logs/copie/copie.log').read_text()
         sessions = set(re.findall(r'adopting created session (session_\S+)', log))
         assert len(sessions) == count, f'Expected {count} real runtime session IDs, got {sessions}'
         assert 'screenshot-fixture' not in log

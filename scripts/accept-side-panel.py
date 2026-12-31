@@ -89,7 +89,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new evidence directory, never overwritten")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--jcode-binary", type=Path,
                         help="daemon binary, defaults to jcode from PATH")
     parser.add_argument("--bridge", type=Path,

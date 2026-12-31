@@ -100,7 +100,7 @@ def verify(output, env, root):
         report["last_stage"] = stage
         for source, suffix in ((root / "state", "swarm-final-state.txt"),
                                (root / "app.log", "swarm-app.log"),
-                               (root / "logs/jcode-desktop/jcode-desktop.log", "swarm-desktop.log")):
+                               (root / "logs/copie/copie.log", "swarm-desktop.log")):
             if source.exists():
                 shutil.copyfile(source, ui.artifact(suffix))
         output.with_suffix(".swarm.json").write_text(json.dumps(report, indent=2) + "\n")

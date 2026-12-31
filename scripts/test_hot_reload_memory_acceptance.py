@@ -56,7 +56,7 @@ class IsolationTests(unittest.TestCase):
             root = Path(directory)
             (root / "app.log").write_text("not the host activation log")
             self.assertEqual(harness.host_diagnostics(root), "")
-            log = root / "logs/jcode-desktop/jcode-desktop.log"
+            log = root / "logs/copie/copie.log"
             log.parent.mkdir(parents=True)
             expected = "activated UI generation 1 from fixture\nrolled back UI to fixture\n"
             log.write_text(expected)

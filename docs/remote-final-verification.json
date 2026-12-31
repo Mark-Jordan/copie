@@ -6,7 +6,7 @@
   "desktop_final_test_commit": "8a2524d",
   "evidence_root": "target/remote-final-pass",
   "binary_hashes": [
-    "9e7141c2d78ce7e5770aa76f73df1b5a766c0271fcfff0820781cab82d8fb843  target/debug/jcode-desktop",
+    "9e7141c2d78ce7e5770aa76f73df1b5a766c0271fcfff0820781cab82d8fb843  target/debug/copie",
     "7984614964baec2088ce972ee5c3673fed3a1b5a7cbe25f4f2053bf004e8da42  /home/jeremy/jcode/target/selfdev/jcode"
   ],
   "desktop_test_binary": {

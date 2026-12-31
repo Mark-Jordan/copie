@@ -189,7 +189,7 @@ def run_sample(root, index, args, binary, jcode, driver):
             sample['input_verified'] = True
             sample['launch_to_input_verified_ms'] = (time.perf_counter() - started) * 1000
         capture('final.png')
-        diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+        diagnostics = root / 'logs/copie/copie.log'
         lines = diagnostics.read_text().splitlines() if diagnostics.exists() else []
         sample['graphics'] = next((line for line in lines if 'desktop graphics:' in line), None)
         sample['startup_trace'] = [line for line in lines if any(marker in line for marker in ('desktop startup', 'gpui_pipeline_timing', 'gpui_context_timing', 'gpui_early_present'))]
@@ -202,7 +202,7 @@ def run_sample(root, index, args, binary, jcode, driver):
         raise
     finally:
         children.close()
-        diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+        diagnostics = root / 'logs/copie/copie.log'
         lines = diagnostics.read_text().splitlines() if diagnostics.exists() else []
         sample['graphics'] = next((line for line in lines if 'desktop graphics:' in line), None)
         sample['gpu_device_lost'] = any('device lost' in line for line in lines)
@@ -218,7 +218,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=repo / 'target/release/jcode-desktop')
+    parser.add_argument('--binary', type=Path, default=repo / 'target/release/copie')
     parser.add_argument('--jcode', type=Path)
     parser.add_argument('--sway-prefix', type=Path, default=repo / 'target/headless-sway-tools')
     parser.add_argument('--compositor-renderer', choices=('pixman', 'gles2'), default='pixman')

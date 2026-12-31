@@ -6,7 +6,7 @@ The Linux job in release run `33997432311`, job `101390299625`, built and
 packaged successfully and passed its X11 launch smoke. The native Wayland smoke
 then exited with status 101. Its redirected stdout and stderr were blank because
 `src/diagnostics.rs` redirects stderr to
-`$HOME/.local/state/jcode-desktop/jcode-desktop.log` before GPUI starts.
+`$HOME/.local/state/jcode-desktop/copie.log` before GPUI starts.
 
 The release inputs are immutable and remain unchanged:
 

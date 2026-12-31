@@ -114,7 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--binary", type=Path,
-                        default=Path(__file__).resolve().parents[1] / "target/debug/jcode-desktop")
+                        default=Path(__file__).resolve().parents[1] / "target/debug/copie")
     args = parser.parse_args()
     if not shutil.which("tesseract"):
         parser.error("tesseract is required")

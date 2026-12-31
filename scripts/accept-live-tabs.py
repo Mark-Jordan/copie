@@ -105,12 +105,12 @@ def measure_grouped_tabs(image, navigation):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new evidence directory, never overwritten")
-    parser.add_argument("--binary", type=Path, help="current binary (default: target/debug/jcode-desktop)")
+    parser.add_argument("--binary", type=Path, help="current binary (default: target/debug/copie)")
     parser.add_argument("--theme", choices=("warm-neutral", "neutral-light", "parchment"),
                         default="warm-neutral")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    binary = (args.binary or repo / "target/debug/jcode-desktop").resolve()
+    binary = (args.binary or repo / "target/debug/copie").resolve()
     root = args.output.resolve()
     if not binary.is_file():
         parser.error(f"missing current binary: {binary}; build it before running")

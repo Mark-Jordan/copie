@@ -17,7 +17,7 @@ class PreviewStateCliTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.directory = Path(self.temp.name) / "jcode-desktop-preview"
+        self.directory = Path(self.temp.name) / "copie-desktop-preview"
         self.directory.mkdir(mode=0o700)
         self.env = {**os.environ, "XDG_RUNTIME_DIR": self.temp.name}
         self.requests = []

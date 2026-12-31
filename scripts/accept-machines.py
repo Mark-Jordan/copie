@@ -20,7 +20,7 @@ from screenshot import isolated_env
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/jcode-desktop"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/copie"))
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -212,7 +212,7 @@ def main():
                         process.wait()
             for log in logs:
                 log.close()
-            diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+            diagnostics = root / "logs/copie/copie.log"
             if diagnostics.exists():
                 (output / "diagnostics.log").write_text(diagnostics.read_text())
 

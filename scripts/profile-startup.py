@@ -310,7 +310,7 @@ def run_sample(root, index, args, binary, jcode, driver):
             sample['native_input_check_ms'] = (time.perf_counter() - input_started) * 1000
             sample['launch_to_input_verified_ms'] = (time.perf_counter() - started) * 1000
         command(['import', '-window', 'root', str(root / 'final.png')])
-        diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+        diagnostics = root / 'logs/copie/copie.log'
         if diagnostics.exists():
             lines = diagnostics.read_text().splitlines()
             sample['graphics'] = next((line for line in lines if 'desktop graphics:' in line), None)
@@ -337,7 +337,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='new directory for JSON, screenshots and private logs')
-    parser.add_argument('--binary', type=Path, default=repo / 'target/release/jcode-desktop')
+    parser.add_argument('--binary', type=Path, default=repo / 'target/release/copie')
     parser.add_argument('--jcode', type=Path, help='companion binary (default: jcode on PATH)')
     parser.add_argument('--driver', type=Path,
                         help='Vulkan ICD JSON (default: Mesa lavapipe, use intel_icd.json for hardware)')

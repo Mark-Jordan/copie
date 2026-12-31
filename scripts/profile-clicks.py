@@ -78,7 +78,7 @@ def summarize(frames):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/release/jcode-desktop'))
+    parser.add_argument('--binary', type=Path, default=Path('target/release/copie'))
     parser.add_argument('--seconds', type=float, default=10)
     parser.add_argument('--transcript', default='all')
     parser.add_argument('--target', default='center',
@@ -152,7 +152,7 @@ def main():
         cx, cy = spots.get(args.target) or tuple(int(n) for n in args.target.split(','))
         results = {}
         for scenario in args.scenarios.split(','):
-            control = root / 'runtime/jcode-desktop-profile.json'
+            control = root / 'runtime/copie-desktop-profile.json'
             control.write_text(json.dumps(dict(capture_id=scenario, until_unix_ms=int((time.time() + args.seconds + 3) * 1000))))
             time.sleep(1.2)
             before = profile.process_sample(app_pid)
@@ -188,7 +188,7 @@ def main():
             after = profile.process_sample(app_pid)
             threads = busiest_threads(threads_before, thread_ticks(app_pid))
             control.unlink()
-            source = root / f'runtime/jcode-desktop-profile-{app_pid}-{scenario}.jsonl'
+            source = root / f'runtime/copie-desktop-profile-{app_pid}-{scenario}.jsonl'
             frames = [json.loads(line) for line in source.read_text().splitlines() if line.endswith('}')] if source.exists() else []
             frames = [f for f in frames if before['unix_ms'] <= f['unix_ms'] <= after['unix_ms']]
             cpu = (after['main_cpu_ticks'] - before['main_cpu_ticks']) / os.sysconf('SC_CLK_TCK')

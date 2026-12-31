@@ -456,7 +456,7 @@ def verify(output, env, root):
     finally:
         for source, name in ((config, "final.toml"), (root / "state", "final-state.txt"),
                              (root / "app.log", "app.log"),
-                             (root / "logs/jcode-desktop/jcode-desktop.log", "desktop.log")):
+                             (root / "logs/copie/copie.log", "desktop.log")):
             if source.exists():
                 shutil.copyfile(source, ui.artifact(name))
         output.with_suffix(".acceptance.json").write_text(json.dumps(report, indent=2) + "\n")

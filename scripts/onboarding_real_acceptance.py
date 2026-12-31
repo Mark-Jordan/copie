@@ -101,7 +101,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
     width, height = map(int, size.split("x"))
     if not 640 <= width <= 7680 or not 480 <= height <= 4320:
         raise ValueError("invalid private display dimensions")
-    binary = Path(binary or REPO / "target/debug/jcode-desktop").resolve()
+    binary = Path(binary or REPO / "target/debug/copie").resolve()
     if not no_build:
         command = ["cargo", "build", "-p", "jcode-desktop"]
         if binary.parent.name == "release":
@@ -178,7 +178,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
                     return "\n".join(path.read_text(errors="replace") for path in runtime_logs.glob("*.log"))
                 wait_for(lambda: (profile / "runtime/jcode-api.sock").exists(),
                          "production runtime did not publish its private API socket", 60)
-                for name in ("jcode-desktop.sock", "jcode.sock", "jcode-api.sock"):
+                for name in ("copie.sock", "jcode.sock", "jcode-api.sock"):
                     path = profile / "runtime" / name
                     assert path.exists(), f"missing private runtime endpoint: {name}"
                     pid, uid, _ = peer(path)
@@ -187,7 +187,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
                     assert not any(key in process_environment(pid) for key in forbidden)
                     endpoints[name] = pid
                 ui.artifact("runtime.log").write_text(runtime_diagnostic())
-                assert endpoints["jcode-desktop.sock"] == result["pid"]
+                assert endpoints["copie.sock"] == result["pid"]
                 report["endpoints"] = endpoints
                 report["checks"]["owned_private_runtime_endpoints"] = True
                 welcome = ui.text("welcome", "Welcome to Jcode")
@@ -236,7 +236,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
             report["error"] = repr(error)
             if result:
                 profile = Path(result["profile"])
-                for relative in ("desktop.log", "state/jcode-desktop/jcode-desktop.log", "desktop-state.txt"):
+                for relative in ("desktop.log", "state/jcode-desktop/copie.log", "desktop-state.txt"):
                     path = profile / relative
                     if path.is_file():
                         shutil.copyfile(path, output.with_name(output.stem + "-" + path.name))
@@ -267,7 +267,7 @@ def run(output, binary=None, no_build=False, size="1440x1000", jcode_binary=None
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=REPO / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=REPO / "target/debug/copie")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--jcode-binary", type=Path, help="explicit production Jcode companion executable")
     parser.add_argument("--size", default="1440x1000")

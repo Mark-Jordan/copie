@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--reloads", type=int, default=2, choices=range(1, 6))
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    binary = (repo / "target/debug/jcode-desktop").resolve(strict=True)
+    binary = (repo / "target/debug/copie").resolve(strict=True)
     plugin = (repo / "target/debug/libcopie_desktop_ui.so").resolve(strict=True)
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -47,7 +47,7 @@ def main():
     if args.history:
         env["JCODE_DESKTOP_SCREENSHOT_HISTORY"] = "1"
     env["CARGO"] = "/usr/bin/true"
-    diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+    diagnostics = root / "logs/copie/copie.log"
     processes = []
     results = []
     try:
@@ -80,7 +80,7 @@ def main():
                          f"activated UI generation {generation} " in diagnostics.read_text(), app)
                 time.sleep(1)
                 capture_id = f"generation-{generation}"
-                request = root / "runtime/jcode-desktop-profile.json"
+                request = root / "runtime/copie-desktop-profile.json"
                 request.write_text(json.dumps({"capture_id": capture_id,
                                                "until_unix_ms": int(time.time() * 1000) + args.seconds * 1000}))
                 time.sleep(args.seconds + 1)

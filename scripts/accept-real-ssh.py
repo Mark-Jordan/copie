@@ -26,7 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--desktop", type=Path, default=Path("target/debug/jcode-desktop"))
+    parser.add_argument("--desktop", type=Path, default=Path("target/debug/copie"))
     args = parser.parse_args()
     cli, desktop, output = args.cli.resolve(), args.desktop.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -305,7 +305,7 @@ def main():
             Path(env["JCODE_DESKTOP_STATE"]).unlink(missing_ok=True)
             app = launch("desktop-restored", [str(desktop), "--no-hot-reload"], env)
             wait("remote identities restored", lambda: set(ids()) == set(remote_ids))
-            diagnostic = Path(env["XDG_STATE_HOME"]) / "jcode-desktop/jcode-desktop.log"
+            diagnostic = Path(env["XDG_STATE_HOME"]) / "jcode-desktop/copie.log"
             wait("SSH reattachment after process restart", lambda: diagnostic.exists() and all(diagnostic.read_text().count(f"session {sid} connected") >= 2 for sid in remote_ids))
             activate()
             assert preference() == "jcode-test"
@@ -402,7 +402,7 @@ def main():
             for log in logs:
                 log.close()
             for name, environment in envs.items():
-                diagnostic = Path(environment["XDG_STATE_HOME"]) / "jcode-desktop/jcode-desktop.log"
+                diagnostic = Path(environment["XDG_STATE_HOME"]) / "jcode-desktop/copie.log"
                 if diagnostic.exists():
                     (output/f"{name}-desktop-diagnostics.log").write_text(diagnostic.read_text())
             state = Path(env["JCODE_DESKTOP_STATE"])

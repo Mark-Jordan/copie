@@ -29,7 +29,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new evidence directory")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     args = parser.parse_args()
     for tool in ("Xvfb", "openbox", "xdotool", "import", "tesseract"):
         if not shutil.which(tool):

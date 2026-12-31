@@ -66,7 +66,7 @@ python3 scripts/profile-startup.py target/startup-gpu --samples 8 --single-panel
 # Compare the same binary with --pipeline-workers 1 and --pipeline-workers 4.
 # --trace-startup also collects GPUI shader/pipeline phase timings.
 python3 scripts/screenshot.py target/startup-ui.png --no-build \
-  --binary target/release/jcode-desktop --transcript empty
+  --binary target/release/copie --transcript empty
 ```
 
 The profiler snapshots the executable, isolates home, configuration, credentials,

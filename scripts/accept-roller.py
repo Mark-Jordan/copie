@@ -59,13 +59,13 @@ def panel_signature(navigation):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for screenshots, trace, and logs")
-    parser.add_argument("--binary", type=Path, help="current binary; defaults to target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, help="current binary; defaults to target/debug/copie")
     parser.add_argument("--actions", action="store_true",
                         help="also verify Todos, Todoist, and Email open their intended panels")
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parents[1]
-    binary = (args.binary or repo / "target/debug/jcode-desktop").resolve()
+    binary = (args.binary or repo / "target/debug/copie").resolve()
     root = args.output.resolve()
     if not binary.is_file():
         parser.error(f"missing current binary: {binary}; build it before running this script")

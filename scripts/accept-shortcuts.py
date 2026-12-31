@@ -2,7 +2,7 @@
 """Verify native session shortcuts against a real, isolated Jcode runtime.
 
 No provider requests are sent. Home, sockets, display, settings, and session
-history are private. Requires an up-to-date target/debug/jcode-desktop binary.
+history are private. Requires an up-to-date target/debug/copie binary.
 """
 import argparse
 import json
@@ -41,7 +41,7 @@ def main():
     root = args.output.resolve()
     assert len(str(root / 'runtime/daemon.sock').encode()) < 104
     repo = Path(__file__).resolve().parents[1]
-    binary = repo / 'target/debug/jcode-desktop'
+    binary = repo / 'target/debug/copie'
     jcode = Path(shutil.which('jcode')).resolve()
     root.mkdir(parents=True, exist_ok=False)
     for name in ('home', 'runtime', 'config', 'cache', 'data', 'jcode', 'shims'):

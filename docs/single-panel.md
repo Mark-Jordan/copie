@@ -67,7 +67,7 @@ and resuming without workspace chrome on an isolated display:
 
 ```sh
 python3 scripts/verify-resume-panel.py target/resume-panel.png \
-  --binary target/release/jcode-desktop
+  --binary target/release/copie
 ```
 
 ## Interaction
@@ -92,9 +92,9 @@ python3 scripts/verify-resume-panel.py target/resume-panel.png \
   moving panels, changing strips, and panel widths are disabled. This mode
   cannot be converted into a workspace with a keyboard shortcut.
 
-On Unix, the shared host owns `$XDG_RUNTIME_DIR/jcode-desktop-single-panel.sock`.
+On Unix, the shared host owns `$XDG_RUNTIME_DIR/copie-single-panel.sock`.
 Normal and no-sidebar instances retain
-`jcode-desktop.sock` and `jcode-desktop-no-sidebar.sock`. Sockets are removed
+`copie.sock` and `copie-no-sidebar.sock`. Sockets are removed
 when their process closes normally. Do not use the normal instance socket to
 control an unrelated standalone window.
 
@@ -107,7 +107,7 @@ a normal or `--no-sidebar` window when that isolation matters.
 
 ```sh
 python3 scripts/accept-shared-single-panel.py target/accept-shared-single-panel \
-  --binary target/release/jcode-desktop
+  --binary target/release/copie
 ```
 
 It opens several single-panel windows on a private Xvfb, checks they share one
@@ -125,7 +125,7 @@ Use an already-built host containing the current linked UI:
 
 ```sh
 python3 scripts/accept-single-panel.py target/accept-single-panel \
-  --binary target/debug/jcode-desktop
+  --binary target/debug/copie
 ```
 
 The output directory must not exist. The script **never builds or reloads**.
@@ -169,7 +169,7 @@ The release-binary run passed:
 
 ```sh
 python3 scripts/accept-single-panel.py target/accept-single-panel-release \
-  --binary target/release/jcode-desktop
+  --binary target/release/copie
 ```
 
 `target/accept-single-panel-release/results.json` records success for all four

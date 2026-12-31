@@ -76,7 +76,7 @@ def run_mode(binary, output, evidence, driver, single, report, plugin=None):
             env["CARGO"] = "/usr/bin/true"
         for directory in ("home", "runtime", "config", "cache", "data", "logs", "jcode"):
             (root / directory).mkdir(mode=0o700)
-        assert len(str(root / "runtime/jcode-desktop-single-panel-99999999.sock").encode()) < 104, "Private socket path too long"
+        assert len(str(root / "runtime/copie-single-panel-99999999.sock").encode()) < 104, "Private socket path too long"
         (root / "desktop.toml").write_text('[appearance]\nlayout_mode = "folder_tabs"\ntheme = "warm-neutral"\n')
         wm = root / "openbox.xml"
         wm.write_text('<openbox_config xmlns="http://openbox.org/3.4/rc"><keyboard/>'
@@ -178,7 +178,7 @@ def run_mode(binary, output, evidence, driver, single, report, plugin=None):
             time.sleep(.5)
             reload_args = ["--hot-reload", str(plugin)] if plugin else ["--no-hot-reload"]
             app = launch("app", [str(binary), *reload_args, *(["--resume"] if single else [])])
-            diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+            diagnostics = root / "logs/copie/copie.log"
 
             def wait_generation(generation):
                 wait(lambda: diagnostics.exists() and
@@ -305,7 +305,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?", default=repo / "target/resume-panel.png")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     parser.add_argument("--plugin", type=Path,
                         help="matched prebuilt plugin, enables startup and manual hot reload checks")
     args = parser.parse_args()

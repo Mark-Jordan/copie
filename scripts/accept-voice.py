@@ -20,7 +20,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new evidence directory, never overwritten")
-    parser.add_argument("--binary", type=Path, default=repo / "target/debug/jcode-desktop")
+    parser.add_argument("--binary", type=Path, default=repo / "target/debug/copie")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     for tool in ("Xvfb", "openbox", "xdotool", "import", "tesseract"):
@@ -51,7 +51,7 @@ def main():
 
     missing = run(str(binary), "--toggle-voice", check=False)
     assert missing.returncode != 0, "forwarding without a host must fail"
-    assert not (root / "runtime/jcode-desktop.sock").exists(), "CLI launched a host"
+    assert not (root / "runtime/copie.sock").exists(), "CLI launched a host"
     assert not (root / "state").exists(), "CLI launched a UI"
     (root / "missing-host.txt").write_text(missing.stderr)
 
@@ -101,7 +101,7 @@ def main():
             assert "draft preserved for review" in before, before
             windows_before = run("xdotool", "search", "--onlyvisible", "--pid", str(app.pid)).stdout.split()
             assert len(windows_before) == 1, windows_before
-            socket_path = root / "runtime/jcode-desktop.sock"
+            socket_path = root / "runtime/copie.sock"
             socket_inode = socket_path.stat().st_ino
             run("xdotool", "windowminimize", windows_before[0])
             time.sleep(0.3)

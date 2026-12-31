@@ -362,7 +362,7 @@ def input_latency(name, hwnd, out_dir, root):
         print(name, mode, json.dumps(report[mode]), flush=True)
         time.sleep(1)
     (out_dir / f"{name}-latency.json").write_text(json.dumps(report, indent=2) + "\n")
-    for log in (root / "localappdata").rglob("jcode-desktop.log"):
+    for log in (root / "localappdata").rglob("copie.log"):
         text = log.read_text(errors="ignore")
         (out_dir / f"{name}-desktop.log").write_text(text)
         slow = [line for line in text.splitlines() if any(k in line for k in ("slow window message", "slow render", "DirectX batches", "DirectX present"))]
@@ -420,7 +420,7 @@ def integration_checks(name, binary, hwnd, app, env, root, out_dir):
     check("GUI subsystem (no console window)", subsystem == 2, f"subsystem={subsystem}")
 
     # 2. Diagnostics land in %LOCALAPPDATA%\Jcode Desktop and are not empty.
-    log = root / "localappdata" / "Jcode Desktop" / "jcode-desktop.log"
+    log = root / "localappdata" / "Jcode Desktop" / "copie.log"
     text = log.read_text(errors="ignore") if log.exists() else ""
     (out_dir / f"{name}-desktop.log").write_text(text)
     check("diagnostics log exists", log.exists(), str(log))

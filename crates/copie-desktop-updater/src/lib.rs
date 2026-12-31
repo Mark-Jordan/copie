@@ -544,7 +544,7 @@ pub(crate) mod tests {
     fn source_checkouts_are_detected_by_their_cargo_target() {
         let checkout = tempfile::tempdir().unwrap();
         fs::write(checkout.path().join("Cargo.toml"), "").unwrap();
-        let binary = checkout.path().join("target/release/jcode-desktop");
+        let binary = checkout.path().join("target/release/copie");
         assert!(is_source_build(&binary));
         assert!(is_source_build(
             &checkout

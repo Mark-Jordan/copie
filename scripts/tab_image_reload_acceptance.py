@@ -37,7 +37,7 @@ def main():
     cargo.write_text('#!/bin/sh\nwhile [ ! -f "$IMAGE_PROBE_GATE" ]; do sleep 0.1; done\nexit 0\n')
     cargo.chmod(0o700)
     env["CARGO"] = str(cargo)
-    diagnostics = root / "logs/jcode-desktop/jcode-desktop.log"
+    diagnostics = root / "logs/copie/copie.log"
     wm_config = root / "openbox.xml"
     wm_config.write_text('''<openbox_config xmlns="http://openbox.org/3.4/rc">
 <applications><application class="*"><decor>no</decor>
@@ -67,7 +67,7 @@ def main():
             processes.append(wm)
             time.sleep(.5)
             assert wm.poll() is None, "Private window manager failed to start"
-            binary = repo / "target/debug/jcode-desktop"
+            binary = repo / "target/debug/copie"
             plugin = repo / "target/debug/libcopie_desktop_ui.so"
             app = subprocess.Popen([str(binary), "--hot-reload", str(plugin)],
                                    env=env, stdout=log, stderr=log)

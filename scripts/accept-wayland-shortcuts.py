@@ -254,8 +254,8 @@ print(json.dumps(result))
         bridge = repo / 'target/debug/jcode-harness-api-bridge'
         launch('bridge', [str(bridge)] if bridge.exists() else [str(jcode), '--no-update', '--no-selfdev', 'api-bridge'])
         wait(lambda: Path(env['JCODE_API_SOCKET']).exists(), 'private bridge')
-        launch('app', [str(repo / 'target/debug/jcode-desktop'), '--no-hot-reload' if args.linked_ui else '--hot-reload'])
-        diagnostics = root / 'logs/jcode-desktop/jcode-desktop.log'
+        launch('app', [str(repo / 'target/debug/copie'), '--no-hot-reload' if args.linked_ui else '--hot-reload'])
+        diagnostics = root / 'logs/copie/copie.log'
         if not args.linked_ui:
             wait(lambda: diagnostics.exists() and 'activated UI generation' in diagnostics.read_text(),
                  'initial UI activation', args.build_timeout)

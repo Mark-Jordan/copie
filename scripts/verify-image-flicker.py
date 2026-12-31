@@ -53,7 +53,7 @@ def main():
     artifacts = output / "artifacts"
     artifacts.mkdir()
     for name, source in [("ui-tests", Path(executable)),
-                         ("jcode-desktop", repo / "target/debug/jcode-desktop"),
+                         ("jcode-desktop", repo / "target/debug/copie"),
                          ("libcopie_desktop_ui.so", repo / "target/debug/libcopie_desktop_ui.so")]:
         shutil.copy2(source, artifacts / name)
     executable = str(artifacts / "ui-tests")

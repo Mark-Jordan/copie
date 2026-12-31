@@ -56,7 +56,7 @@ def settled_draw_summary(frames, started_unix_ms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/debug/jcode-desktop'))
+    parser.add_argument('--binary', type=Path, default=Path('target/debug/copie'))
     parser.add_argument('--seconds', type=float, default=8)
     parser.add_argument('--uncached-panels', action='store_true', help='same-binary offline control without GPUI view retention')
     parser.add_argument('--scalar-inline', action='store_true', help='same-binary offline control without bulk inline prose scanning')
@@ -117,7 +117,7 @@ def main():
         results = {}
         for scenario in ('idle', args.scenario):
             capture = scenario.replace('-', '')
-            control = root / 'runtime/jcode-desktop-profile.json'
+            control = root / 'runtime/copie-desktop-profile.json'
             control.write_text(json.dumps(dict(capture_id=capture, until_unix_ms=int((time.time() + args.seconds + 3) * 1000))))
             time.sleep(1.2)
             before = profile.process_sample(app.pid)
@@ -151,7 +151,7 @@ def main():
                 observe_state()
             after = profile.process_sample(app.pid)
             control.unlink()
-            source = root / f'runtime/jcode-desktop-profile-{app.pid}-{capture}.jsonl'
+            source = root / f'runtime/copie-desktop-profile-{app.pid}-{capture}.jsonl'
             if not source.exists():
                 raise RuntimeError('No profile samples, rebuild the binary with live profiling')
             frames = [json.loads(line) for line in source.read_text().splitlines() if line.endswith('}')]

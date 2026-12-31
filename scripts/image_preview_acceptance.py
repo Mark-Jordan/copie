@@ -134,7 +134,7 @@ def verify(output, env, root):
                 signatures.setdefault(state, signature)
                 assert signature == signatures[state], (cycle, state, frame, "Inline image flickered or shifted")
 
-    diagnostics = (root / "logs/jcode-desktop/jcode-desktop.log").read_text()
+    diagnostics = (root / "logs/copie/copie.log").read_text()
     output.with_suffix(".preview-diagnostics.log").write_text(diagnostics)
     for anomaly in ("ready-to-pending", "texture-changed", "became-error", "panel_geometry_oscillation"):
         assert anomaly not in diagnostics, anomaly

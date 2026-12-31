@@ -17,7 +17,7 @@ It passes when the native layer-shell pill shows while the foreign app keeps
 focus, the chat draft grows by the transcript, and the pill is then removed.
 Only lengths are logged, never transcript or draft text.
 
-Usage: accept-global-voice-e2e.py OUT --binary target/debug/jcode-desktop \
+Usage: accept-global-voice-e2e.py OUT --binary target/debug/copie \
           --sway-prefix target/headless-sway-tools --speech phrase.wav
 """
 import argparse
@@ -116,7 +116,7 @@ def main():
 
     def app_log():
         text = ''
-        for file in (root / 'app.log', root / 'logs/jcode-desktop/jcode-desktop.log'):
+        for file in (root / 'app.log', root / 'logs/copie/copie.log'):
             if file.exists():
                 text += file.read_text(errors='replace')
         return text

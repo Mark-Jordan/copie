@@ -545,13 +545,13 @@ class App:
         focused_panels = set()
         if is_loaded:
             loaded_display(json.loads((self.root / 'outputs.json').read_text()),
-                           (self.root / 'logs/jcode-desktop/jcode-desktop.log').read_text())
+                           (self.root / 'logs/copie/copie.log').read_text())
             fixture_nav = self.navigation() or {'rows': []}
             fixture_row = loaded_row(fixture_nav)
         input_lead = 0.25 if self.display == 'wayland' else 0
         # Let the last pan finish within complete profile windows, not after sampling stops.
         schedule = self._schedule(keys, max(0, seconds - input_lead - (0.35 if is_loaded else 0)))
-        control = self.root / 'runtime/jcode-desktop-profile.json'
+        control = self.root / 'runtime/copie-desktop-profile.json'
         control.write_text(json.dumps(dict(capture_id=capture, frame_details=frame_details,
                                            until_unix_ms=int((time.time() + seconds + 4) * 1000))))
         sampler = typing = sampler_log = None
@@ -639,7 +639,7 @@ class App:
         if profile_to and (not profile_to.exists() or not profile_to.stat().st_size):
             raise RuntimeError(f'samply did not save a profile, see {self.root / f"samply-{capture}.log"}')
         time.sleep(0.3)
-        source = self.root / f'runtime/jcode-desktop-profile-{self.app.pid}-{capture}.jsonl'
+        source = self.root / f'runtime/copie-desktop-profile-{self.app.pid}-{capture}.jsonl'
         if not source.exists():
             raise RuntimeError('No profile samples; build with live profiling')
         frames = [json.loads(line) for line in source.read_text().splitlines() if line.endswith('}')]
@@ -716,7 +716,7 @@ def compare(current, baseline, tolerance):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--binary', type=Path, default=Path('target/release/jcode-desktop'))
+    parser.add_argument('--binary', type=Path, default=Path('target/release/copie'))
     parser.add_argument('--scenario', choices=(*SCENARIOS, 'horizontal'), action='append',
                         help='repeatable; horizontal replays the loaded gate trace without enforcing its thresholds')
     parser.add_argument('--loaded-navigation-gate', action='store_true',

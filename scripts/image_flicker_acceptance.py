@@ -47,7 +47,7 @@ def verify_repeated_preview(output, env, root, initial_point):
 
     assert len(baselines["open"]) > len(baselines["closed"]) * 2, \
         "Repeated clicks did not produce a genuinely enlarged preview"
-    log = root / "logs/jcode-desktop/jcode-desktop.log"
+    log = root / "logs/copie/copie.log"
     diagnostics = log.read_text()
     output.with_suffix(".preview-diagnostics.log").write_text(diagnostics)
     for anomaly in ("ready-to-pending", "texture-changed", "became-error",

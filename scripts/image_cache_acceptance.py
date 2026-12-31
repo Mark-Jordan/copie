@@ -87,7 +87,7 @@ def verify(output, env, root, panels=1):
             counts.append(count)
             time.sleep(.12)
         assert max(counts) - min(counts) < 10, f"image geometry did not settle: {counts}"
-        diagnostics = (root / "logs/jcode-desktop/jcode-desktop.log").read_text()
+        diagnostics = (root / "logs/copie/copie.log").read_text()
         assert diagnostics.count("desktop-image decode-start") == 2, "submission decoded an already cached image again"
         assert "desktop-image paint-state" in diagnostics, "image paint tracking was not active"
         for warning in ("ready-to-pending", "texture-changed", "became-error", "panel_geometry_oscillation"):
@@ -100,6 +100,6 @@ def verify(output, env, root, panels=1):
         except subprocess.TimeoutExpired:
             clipboard.kill()
             clipboard.wait()
-        log = root / "logs/jcode-desktop/jcode-desktop.log"
+        log = root / "logs/copie/copie.log"
         if log.exists():
             output.with_suffix(".image-diagnostics.log").write_text(log.read_text())
