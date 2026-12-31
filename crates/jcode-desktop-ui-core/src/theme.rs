@@ -560,7 +560,7 @@ pub enum ThemePreset {
     PureBlack,
     Glass,
     LiquidGlass,
-    FrostedGlass,
+    LightGlass,
 }
 
 impl ThemePreset {
@@ -584,7 +584,7 @@ impl ThemePreset {
         Self::PureBlack,
         Self::Glass,
         Self::LiquidGlass,
-        Self::FrostedGlass,
+        Self::LightGlass,
     ];
     pub const fn id(self) -> &'static str {
         match self {
@@ -607,7 +607,7 @@ impl ThemePreset {
             Self::PureBlack => "pure-black",
             Self::Glass => "glass",
             Self::LiquidGlass => "liquid-glass",
-            Self::FrostedGlass => "frosted-glass",
+            Self::LightGlass => "light-glass",
         }
     }
     pub const fn label(self) -> &'static str {
@@ -631,7 +631,7 @@ impl ThemePreset {
             Self::PureBlack => "Pure Black",
             Self::Glass => "Glass",
             Self::LiquidGlass => "Liquid Glass",
-            Self::FrostedGlass => "Frosted Glass",
+            Self::LightGlass => "Light Glass",
         }
     }
     const fn index(self) -> usize {
@@ -655,7 +655,7 @@ impl ThemePreset {
             Self::PureBlack => 16,
             Self::Glass => 17,
             Self::LiquidGlass => 18,
-            Self::FrostedGlass => 19,
+            Self::LightGlass => 19,
         }
     }
     pub fn from_id(value: &str) -> Self {
@@ -921,7 +921,7 @@ fn raw_themes() -> [Theme; ThemePreset::ALL.len()] {
         palettes::pure_black(),
         palettes::glass(),
         palettes::liquid_glass(),
-        palettes::frosted_glass(),
+        palettes::light_glass(),
     ]
     .map(|mut theme| {
         palettes::apply_code_colors(&mut theme);
@@ -1610,7 +1610,7 @@ mod tests {
                 theme.is_translucent(),
                 matches!(
                     other,
-                    ThemePreset::Glass | ThemePreset::LiquidGlass | ThemePreset::FrostedGlass
+                    ThemePreset::Glass | ThemePreset::LiquidGlass | ThemePreset::LightGlass
                 ),
                 "{other:?}"
             );
@@ -1761,10 +1761,10 @@ mod tests {
     }
 
     #[test]
-    fn frosted_glass_is_a_warm_light_glass_with_readable_ink() {
-        let preset = ThemePreset::FrostedGlass;
-        assert_eq!(ThemePreset::from_id("frosted-glass"), preset);
-        assert_eq!(preset.label(), "Frosted Glass");
+    fn light_glass_is_a_warm_light_glass_with_readable_ink() {
+        let preset = ThemePreset::LightGlass;
+        assert_eq!(ThemePreset::from_id("light-glass"), preset);
+        assert_eq!(preset.label(), "Light Glass");
         let theme = &raw_themes()[preset.index()];
         assert!(theme.is_translucent());
         assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");

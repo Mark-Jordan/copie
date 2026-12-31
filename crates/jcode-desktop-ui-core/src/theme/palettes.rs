@@ -592,11 +592,11 @@ pub(super) fn liquid_glass() -> Theme {
     theme
 }
 
-/// Frosted Glass: the warm light counterpart of the dark Glass palette — a
+/// Light Glass: the warm light counterpart of the dark Glass palette — a
 /// milky, warm-white glass instead of the cool blue Liquid Glass. Same
 /// single-layer rule: every region paints one translucent tint, and the alphas
 /// keep the dark ink at WCAG 4.5:1 over both a white and a black wallpaper.
-pub(super) fn frosted_glass() -> Theme {
+pub(super) fn light_glass() -> Theme {
     let mut theme = Palette {
         bg: 0xf7f2ea,
         panel: 0xfdfaf4,
