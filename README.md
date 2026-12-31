@@ -91,7 +91,10 @@ Templates only live in the repository:
   `~/.pi/agent` (`auth.json`, `models.json`, `settings.json` without
   `sessionDir`, `mcp.json`, `trust.json`, `copie-providers.json`, and
   `extensions/`). Sessions are never copied and existing files are never
-  overwritten; after that the two agent directories are fully independent.
+  overwritten; after that the two agent directories are independent, except
+  that every launch checks `~/.pi/agent/models.json` and syncs it over
+  `<state-dir>\agent\models.json` whenever its content changed since the last
+  sync (local desktop edits survive while the pi file is unchanged).
   Global `~/.agents/skills` is still discovered by pi because it is keyed off
   `HOME`, not the agent directory.
 

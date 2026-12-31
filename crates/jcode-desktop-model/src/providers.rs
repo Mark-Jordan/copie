@@ -180,10 +180,13 @@ const SEED_FILES: &[&str] = &[
     PREFERENCES_FILE,
 ];
 
+const MODELS_SYNC_MARKER: &str = ".pi-models-sync";
+
 /// Create copie's agent directory, copying the stock pi config once when the
 /// directory does not exist yet. Sessions are never copied, and `sessionDir`
 /// is dropped from the copied settings so sessions cannot point back at pi's
-/// directory. Existing files are never overwritten.
+/// directory. Existing files are never overwritten by seeding; on every launch
+/// `~/.pi/agent/models.json` is synced again only when its content changed.
 pub fn ensure_agent_dir() {
     static DONE: Mutex<bool> = Mutex::new(false);
     let mut done = DONE.lock().unwrap_or_else(|error| error.into_inner());
@@ -194,6 +197,29 @@ pub fn ensure_agent_dir() {
     let target = agent_dir();
     if let Some(legacy) = legacy_pi_agent_dir() {
         seed_agent_dir(&target, &legacy);
+        sync_legacy_models(&target, &legacy);
+    }
+}
+
+/// Copy `~/.pi/agent/models.json` over copie's copy when the source content
+/// differs from the last synced content, so local desktop edits survive
+/// restarts until the pi file actually changes.
+fn sync_legacy_models(target: &Path, legacy: &Path) {
+    if legacy == target {
+        return;
+    }
+    let Ok(bytes) = fs::read(legacy.join("models.json")) else {
+        return;
+    };
+    let marker = target.join(MODELS_SYNC_MARKER);
+    if fs::read(&marker).ok().as_deref() == Some(bytes.as_slice()) {
+        return;
+    }
+    if fs::create_dir_all(target).is_err() {
+        return;
+    }
+    if write_seed_file(&target.join("models.json"), &bytes) {
+        write_seed_file(&marker, &bytes);
     }
 }
 
@@ -233,15 +259,13 @@ fn seed_agent_dir(target: &Path, legacy: &Path) {
 
 /// Write through a temporary sibling so an interrupted seed never leaves a
 /// half-written config file behind.
-fn write_seed_file(destination: &Path, bytes: &[u8]) {
+fn write_seed_file(destination: &Path, bytes: &[u8]) -> bool {
     let name = destination
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("seed");
     let temporary = destination.with_file_name(format!("{name}.seed"));
-    if fs::write(&temporary, bytes).is_ok() {
-        let _ = fs::rename(&temporary, destination);
-    }
+    fs::write(&temporary, bytes).is_ok() && fs::rename(&temporary, destination).is_ok()
 }
 
 fn copy_dir(source: &Path, destination: &Path) {
@@ -2857,6 +2881,45 @@ mod tests {
             fs::read_to_string(target.join("settings.json"))
                 .unwrap()
                 .contains("desktop")
+        );
+    }
+
+    #[test]
+    fn startup_syncs_pi_models_only_when_source_changes() {
+        let root = temp_dir();
+        let legacy = root.path().join("legacy");
+        let target = root.path().join("agent");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("models.json"), r#"{"providers":{"a":{}}}"#).unwrap();
+
+        sync_legacy_models(&target, &legacy);
+        assert_eq!(
+            fs::read_to_string(target.join("models.json")).unwrap(),
+            r#"{"providers":{"a":{}}}"#
+        );
+
+        // Local edits survive while the pi file is unchanged.
+        fs::write(target.join("models.json"), r#"{"providers":{"local":{}}}"#).unwrap();
+        sync_legacy_models(&target, &legacy);
+        assert_eq!(
+            fs::read_to_string(target.join("models.json")).unwrap(),
+            r#"{"providers":{"local":{}}}"#
+        );
+
+        // A real change in the pi file is synced over.
+        fs::write(legacy.join("models.json"), r#"{"providers":{"b":{}}}"#).unwrap();
+        sync_legacy_models(&target, &legacy);
+        assert_eq!(
+            fs::read_to_string(target.join("models.json")).unwrap(),
+            r#"{"providers":{"b":{}}}"#
+        );
+
+        // A missing pi file leaves the desktop copy alone.
+        fs::remove_file(legacy.join("models.json")).unwrap();
+        sync_legacy_models(&target, &legacy);
+        assert_eq!(
+            fs::read_to_string(target.join("models.json")).unwrap(),
+            r#"{"providers":{"b":{}}}"#
         );
     }
 
