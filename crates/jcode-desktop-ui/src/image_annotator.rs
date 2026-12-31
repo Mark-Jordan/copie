@@ -1,6 +1,7 @@
 //! Image annotation overlay for composer attachments. Clicking a pasted image
-//! thumbnail opens a lightbox where regions are drawn as normalized rectangles
-//! and described in a stable, model-readable message sent with the image.
+//! thumbnail opens a lightbox where regions are drawn as normalized rectangles;
+//! sending draws the numbered colored boxes onto a copy of the image and sends
+//! it with a short, stable, model-readable legend.
 use super::*;
 
 /// A drag shorter than this in either axis is treated as a stray click.
@@ -54,14 +55,19 @@ impl AnnotationColor {
         }
     }
 
-    pub(crate) fn color(self) -> gpui::Rgba {
+    pub(crate) fn rgb8(self) -> [u8; 3] {
         match self {
-            Self::Red => gpui::rgb(0xE5484D),
-            Self::Yellow => gpui::rgb(0xF5A524),
-            Self::Green => gpui::rgb(0x30A46C),
-            Self::Blue => gpui::rgb(0x3E63DD),
-            Self::Purple => gpui::rgb(0x8E4EC6),
+            Self::Red => [0xE5, 0x48, 0x4D],
+            Self::Yellow => [0xF5, 0xA5, 0x24],
+            Self::Green => [0x30, 0xA4, 0x6C],
+            Self::Blue => [0x3E, 0x63, 0xDD],
+            Self::Purple => [0x8E, 0x4E, 0xC6],
         }
+    }
+
+    pub(crate) fn color(self) -> gpui::Rgba {
+        let [r, g, b] = self.rgb8();
+        gpui::rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
     }
 }
 
@@ -207,7 +213,128 @@ pub(crate) fn region_screen_rect(layout: &AnnotatorLayout, rect: &NormalizedRect
 }
 
 fn percent(value: f32) -> i32 {
-    (value * 100.0).round() as i32
+    let rounded = (value * 100.0).round() as i32;
+    // A drawn box is never empty, so never describe it as 0% wide or tall.
+    if value > 0.0 { rounded.max(1) } else { 0 }
+}
+
+/// 3x5 pixel digit glyphs, one byte per row, bits 2..0 left to right.
+const DIGIT_GLYPHS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b001, 0b001, 0b001],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
+fn fill_rect(
+    img: &mut image::RgbaImage,
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+    px: image::Rgba<u8>,
+) {
+    let x0 = x0.max(0);
+    let y0 = y0.max(0);
+    let x1 = x1.min(img.width() as i64);
+    let y1 = y1.min(img.height() as i64);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            img.put_pixel(x as u32, y as u32, px);
+        }
+    }
+}
+
+fn outline_rect(
+    img: &mut image::RgbaImage,
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
+    thickness: i64,
+    px: image::Rgba<u8>,
+) {
+    fill_rect(img, x0, y0, x1, y0 + thickness, px);
+    fill_rect(img, x0, y1 - thickness, x1, y1, px);
+    fill_rect(img, x0, y0, x0 + thickness, y1, px);
+    fill_rect(img, x1 - thickness, y0, x1, y1, px);
+}
+
+/// Draw the numbered colored boxes onto a copy of the image and encode it as
+/// lossless PNG. Returns `None` when there is nothing to draw or the bytes do
+/// not decode, so the caller can keep the pristine original.
+pub(crate) fn annotated_image_png(bytes: &[u8], regions: &[RegionAnnotation]) -> Option<Vec<u8>> {
+    if regions.is_empty() {
+        return None;
+    }
+    let mut canvas = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let width = canvas.width() as i64;
+    let height = canvas.height() as i64;
+    let min_dim = width.min(height);
+    let stroke = (min_dim / 150).max(3);
+    let unit = (min_dim / 150).max(2);
+    for (index, region) in regions.iter().enumerate() {
+        let rect = region.rect;
+        let left = ((rect.x.clamp(0.0, 1.0) * width as f32).round() as i64).clamp(0, width - 1);
+        let top = ((rect.y.clamp(0.0, 1.0) * height as f32).round() as i64).clamp(0, height - 1);
+        let right = (((rect.x + rect.w).clamp(0.0, 1.0) * width as f32).round() as i64)
+            .clamp(left + 1, width);
+        let bottom = (((rect.y + rect.h).clamp(0.0, 1.0) * height as f32).round() as i64)
+            .clamp(top + 1, height);
+        let [r, g, b] = region.color.rgb8();
+        let px = image::Rgba([r, g, b, 255]);
+        outline_rect(&mut canvas, left, top, right, bottom, stroke, px);
+
+        let label = (index + 1).to_string();
+        let digits = label.len() as i64;
+        let pad = unit;
+        let badge_w = (4 * digits - 1) * unit + 2 * pad;
+        let badge_h = 5 * unit + 2 * pad;
+        let gap = stroke.max(1);
+        let bx = left.min((width - badge_w).max(0));
+        let by = if top - gap - badge_h >= 0 {
+            top - gap - badge_h
+        } else if bottom + gap + badge_h <= height {
+            bottom + gap
+        } else {
+            (top + gap).min((height - badge_h).max(0))
+        };
+        fill_rect(&mut canvas, bx, by, bx + badge_w, by + badge_h, px);
+        let digit_x = bx + pad;
+        let digit_y = by + pad;
+        let white = image::Rgba([255, 255, 255, 255]);
+        for (position, ch) in label.bytes().enumerate() {
+            let glyph = DIGIT_GLYPHS[(ch - b'0') as usize];
+            let origin_x = digit_x + position as i64 * 4 * unit;
+            for (row, bits) in glyph.iter().enumerate() {
+                for col in 0..3 {
+                    if bits & (1 << (2 - col)) != 0 {
+                        let x = origin_x + col as i64 * unit;
+                        let y = digit_y + row as i64 * unit;
+                        fill_rect(&mut canvas, x, y, x + unit, y + unit, white);
+                    }
+                }
+            }
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    canvas.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+fn annotated_image_encoded(encoded: &str, regions: &[RegionAnnotation]) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let png = annotated_image_png(&bytes, regions)?;
+    Some(base64::engine::general_purpose::STANDARD.encode(png))
 }
 
 /// Stable annotation text sent to the model alongside the image.
@@ -226,6 +353,7 @@ pub(crate) fn annotation_message(
         return out;
     }
     out.push_str(" 用户标注：\n");
+    out.push_str("图中带编号的彩色边框是用户后加的标注，不属于图片内容；坐标为相对图片左上角的百分比。\n");
     for (index, region) in regions.iter().enumerate() {
         let rect = region.rect;
         out.push_str(&format!(
@@ -454,7 +582,9 @@ impl PromptInput {
             return;
         };
         let message = annotation_message(1, &attachment.annotations, &attachment.overall_note);
-        let images = vec![(attachment.media_type.clone(), attachment.encoded.clone())];
+        let images = vec![annotated_image_encoded(&attachment.encoded, &attachment.annotations)
+            .map(|encoded| ("image/png".to_string(), encoded))
+            .unwrap_or_else(|| (attachment.media_type.clone(), attachment.encoded.clone()))];
         let Some(send) = self.on_annotation_send.clone() else {
             return;
         };
@@ -956,6 +1086,7 @@ mod tests {
         assert_eq!(
             annotation_message(1, &regions, "请把这两处改掉"),
             "[图片 1] 用户标注：\n\
+             图中带编号的彩色边框是用户后加的标注，不属于图片内容；坐标为相对图片左上角的百分比。\n\
              - 区域 1（x=12%, y=20%, w=30%, h=15%，颜色：红）：这里有个按钮没对齐\n\
              - 区域 2（x=50%, y=10%, w=20%, h=20%，颜色：蓝）：这块文字错了\n\
              整体说明：请把这两处改掉"
@@ -977,19 +1108,82 @@ mod tests {
         let message = annotation_message(1, &regions, "  ");
         assert_eq!(
             message,
-            "[图片 1] 用户标注：\n- 区域 1（x=25%, y=50%, w=50%, h=25%，颜色：绿）：这里"
+            "[图片 1] 用户标注：\n\
+             图中带编号的彩色边框是用户后加的标注，不属于图片内容；坐标为相对图片左上角的百分比。\n\
+             - 区域 1（x=25%, y=50%, w=50%, h=25%，颜色：绿）：这里"
         );
         assert!(!message.contains("整体说明"));
         // Empty region description keeps the geometry without a dangling colon.
         let empty = vec![region(0.1, 0.2, 0.3, 0.4, AnnotationColor::Purple, "")];
         assert_eq!(
             annotation_message(1, &empty, ""),
-            "[图片 1] 用户标注：\n- 区域 1（x=10%, y=20%, w=30%, h=40%，颜色：紫）"
+            "[图片 1] 用户标注：\n\
+             图中带编号的彩色边框是用户后加的标注，不属于图片内容；坐标为相对图片左上角的百分比。\n\
+             - 区域 1（x=10%, y=20%, w=30%, h=40%，颜色：紫）"
         );
         // Percentages round to whole numbers and every color name is stable.
         let rounded = vec![region(0.126, 0.334, 0.501, 0.999, AnnotationColor::Yellow, "x")];
         let text = annotation_message(1, &rounded, "");
         assert!(text.contains("x=13%, y=33%, w=50%, h=100%，颜色：黄"), "{text}");
+        // A tiny non-empty box never rounds down to a zero-sized description.
+        let tiny = vec![region(0.5, 0.5, 0.002, 0.003, AnnotationColor::Red, "")];
+        let text = annotation_message(1, &tiny, "");
+        assert!(text.contains("x=50%, y=50%, w=1%, h=1%，颜色：红"), "{text}");
+    }
+
+    fn white_png(width: u32, height: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn annotated_image_draws_outline_and_numbered_badge_without_covering_interior() {
+        let original = white_png(400, 300);
+        let regions = vec![region(0.25, 0.25, 0.5, 0.5, AnnotationColor::Red, "")];
+        let png = annotated_image_png(&original, &regions).expect("regions draw");
+        let out = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(out.dimensions(), (400, 300));
+        let red = image::Rgba([0xE5, 0x48, 0x4D, 255]);
+        let white = image::Rgba([255, 255, 255, 255]);
+        // The border is drawn on the normalized rectangle's edge, inside it.
+        assert_eq!(*out.get_pixel(100, 150), red);
+        assert_eq!(*out.get_pixel(298, 150), red);
+        // Interior and outside stay untouched: no fill, no pixel loss.
+        assert_eq!(*out.get_pixel(200, 150), white);
+        assert_eq!(*out.get_pixel(50, 50), white);
+        // The number badge sits above the box: colored plate with a white digit.
+        // 300px tall image -> unit 2, badge 10x14 at x=100, y=58.
+        assert_eq!(*out.get_pixel(101, 59), red);
+        let mut digit_pixels = 0;
+        for y in 58..72 {
+            for x in 100..110 {
+                if *out.get_pixel(x, y) == white {
+                    digit_pixels += 1;
+                }
+            }
+        }
+        assert!(digit_pixels > 0, "the white digit is visible on the badge");
+
+        // Without regions the original bytes are kept untouched.
+        assert!(annotated_image_png(&original, &[]).is_none());
+    }
+
+    #[test]
+    fn annotated_image_preview_when_requested() {
+        let Some(path) = std::env::var_os("ANNOTATOR_PREVIEW_OUT") else {
+            return;
+        };
+        let original = test_image();
+        let regions = vec![
+            region(0.08, 0.12, 0.24, 0.18, AnnotationColor::Red, "这里有个按钮没对齐"),
+            region(0.55, 0.55, 0.3, 0.25, AnnotationColor::Blue, "这块文字错了"),
+        ];
+        let png = annotated_image_png(&original.bytes, &regions).unwrap();
+        std::fs::write(path, png).unwrap();
+        let message = annotation_message(1, &regions, "请把这两处改掉");
+        println!("{message}");
     }
 
     fn test_image() -> crate::clipboard_image::ClipboardImage {
@@ -1209,15 +1403,32 @@ mod tests {
         assert_eq!(
             content,
             "[图片 1] 用户标注：\n\
+             图中带编号的彩色边框是用户后加的标注，不属于图片内容；坐标为相对图片左上角的百分比。\n\
              - 区域 1（x=0%, y=0%, w=25%, h=25%，颜色：红）\n\
              - 区域 2（x=50%, y=50%, w=25%, h=25%，颜色：蓝）：这块文字错了"
         );
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].0, "image/png");
-        assert_eq!(
-            images[0].1,
-            base64::engine::general_purpose::STANDARD.encode(test_image().bytes)
-        );
+        let original = test_image();
+        let sent_bytes = base64::engine::general_purpose::STANDARD
+            .decode(&images[0].1)
+            .unwrap();
+        assert_ne!(sent_bytes, original.bytes, "the sent image carries the drawn boxes");
+        let sent = image::load_from_memory(&sent_bytes).unwrap().to_rgba8();
+        let pristine = image::load_from_memory(&original.bytes).unwrap().to_rgba8();
+        // The fixture file is 1000x600 regardless of its recorded test metadata.
+        assert_eq!(sent.dimensions(), (1000, 600));
+        // 600px tall -> 4px stroke; box 1 spans 0..250 x 0..150, box 2 500..750 x 300..450.
+        let red = image::Rgba([0xE5, 0x48, 0x4D, 255]);
+        let blue = image::Rgba([0x3E, 0x63, 0xDD, 255]);
+        assert_eq!(*sent.get_pixel(2, 60), red);
+        assert_eq!(*sent.get_pixel(501, 375), blue);
+        // Interiors keep the pasted pixels instead of a translucent fill.
+        assert_eq!(*sent.get_pixel(125, 75), *pristine.get_pixel(125, 75));
+        assert_eq!(*sent.get_pixel(625, 375), *pristine.get_pixel(625, 375));
+        // Numbered badges sit below box 1 (at the image top) and above box 2.
+        assert_eq!(*sent.get_pixel(1, 155), red);
+        assert_eq!(*sent.get_pixel(501, 269), blue);
         drop(recorded);
         // Sent attachments leave the strip and the annotator closes.
         input.read_with(vcx, |input, _| {

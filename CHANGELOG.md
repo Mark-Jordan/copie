@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Image annotations now draw the numbered colored boxes onto a lossless PNG copy of the sent image and include a one-line legend explaining that the borders are user-added marks with percentages measured from the top-left corner, so the model sees the marked region directly instead of reconstructing it from text coordinates alone.
+
 - Model picker rows no longer say "Usage history unavailable" under every model on the pi backend. Usage metadata is now derived from the persisted pi session responses, counting each user turn once per serving route and refreshing the catalog after a turn settles, so used models show their tracked turns and last-used time and unused models say "No recorded usage yet".
 
 - Rebranded legacy Jcode strings in the desktop app: visible window, menu, account, update, diagnostics, bundled applet and packaging copy, terminal identity and internal thread/temp names now read copie. Runtime account and login payloads still identify the subscription as `jcode`; their displayed labels are normalized to copie at the desktop boundary. External service identifiers (jcode.sh URLs, Jcode CLI/companion paths, .jcode paths, JCODE_* environment variables, applet/plugin protocol names, updater archive protocol) stay unchanged for compatibility.
