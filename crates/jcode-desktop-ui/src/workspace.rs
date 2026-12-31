@@ -314,9 +314,6 @@ mod tutorial;
 #[path = "onboarding_simulator.rs"]
 mod onboarding_simulator;
 
-#[path = "workspace_beta_notice.rs"]
-mod beta_notice;
-
 #[cfg(test)]
 #[path = "tutorial_geometry_tests.rs"]
 mod tutorial_geometry_tests;
@@ -870,8 +867,6 @@ pub struct Workspace {
     show_sidebar: bool,
     sidebar_custom_width: f32,
     sidebar_resizing: bool,
-    // Launch-only chrome. Reload snapshots must never re-open the notice.
-    show_beta_notice: bool,
     account_sign_in: account_sign_in::State,
     account_menu: account_menu::State,
     compact_sidebar_open: bool,
@@ -1238,7 +1233,6 @@ impl Workspace {
             single_panel,
             launch: launch.clone(),
             resume: None,
-            show_beta_notice: snapshot.is_none() && !single_panel,
             account_sign_in: account_sign_in::State::startup(),
             account_menu: account_menu::State::startup(),
             show_minimap: crate::config::minimap(),
@@ -1681,7 +1675,6 @@ impl Workspace {
             single_panel: false,
             launch: Default::default(),
             resume: None,
-            show_beta_notice: false,
             account_sign_in: account_sign_in::State::default(),
             account_menu: account_menu::State::default(),
             show_sidebar: true,
@@ -10040,7 +10033,6 @@ impl Render for Workspace {
                     && !this.overview_progress.is_animating()
                     && !this.account_sign_in.visible
                     && !this.settings_open
-                    && !this.show_beta_notice
                     && this.onboarding_launch.error.is_none()
                     && this.rename_editor.is_none()
                     && this.folder_picker_dir.is_none()
@@ -10259,9 +10251,6 @@ impl Render for Workspace {
             })
             .when(self.usage_reset.is_some(), |root| {
                 root.child(self.render_usage_reset(cx))
-            })
-            .when(self.show_beta_notice, |root| {
-                root.child(self.render_beta_notice(window, cx))
             })
             .children(self.render_applet_overlays(window, cx))
             .children(self.render_applet_consent(cx))

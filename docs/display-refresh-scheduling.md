@@ -45,9 +45,8 @@ is also requested elsewhere in the render path. The fallback exists for delayed
 compositor callbacks. It does not guarantee an 8 ms presentation interval and
 should not be used to infer a monitor's refresh rate.
 
-Two explicit animation-local limits are intentional:
+One explicit animation-local limit is intentional:
 
-- `workspace_beta_notice.rs`: 30 FPS countdown animation.
 - `tool_icon.rs`: 20 FPS icon animation.
 
 Neither imposes a whole-window cap. Idle/demand-driven windows need not continually

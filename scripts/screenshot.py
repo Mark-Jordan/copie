@@ -53,10 +53,6 @@ def main():
                              "(none: no plan yet, shows the upgrade choices)")
     parser.add_argument("--account-sign-in-interact", action="store_true",
                         help="verify account welcome, waiting, skip and Settings re-entry offline")
-    parser.add_argument("--beta-notice", action="store_true",
-                        help="capture the initial beta overlay instead of dismissing it")
-    parser.add_argument("--beta-notice-interact", action="store_true",
-                        help="verify startup beta overlay dismissal and native typing")
     parser.add_argument("--pinned-todo-interact", action="store_true",
                         help="verify pinned todo header styling survives expansion and collapse")
     parser.add_argument("--queue-interact", action="store_true",
@@ -171,7 +167,7 @@ def main():
     if args.onboarding_interact:
         others = any(value for key, value in vars(args).items()
                      if key.endswith("_interact") and key != "onboarding_interact")
-        if (others or args.preview_state or args.account_sign_in or args.beta_notice
+        if (others or args.preview_state or args.account_sign_in
                 or args.panels != 1 or args.learn_stage is not None or args.focus_panel is not None
                 or args.changelog or args.notification or args.swarm or args.worktrees or args.personal
                 or args.cloud_startup or args.release_status or args.mermaid_source
@@ -186,7 +182,7 @@ def main():
                      if key.endswith("_interact") and key != "accounts_sidebar_interact")
         if (others or args.panels != 1 or args.size != "1440x1000"
                 or args.layout_mode != "folder_tabs" or args.preview_state
-                or args.account_sign_in or args.beta_notice):
+                or args.account_sign_in):
             parser.error("accounts-sidebar-interact requires one panel, default size, folder tabs, and no other interactions or overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("accounts-sidebar-interact requires xdotool and tesseract")
@@ -197,7 +193,7 @@ def main():
                 or args.theme != "warm-neutral" or args.layout_mode != "folder_tabs"
                 or args.focus_panel is not None or args.learn_stage is not None
                 or args.preview_state is not None or args.changelog or args.notification
-                or args.account_sign_in or args.beta_notice):
+                or args.account_sign_in):
             parser.error("image-pane-interact requires --transcript image, default size/theme/layout, one panel, and no other interactions or overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("image-pane-interact requires xdotool and tesseract")
@@ -209,7 +205,7 @@ def main():
                 or args.transcript != "all" or args.focus_panel is not None
                 or args.learn_stage is not None or args.preview_state is not None
                 or args.changelog or args.notification or args.worktrees
-                or args.account_sign_in or args.beta_notice or args.ai_font):
+                or args.account_sign_in or args.ai_font):
             parser.error("swarm-interact requires the default single-panel size/theme/layout/transcript and no other interactions or overlays")
         if not shutil.which("xdotool") or not shutil.which("tesseract"):
             parser.error("swarm-interact requires xdotool and tesseract")
@@ -218,12 +214,6 @@ def main():
             or args.preview_state or args.changelog or args.account_sign_in
             or any(value for key, value in vars(args).items() if key.endswith("_interact"))):
         parser.error("cloud-startup requires --transcript empty, one panel, and no other interactive fixture")
-    if args.beta_notice_interact and not shutil.which("tesseract"):
-        parser.error("beta-notice-interact requires tesseract")
-    if (args.beta_notice or args.beta_notice_interact) and any(
-            value for key, value in vars(args).items()
-            if key.endswith("_interact") and key != "beta_notice_interact"):
-        parser.error("beta-notice modes cannot be combined with other interactions")
     if args.pending_interact:
         others = any(value for key, value in vars(args).items()
                      if key.endswith("_interact") and key != "pending_interact")
@@ -268,7 +258,7 @@ def main():
     if args.account_sign_in or args.account_sign_in_interact:
         others = any(value for key, value in vars(args).items()
                      if key.endswith("_interact") and key != "account_sign_in_interact")
-        if others or args.panels != 1 or args.learn_stage is not None or args.preview_state or args.beta_notice:
+        if others or args.panels != 1 or args.learn_stage is not None or args.preview_state:
             parser.error("account-sign-in requires one panel and no other interaction or overlay modes")
         if args.account_sign_in_interact and (args.size != "1440x1000" or not shutil.which("tesseract")):
             parser.error("account-sign-in-interact requires the default size and tesseract")
@@ -373,7 +363,7 @@ def main():
         if (others or args.panels != 1 or args.size != "1440x1000"
                 or args.transcript != "all" or args.theme != "warm-neutral"
                 or args.layout_mode != "folder_tabs" or args.preview_state
-                or args.learn_stage is not None or args.beta_notice):
+                or args.learn_stage is not None):
             parser.error("pinned-todo-interact requires the default one-panel chat fixture")
     if args.fps_header_interact and (args.panels != 4 or args.layout_mode != "folder_tabs"):
         parser.error("fps-header-interact requires four panels and folder_tabs layout")
@@ -588,11 +578,9 @@ def main():
                         detail = diagnostics.read_text() if diagnostics.exists() else ""
                         raise RuntimeError("App failed to render:\n" + app_log.read() + detail)
                     time.sleep(0.1)
-                # Capture the short-lived beta toast early enough to test typing
-                # while it is still visible. Other fixtures can fully settle.
-                time.sleep(0.8 if (args.beta_notice or args.beta_notice_interact) else 2)
+                time.sleep(2)
                 # Exercise the real launch overlay, then leave other fixtures unobscured.
-                if not (args.beta_notice or args.beta_notice_interact or args.account_sign_in or args.account_sign_in_interact or args.accounts or args.sign_in_steps
+                if not (args.account_sign_in or args.account_sign_in_interact or args.accounts or args.sign_in_steps
                         or args.changelog or args.queue_preview):
                     subprocess.run(["xdotool", "key", "--clearmodifiers", "Escape"],
                                    env=env, cwd=root, check=True, timeout=10)
@@ -719,9 +707,6 @@ def main():
                         raise RuntimeError("App exited while settling")
                 subprocess.run(["import", "-window", "root", "png:" + str(output)], env=env, cwd=root, check=True, timeout=15)
                 print(f"Screenshot: {output}\nFixture state: {state.read_text().strip()}")
-                if args.beta_notice_interact:
-                    from beta_notice_acceptance import verify
-                    verify(output, env, root)
                 if args.pending_interact:
                     from pending_submission_acceptance import verify
                     verify(output, env, root)

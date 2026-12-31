@@ -474,8 +474,6 @@ zh_hans_table! {
     "▣  computer" => "▣  此电脑",
     "Applets" => "小程序",
     "Revoke" => "撤销",
-    "Jcode Desktop is in beta testing" => "Jcode Desktop 正在测试阶段",
-    "Expect bugs. Please report anything that goes wrong." => "可能存在缺陷。如遇异常请反馈。",
     "Jcode Cloud" => "Jcode 云",
     "Retry connection" => "重试连接",
     "Use this computer" => "使用这台电脑",

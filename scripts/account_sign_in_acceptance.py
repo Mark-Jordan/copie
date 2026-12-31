@@ -49,26 +49,19 @@ def verify(output, env, root):
     ui.native("key", "--clearmodifiers", "shift+Tab")
     ui.capture("account-keyboard-continue")
     ui.native("key", "--clearmodifiers", "Return")
-    # The beta notice is independently optional (for example after restoring a
-    # snapshot). Prove Skip persisted and reached the workspace, not that a
-    # second onboarding screen happened to appear.
+    # Prove Skip persisted and reached the workspace, not that a second
+    # onboarding screen happened to appear.
     def skipped(image):
         current = ui.words(image, (0, 0, image.width, image.height), "account-skipped", psm=11)
-        try:
-            phrase_bounds(current, "Jcode Desktop is in beta testing")
-            return True
-        except AssertionError:
-            phrase_bounds(current, "chat")
-            return False
-    beta_visible = ui.wait_frame("account-skipped", skipped)
+        phrase_bounds(current, "chat")
+        return True
+    ui.wait_frame("account-skipped", skipped)
     saved = tomllib.loads(config.read_text())
     assert saved["workspace"]["account_sign_in_handled"] is True
     saved["workspace"].pop("account_sign_in_handled")
     if not saved["workspace"] and "workspace" not in original:
         saved.pop("workspace")
     assert saved == original, (saved, original)
-    if beta_visible:
-        ui.native("key", "Escape")
     current = words("account-workspace", "chat", sidebar=True)
     chat = phrase_bounds(current, "chat")
     nav_y = round((chat[1] + chat[3]) / 2)
