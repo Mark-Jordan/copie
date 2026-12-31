@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "copie-desktop-i18n"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "serde",
 ]
