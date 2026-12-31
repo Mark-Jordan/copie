@@ -3646,6 +3646,31 @@ mod tests {
     }
 
     #[test]
+    fn config_without_agents_section_keeps_the_personal_agent_on() {
+        // Existing users have a config with only [workspace]/[appearance].
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        fs::write(
+            &path,
+            "[workspace]\npinned_working_dir = 'C:\\\\Users\\\\Administrator'\n[appearance]\ntheme = \"paper\"\n",
+        )
+        .unwrap();
+        let config = config_at(&path);
+        assert!(config.personal, "the Personal Agent is on by default");
+        assert!(config.background_wake);
+        assert_eq!(config.project_workers, 3);
+        assert_eq!(config.compact_percent, 80);
+        assert_eq!(config.clarify_rounds, 3);
+        assert_eq!(config.clarify_timeout_min, 30);
+        assert!(!config.subagents);
+        assert!(!config.swarm);
+        // Turning it off explicitly is respected.
+        fs::write(&path, "[agents]\npersonal = false\n").unwrap();
+        assert!(!config_at(&path).personal);
+        assert!(config_at(&path).background_wake);
+    }
+
+    #[test]
     fn metadata_round_trips_and_lists_children() {
         let directory = tempfile::tempdir().unwrap();
         let record = SubagentRecord {

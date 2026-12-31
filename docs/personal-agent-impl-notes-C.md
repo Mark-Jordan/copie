@@ -103,3 +103,50 @@
 - `cargo test -p jcode-desktop-ui --lib -- sidebar_projects`：12 passed / 0 failed。
 - `cargo test -p jcode-desktop-ui --lib -- settings_modal_keeps_every_existing_setting_reachable`：1 passed。
 - `cargo test --workspace`：见回报（全量结果）。
+
+## 4. 修复：Personal Agent 行不显示（2026-12-31 现场）
+
+**现象**：新启动后侧栏没有常驻 Personal 行，只显示 `~` 项目组里的普通会话；`~/.copie/personal.json` 存在且
+`session_id=01a2c99e-...`，但 `~/.copie/agent/sessions/` 里没有对应 `.jsonl` 文件；`config.toml` 无 `[agents]` 段。
+
+**取证**：
+- `~/.copie/personal.json` 的 `created_at_ms == updated_at_ms == 1798678951790`（09:02 本次启动写入），
+  `session_file` 指向 `.../2026-12-31T01-02-31-313Z_01a2c99e-...jsonl`，磁盘上不存在；`copie.log` 无任何
+  `could not start the Personal Agent` 报错 → `ensure_personal_session` 成功启动 pi、拿到 `sessionId`/`sessionFile` 并写盘。
+- pi 的 SessionManager `_persist(entry)` 只在 `_hasConversation()` 为真时首次创建会话文件（`_hasConversation()` 要求有
+  消息条目）；`set_session_name` 追加的是 `session_info` 条目，不算会话内容 → 新建的 Personal 会话在第一条消息前没有文件。
+- `sessions::list_sessions()` 只枚举 `~/.copie/agent/sessions/` 里的 `.jsonl` 文件 → catalog 里没有
+  `role=personal` 的会话 → 桌面端启动不替换草稿、侧栏不置顶；用户没有入口给这个会话发第一条消息，
+  文件永远不会生成；进程退出后下一次启动 `ensure_personal_session` 又因记录的文件不存在再建一个新会话覆盖
+  `personal.json`，循环。
+
+**修点（harness 源头，不在显示层打补丁）**：
+- `pi_backend/sessions.rs`：
+  - `mark_personal_live` / `clear_personal_live` / `is_live_personal`：记录本 Bridge 拥有的（尚无文件的）
+    Personal 会话 id；
+  - `personal_meta(&PersonalRecord)`：从 `personal.json` 合成 `SessionMeta`（title `Personal Agent`、cwd、updated_at_ms、bytes 0）；
+  - `catalog_at(root, personal_dir, live)`：磁盘会话 + 仅当 `personal.json` 记录的 id 就是当前 live 的 Personal 会话
+    且磁盘还没有它的文件时补上合成条目；真实文件出现后以磁盘元数据为准（同 id 不重复）；
+  - `list_sessions()` 走 `catalog_at`；`find_session()` 保持只看磁盘文件（没有文件的会话不能 resume）。
+  - `info_with` 拆出 `info_with_personal(..., personal)`，便于测试角色/标题且不读真实 state 目录。
+- `pi_backend/mod.rs`：
+  - `plan_personal_session(existing, find, home, is_dir)`：记录的文件在磁盘存在才 `Reuse`；文件缺失（记录存在但会话文件
+    未创建）→ `Create { cwd }`（cwd 取记录的目录，不存在则家目录）——复现用户场景；
+  - `ensure_personal_session`：spawn 成功后 `mark_personal_live`，worker 退出时 `clear_personal_live`，
+    返回 `Some(personal_meta(&record))`（不再依赖磁盘 `find_session`）；
+  - `relocate_personal`：`personal_fork_source` 只在旧会话文件确实存在时 `--fork`，否则在目标目录新建；
+    切换后清旧 id、标记新 id 为 live；`Update::PersonalRelocated` 用磁盘 meta 或 `personal_meta(&record)` 兜底
+    （不再因新会话文件尚未生成而报错）；
+  - `session_worker` 空闲回收跳过 `is_live_personal`（Personal 会话常驻，不会因 30 分钟空闲从侧栏消失）。
+
+**测试（真实行为，正例+关键负例）**：
+- `sessions::tests::live_personal_session_is_listed_before_its_file_exists`：老配置无 `[agents]` + personal.json 存在
+  + 文件缺失 + live → catalog 出现 `Personal Agent`（role=personal、cwd、path）。
+- `sessions::tests::fileless_personal_record_without_a_live_worker_is_not_listed`：非 live / 无记录 → 不伪造行。
+- `sessions::tests::real_session_file_wins_over_the_live_personal_record`：文件出现后只用磁盘元数据、不重复。
+- `sessions::tests::find_session_only_matches_stored_files`：无文件时 `find_session` 返回 None。
+- `pi_backend::tests::personal_session_plan_recreates_a_record_whose_file_is_missing`：记录存在但文件缺失 → 新建
+  （cwd 用记录目录 / 目录不存在回退 home / 无记录用 home / 文件存在才 Reuse）。
+- `pi_backend::tests::personal_fork_source_ignores_a_session_file_that_was_never_written`：未写文件不 fork。
+- `subagents::tests::config_without_agents_section_keeps_the_personal_agent_on`：只有 `[workspace]`/`[appearance]`
+  的 config → `personal=true`、`background_wake=true`、默认数值；显式 `personal=false` 生效。

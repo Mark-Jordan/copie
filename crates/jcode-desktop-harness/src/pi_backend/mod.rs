@@ -474,14 +474,10 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     if canonical == previous_cwd {
         return Ok(json!({"relocated": false, "session_id": previous.session_id}));
     }
-    let old_session_file = previous
-        .session_file
-        .clone()
-        .or_else(|| {
-            sessions::find_session(&previous.session_id)
-                .map(|meta| meta.path.to_string_lossy().into_owned())
-        })
-        .ok_or_else(|| "the previous Personal session file was not found".to_string())?;
+    // pi writes a session file only after its first message, so a Personal
+    // session with no conversation has no file to fork. It still moves: a
+    // fresh session in the new directory loses nothing.
+    let old_session_file = personal_fork_source(&previous, |id| sessions::find_session(id));
     let launch = PiLaunch::resolve()?;
     let extensions = subagents::ensure_extensions()?;
     let session_token = ctx.control.issue_token();
@@ -491,7 +487,7 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     };
     let mut options = subagents::base_options(ctx, None, &env, &session_token);
     options.extensions = extensions;
-    options.fork = Some(PathBuf::from(&old_session_file));
+    options.fork = old_session_file;
     let rpc = PiRpc::spawn_with(&launch, &canonical, None, &options)?;
     let state = match fetch_state(&rpc) {
         Ok(state) => state,
@@ -516,6 +512,8 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     if let Some(worker) = lock_workers(&ctx.workers).remove(&previous.session_id) {
         let _ = worker.send(PiSessionCommand::Stop);
     }
+    sessions::clear_personal_live(&previous.session_id);
+    sessions::mark_personal_live(&new_id);
     ctx.control.revoke_session(&previous.session_id);
     // Control ownership moves; the sidebar grouping does not change.
     ctx.subagents
@@ -537,18 +535,21 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     let (tx, rx) = channel();
     let ctx_thread = ctx.clone();
     let worker_id = new_id.clone();
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name(format!("pi-session-{new_id}"))
         .spawn(move || {
             session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
-        })
-        .map_err(|error| format!("could not start session worker: {error}"))?;
+            sessions::clear_personal_live(&worker_id);
+        });
+    if let Err(error) = spawned {
+        sessions::clear_personal_live(&new_id);
+        return Err(format!("could not start session worker: {error}"));
+    }
     lock_workers(&ctx.workers).insert(new_id.clone(), tx);
-    let session = sessions::find_session(&new_id)
-        .map(|meta| meta.info("idle"))
-        .ok_or_else(|| "the new Personal session was not found on disk".to_string())?;
+    // The forked session may not have a file yet; the record describes it.
+    let meta = sessions::find_session(&new_id).unwrap_or_else(|| sessions::personal_meta(&record));
     let _ = ctx.updates.send(Update::PersonalRelocated {
-        session,
+        session: meta.info("idle"),
         previous_session_id: previous.session_id.clone(),
     });
     Ok(json!({
@@ -556,6 +557,21 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
         "session_id": new_id,
         "previous_session_id": previous.session_id,
     }))
+}
+
+/// The session file to fork for a directory switch, or `None` when the
+/// Personal session has no file yet (pi creates it with the first message).
+fn personal_fork_source(
+    record: &projects::PersonalRecord,
+    find: impl Fn(&str) -> Option<sessions::SessionMeta>,
+) -> Option<PathBuf> {
+    record
+        .session_file
+        .as_deref()
+        .filter(|file| !file.trim().is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .or_else(|| find(&record.session_id).map(|meta| meta.path).filter(|path| path.is_file()))
 }
 
 fn default_cwd() -> PathBuf {
@@ -575,21 +591,51 @@ fn default_cwd() -> PathBuf {
 /// Make sure a Personal Agent session exists and is recorded in
 /// `~/.copie/personal.json`. A restart reuses the recorded session; only a
 /// missing one is created (in the recorded cwd, or the home directory).
+/// What to do with the recorded Personal Agent session at startup.
+#[derive(Debug)]
+enum PersonalSessionPlan {
+    /// The recorded session still has its file on disk, so pi can resume it.
+    Reuse(sessions::SessionMeta),
+    /// No usable session exists: pi writes a session file only after its first
+    /// message, so a recorded id without a file has nothing to resume.
+    Create { cwd: PathBuf },
+}
+
+/// Decide whether the recorded Personal session can be reused. `find` looks
+/// the session up on disk; a recorded id whose file is missing (for example a
+/// session that was created but never received a message) is recreated.
+fn plan_personal_session(
+    existing: Option<&projects::PersonalRecord>,
+    find: impl Fn(&str) -> Option<sessions::SessionMeta>,
+    home: impl FnOnce() -> PathBuf,
+    is_dir: impl Fn(&std::path::Path) -> bool,
+) -> PersonalSessionPlan {
+    if let Some(record) = existing
+        && let Some(meta) = find(&record.session_id)
+    {
+        return PersonalSessionPlan::Reuse(meta);
+    }
+    let cwd = existing
+        .map(|record| PathBuf::from(&record.cwd))
+        .filter(|path| is_dir(path))
+        .unwrap_or_else(home);
+    PersonalSessionPlan::Create { cwd }
+}
+
 fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta> {
     if !subagents::config().personal {
         return None;
     }
     let existing = projects::load_personal_at(&ctx.personal_dir);
-    if let Some(record) = &existing
-        && let Some(meta) = sessions::find_session(&record.session_id)
-    {
-        return Some(meta);
-    }
-    let cwd = existing
-        .as_ref()
-        .map(|record| PathBuf::from(&record.cwd))
-        .filter(|path| path.is_dir())
-        .unwrap_or_else(sessions::home_dir);
+    let cwd = match plan_personal_session(
+        existing.as_ref(),
+        sessions::find_session,
+        sessions::home_dir,
+        |path| path.is_dir(),
+    ) {
+        PersonalSessionPlan::Reuse(meta) => return Some(meta),
+        PersonalSessionPlan::Create { cwd } => cwd,
+    };
     let launch = match PiLaunch::resolve() {
         Ok(launch) => launch,
         Err(error) => {
@@ -653,18 +699,23 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
     let (tx, rx) = channel();
     let ctx_thread = ctx.clone();
     let worker_id = session_id.clone();
+    // pi has not written this session's file yet, so the catalog learns about
+    // it from this marker until the first message flushes the file.
+    sessions::mark_personal_live(&session_id);
     if std::thread::Builder::new()
         .name(format!("pi-session-{session_id}"))
         .spawn(move || {
             session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
+            sessions::clear_personal_live(&worker_id);
         })
         .is_err()
     {
+        sessions::clear_personal_live(&session_id);
         ctx.control.revoke_session(&session_id);
         return None;
     }
     lock_workers(&ctx.workers).insert(session_id.clone(), tx);
-    sessions::find_session(&session_id)
+    Some(sessions::personal_meta(&record))
 }
 
 fn spawn_create(
@@ -1983,6 +2034,7 @@ fn session_worker(
         if activity.timed_out(Instant::now())
             && !state.streaming
             && !lock_watched(&context.watched).contains(session_id)
+            && !sessions::is_live_personal(session_id)
         {
             // A command routed while we were deciding must be handled, not
             // dropped. Holding the workers lock keeps routing out until the
@@ -2050,6 +2102,104 @@ fn text_field(record: &Value, field: &str) -> String {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    fn stored_personal_meta(id: &str) -> sessions::SessionMeta {
+        sessions::SessionMeta {
+            id: id.into(),
+            path: std::env::temp_dir().join(format!("{id}.jsonl")),
+            cwd: Some("/home/user".into()),
+            name: Some("Personal Agent".into()),
+            first_user: None,
+            parent_session_id: None,
+            updated_at_ms: 7,
+            bytes: 12,
+        }
+    }
+
+    #[test]
+    fn personal_session_plan_recreates_a_record_whose_file_is_missing() {
+        let record = projects::PersonalRecord {
+            session_id: "personal-old".into(),
+            session_file: Some("/nonexistent/personal-old.jsonl".into()),
+            cwd: "/home/user".into(),
+            previous_session_ids: Vec::new(),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        };
+        // The recorded session has no file on disk: nothing to resume, so a
+        // fresh session is created in the recorded directory.
+        match plan_personal_session(Some(&record), |_| None, || PathBuf::from("/"), |_| true) {
+            PersonalSessionPlan::Create { cwd } => assert_eq!(cwd, PathBuf::from("/home/user")),
+            other => panic!("expected a fresh session, got {other:?}"),
+        }
+        // A directory that no longer exists falls back to the home directory.
+        match plan_personal_session(Some(&record), |_| None, || PathBuf::from("/home"), |_| false)
+        {
+            PersonalSessionPlan::Create { cwd } => assert_eq!(cwd, PathBuf::from("/home")),
+            other => panic!("expected a fresh session, got {other:?}"),
+        }
+        // No record at all: create in the home directory.
+        match plan_personal_session(None, |_| None, || PathBuf::from("/home"), |_| true) {
+            PersonalSessionPlan::Create { cwd } => assert_eq!(cwd, PathBuf::from("/home")),
+            other => panic!("expected a fresh session, got {other:?}"),
+        }
+        // The file is still on disk: reuse the recorded session.
+        let meta = stored_personal_meta("personal-old");
+        match plan_personal_session(
+            Some(&record),
+            |id| (id == "personal-old").then(|| meta.clone()),
+            || PathBuf::from("/home"),
+            |_| true,
+        ) {
+            PersonalSessionPlan::Reuse(found) => assert_eq!(found.id, "personal-old"),
+            other => panic!("expected the recorded session, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn personal_fork_source_ignores_a_session_file_that_was_never_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("never-written.jsonl");
+        let record = projects::PersonalRecord {
+            session_id: "personal-1".into(),
+            session_file: Some(missing.to_string_lossy().into_owned()),
+            cwd: "/home/user".into(),
+            previous_session_ids: Vec::new(),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        };
+        assert_eq!(
+            personal_fork_source(&record, |_| None),
+            None,
+            "a Personal session with no conversation has no file to fork"
+        );
+        // Once the file exists, relocating forks from it.
+        std::fs::write(&missing, "{}\n").unwrap();
+        assert_eq!(
+            personal_fork_source(&record, |_| None),
+            Some(missing.clone())
+        );
+        // A record without a path falls back to the on-disk session lookup.
+        let mut no_path = record.clone();
+        no_path.session_file = None;
+        assert_eq!(
+            personal_fork_source(&no_path, |_| None),
+            None,
+            "a lookup that finds no file yields no fork source"
+        );
+        assert_eq!(
+            personal_fork_source(&no_path, |id| (id == "personal-1").then(|| stored_personal_meta(id))),
+            None,
+            "the synthesized meta path does not exist on disk"
+        );
+        let existing = stored_personal_meta("personal-1");
+        let mut with_path = existing.clone();
+        with_path.path = missing.clone();
+        assert_eq!(
+            personal_fork_source(&no_path, |_| Some(with_path.clone())),
+            Some(missing)
+        );
+    }
 
     #[test]
     fn processing_conflict_detection_matches_pi_message() {

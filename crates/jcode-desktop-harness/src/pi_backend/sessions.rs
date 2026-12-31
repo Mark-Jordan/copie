@@ -77,6 +77,20 @@ impl SessionMeta {
         record: Option<&super::subagents::SubagentRecord>,
         project: Option<&super::projects::ProjectRecord>,
     ) -> SessionInfo {
+        let personal = super::subagents::is_personal_session(&self.id);
+        self.info_with_personal(status, record, project, personal)
+    }
+
+    /// The same metadata with the Personal Agent flag supplied by the caller,
+    /// so the catalog can describe the live Personal session before its file
+    /// exists and tests do not read the machine's real state directory.
+    fn info_with_personal(
+        &self,
+        status: &str,
+        record: Option<&super::subagents::SubagentRecord>,
+        project: Option<&super::projects::ProjectRecord>,
+        personal: bool,
+    ) -> SessionInfo {
         let agent_label = record
             .map(|record| record.label.clone())
             .filter(|label| !label.trim().is_empty())
@@ -98,7 +112,6 @@ impl SessionMeta {
             .map(|record| record.parent_session_id.clone())
             .filter(|parent| !parent.trim().is_empty())
             .or_else(|| self.parent_session_id.clone());
-        let personal = super::subagents::is_personal_session(&self.id);
         let role = if personal {
             Some("personal".to_string())
         } else {
@@ -154,27 +167,127 @@ fn meta_cache() -> &'static MetaCache {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// List every stored pi session, newest first.
-pub fn list_sessions() -> Vec<SessionInfo> {
+/// Session id of the Personal Agent worker this Bridge owns, if any. pi only
+/// writes a session file once the conversation has a message, so the fileless
+/// Personal session exists only here until its first turn.
+fn live_personal() -> &'static Mutex<Option<String>> {
+    static LIVE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    LIVE.get_or_init(|| Mutex::new(None))
+}
+
+/// Record the Personal Agent session whose pi process this Bridge started.
+pub fn mark_personal_live(session_id: &str) {
+    *live_personal()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(session_id.to_string());
+}
+
+/// Forget the live Personal session when its worker ends.
+pub fn clear_personal_live(session_id: &str) {
+    let mut live = live_personal()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if live.as_deref() == Some(session_id) {
+        *live = None;
+    }
+}
+
+/// Whether `session_id` is the Personal Agent worker this Bridge owns. The
+/// idle worker reaper keeps it so the pinned row never disappears.
+pub fn is_live_personal(session_id: &str) -> bool {
+    live_personal()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_deref()
+        == Some(session_id)
+}
+
+/// The catalog entry for a Personal session pi has not written to disk yet.
+pub fn personal_meta(record: &super::projects::PersonalRecord) -> SessionMeta {
+    let path = record
+        .session_file
+        .as_deref()
+        .filter(|file| !file.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| sessions_dir().join(format!("{}.jsonl", record.session_id)));
+    SessionMeta {
+        id: record.session_id.clone(),
+        path,
+        cwd: Some(record.cwd.clone()).filter(|cwd| !cwd.trim().is_empty()),
+        name: Some("Personal Agent".into()),
+        first_user: None,
+        parent_session_id: None,
+        updated_at_ms: record.updated_at_ms,
+        bytes: 0,
+    }
+}
+
+/// Add the live Personal session when its file is missing. A real file always
+/// wins: once pi writes it the disk metadata is authoritative.
+fn include_live_personal(
+    sessions: &mut Vec<SessionMeta>,
+    record: Option<super::projects::PersonalRecord>,
+    live: Option<&str>,
+) {
+    let (Some(record), Some(live)) = (record, live) else {
+        return;
+    };
+    if record.session_id != live {
+        return;
+    }
+    if sessions.iter().any(|meta| meta.id == record.session_id) {
+        return;
+    }
+    sessions.push(personal_meta(&record));
+}
+
+/// Stored sessions from `root` plus the live fileless Personal session.
+fn catalog_at(root: &Path, personal_dir: &Path, live: Option<&str>) -> Vec<SessionMeta> {
     let mut sessions: Vec<SessionMeta> = Vec::new();
-    let root = sessions_dir();
-    for path in session_files(&root) {
+    for path in session_files(root) {
         if let Some(meta) = session_meta(&path) {
             sessions.push(meta);
         }
     }
+    include_live_personal(
+        &mut sessions,
+        super::projects::load_personal_at(personal_dir),
+        live,
+    );
     sessions.sort_by(|a, b| {
         b.updated_at_ms
             .cmp(&a.updated_at_ms)
             .then_with(|| a.id.cmp(&b.id))
     });
-    sessions.iter().map(|meta| meta.info("idle")).collect()
+    sessions
+}
+
+/// List every stored pi session, newest first, including the Personal Agent
+/// session the Bridge created before pi wrote its file.
+pub fn list_sessions() -> Vec<SessionInfo> {
+    let live = live_personal()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    catalog_at(
+        &sessions_dir(),
+        &super::subagents::state_dir(),
+        live.as_deref(),
+    )
+    .iter()
+    .map(|meta| meta.info("idle"))
+    .collect()
 }
 
 /// Find one session's metadata by pi session id.
 pub fn find_session(session_id: &str) -> Option<SessionMeta> {
-    let root = sessions_dir();
-    for path in session_files(&root) {
+    find_session_at(&sessions_dir(), session_id)
+}
+
+/// Find one stored session file under `root`. Disk only: a session that has
+/// no file yet cannot be resumed.
+fn find_session_at(root: &Path, session_id: &str) -> Option<SessionMeta> {
+    for path in session_files(root) {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
@@ -733,6 +846,103 @@ mod tests {
         );
         std::fs::remove_file(&parent).unwrap();
         assert_eq!(parent_session_id_from_header(&header), None);
+    }
+
+    fn personal_record(session_id: &str, session_file: Option<&str>) -> super::super::projects::PersonalRecord {
+        super::super::projects::PersonalRecord {
+            session_id: session_id.into(),
+            session_file: session_file.map(str::to_owned),
+            cwd: "/home/user".into(),
+            previous_session_ids: Vec::new(),
+            created_at_ms: 1,
+            updated_at_ms: 42,
+        }
+    }
+
+    #[test]
+    fn live_personal_session_is_listed_before_its_file_exists() {
+        // The old-user layout: personal.json recorded a session, pi never
+        // wrote its file (it only flushes a file once there is a message),
+        // and the config has no [agents] section.
+        let sessions_root = tempfile::tempdir().unwrap();
+        let personal_dir = tempfile::tempdir().unwrap();
+        let missing = sessions_root.path().join("2026-12-31T01-02-31-313Z_personal-1.jsonl");
+        assert!(!missing.exists());
+        let record = personal_record("personal-1", Some(&missing.to_string_lossy()));
+        super::super::projects::save_personal_at(personal_dir.path(), &record).unwrap();
+
+        let catalog = catalog_at(sessions_root.path(), personal_dir.path(), Some("personal-1"));
+        assert_eq!(catalog.len(), 1);
+        let meta = &catalog[0];
+        assert_eq!(meta.id, "personal-1");
+        assert_eq!(meta.cwd.as_deref(), Some("/home/user"));
+        assert_eq!(meta.name.as_deref(), Some("Personal Agent"));
+        assert_eq!(meta.path, missing);
+        assert_eq!(meta.bytes, 0);
+        assert_eq!(meta.updated_at_ms, 42);
+        let info = meta.info_with_personal("idle", None, None, true);
+        assert_eq!(info.role.as_deref(), Some("personal"));
+        assert_eq!(info.title.as_deref(), Some("Personal Agent"));
+        assert_eq!(info.working_dir.as_deref(), Some("/home/user"));
+        assert_eq!(info.parent_session_id, None);
+    }
+
+    #[test]
+    fn fileless_personal_record_without_a_live_worker_is_not_listed() {
+        // A dead or replaced session must not be offered to the UI: clicking it
+        // could only fail to resume. The Bridge creates a new one at startup.
+        let sessions_root = tempfile::tempdir().unwrap();
+        let personal_dir = tempfile::tempdir().unwrap();
+        let record = personal_record("personal-1", None);
+        super::super::projects::save_personal_at(personal_dir.path(), &record).unwrap();
+        assert!(catalog_at(sessions_root.path(), personal_dir.path(), None).is_empty());
+        assert!(
+            catalog_at(sessions_root.path(), personal_dir.path(), Some("another-session")).is_empty()
+        );
+        // No personal record at all: a live marker alone invents nothing.
+        let empty_dir = tempfile::tempdir().unwrap();
+        assert!(
+            catalog_at(sessions_root.path(), empty_dir.path(), Some("personal-1")).is_empty()
+        );
+    }
+
+    #[test]
+    fn real_session_file_wins_over_the_live_personal_record() {
+        let sessions_root = tempfile::tempdir().unwrap();
+        let personal_dir = tempfile::tempdir().unwrap();
+        let file = sessions_root.path().join("2026-12-31T02-00-00-000Z_personal-1.jsonl");
+        std::fs::write(
+            &file,
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session", "id": "personal-1", "cwd": "/home/user"}),
+                json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}})
+            ),
+        )
+        .unwrap();
+        let record = personal_record("personal-1", Some(&file.to_string_lossy()));
+        super::super::projects::save_personal_at(personal_dir.path(), &record).unwrap();
+        let catalog = catalog_at(sessions_root.path(), personal_dir.path(), Some("personal-1"));
+        assert_eq!(catalog.len(), 1, "the file and the record describe one session");
+        assert!(catalog[0].bytes > 0, "the disk metadata is authoritative");
+        assert_eq!(catalog[0].path, file);
+    }
+
+    #[test]
+    fn find_session_only_matches_stored_files() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("2026_personal-1.jsonl");
+        std::fs::write(
+            &file,
+            format!("{}\n", json!({"type": "session", "id": "personal-1", "cwd": "/home/user"})),
+        )
+        .unwrap();
+        assert!(find_session_at(root.path(), "personal-1").is_some());
+        std::fs::remove_file(&file).unwrap();
+        assert!(
+            find_session_at(root.path(), "personal-1").is_none(),
+            "a fileless session cannot be resumed"
+        );
     }
 
     #[test]
