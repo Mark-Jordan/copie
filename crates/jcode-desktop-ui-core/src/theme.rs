@@ -1781,10 +1781,13 @@ mod tests {
         let theme = &raw_themes()[preset.index()];
         assert!(theme.is_translucent());
         assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");
-        // Pure white paper: no warm yellow cast, and not the cool blue Liquid Glass.
+        // Bright white paper: no warm yellow cast, and not the cool blue Liquid Glass.
         assert!((theme.BG.r - theme.BG.b).abs() < 0.001);
         assert!((theme.PANEL_BG.r - theme.PANEL_BG.b).abs() < 0.001);
         assert!((theme.INPUT_BG.r - theme.INPUT_BG.b).abs() < 0.001);
+        assert!(theme.BG.r > 0.97, "bright white canvas");
+        assert!(theme.PANEL_BG.r > 0.99, "bright white panel");
+        assert!(theme.INPUT_BG.r > 0.99, "bright white input");
         let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
         assert!(liquid.PANEL_BG.b > liquid.PANEL_BG.r);
         // Dark ink, not light ink, on every light surface.

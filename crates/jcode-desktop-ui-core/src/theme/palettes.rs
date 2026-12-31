@@ -599,10 +599,10 @@ pub(super) fn liquid_glass() -> Theme {
 /// wallpaper.
 pub(super) fn light_glass() -> Theme {
     let mut theme = Palette {
-        bg: 0xf7f7f7,
-        panel: 0xfdfdfd,
-        raised: 0xebebeb,
-        border: 0x808080,
+        bg: 0xfbfbfb,
+        panel: 0xffffff,
+        raised: 0xf2f2f2,
+        border: 0x8a8a8a,
         text: 0x1a1a1a,
         muted: 0x4a4a4a,
         accent: 0x4d4d4d,
@@ -615,14 +615,14 @@ pub(super) fn light_glass() -> Theme {
         warn: 0x8a5a1a,
     }
     .theme();
-    theme.BG = rgba_c(0xf7f7f7cc);
+    theme.BG = rgba_c(0xfbfbfbcc);
     theme.CANVAS_DOT = rgba_c(0x1a1a1a12);
-    theme.PANEL_BG = rgba_c(0xfdfdfdcc);
-    theme.HEADER_BG = rgba_c(0xf0f0f0d1);
+    theme.PANEL_BG = rgba_c(0xffffffcc);
+    theme.HEADER_BG = rgba_c(0xf7f7f7d1);
     theme.PANEL_BORDER = rgba_c(0x80808038);
     theme.PANEL_BORDER_FOCUS = rgba_c(0x4d4d4d8c);
     theme.PANEL_BORDER_IDLE = rgba_c(0x00000000);
-    theme.TEXT = rgb_c(0x181818);
+    theme.TEXT = rgb_c(0x161616);
     theme.TEXT_DIM = rgb_c(0x4a4a4a);
     theme.TEXT_FAINT = rgb_c(0x555555);
     theme.TEXT_USER = rgb_c(0x141414);
@@ -632,21 +632,21 @@ pub(super) fn light_glass() -> Theme {
     theme.ACCENT_MUTED = rgb_c(0x404040);
     theme.USER_ACCENT = rgb_c(0x4d4d4d);
     theme.AI_ACCENT = rgb_c(0x2f6b62);
-    theme.USER_BG = rgb_c(0xf2f2f2);
+    theme.USER_BG = rgb_c(0xf6f6f6);
     theme.PROMPT_TINT_STRENGTH = 0.04;
-    theme.TOOL_BG = rgba_c(0xebebebcc);
+    theme.TOOL_BG = rgba_c(0xf2f2f2cc);
     theme.TOOL_TEXT = rgb_c(0x383838);
     theme.TOOL_BORDER = rgba_c(0x8080802e);
     theme.REASONING_BG = rgba_c(0x80808012);
     theme.ERROR_BG = rgba_c(0xa336361f);
-    theme.CODE_BG = rgba_c(0xf4f4f4d1);
+    theme.CODE_BG = rgba_c(0xf8f8f8d1);
     theme.CODE_BORDER = rgba_c(0x8080802e);
-    theme.CODE_HEADER_BG = rgba_c(0xe8e8e8d1);
+    theme.CODE_HEADER_BG = rgba_c(0xedededd1);
     theme.CODE_GUTTER = rgb_c(0x555555);
-    theme.INLINE_CODE_BG = rgba_c(0xe4e4e4d9);
+    theme.INLINE_CODE_BG = rgba_c(0xe9e9e9d9);
     theme.QUOTE_BG = rgba_c(0x80808014);
     theme.TABLE_STRIPE = rgba_c(0x8080800f);
-    theme.INPUT_BG = rgba_c(0xfbfbfbd1);
+    theme.INPUT_BG = rgba_c(0xffffffd1);
     theme.INPUT_BORDER = rgba_c(0x4d4d4d52);
     theme.CURSOR = theme.TEXT;
     theme.HEADING = theme.TEXT;
@@ -660,6 +660,6 @@ pub(super) fn light_glass() -> Theme {
     theme.MINIMAP_VIEWPORT = rgba_c(0x4d4d4d66);
     theme.MINIMAP_PANEL = rgb_c(0xa8a8a8);
     theme.MINIMAP_PANEL_BUSY = rgb_c(0x4d4d4d);
-    theme.MINIMAP_BG = rgba_c(0xf4f4f4e6);
+    theme.MINIMAP_BG = rgba_c(0xf8f8f8e6);
     theme
 }
