@@ -165,6 +165,18 @@ impl Theme {
         }
     }
 
+    /// Fill for a text input. A translucent palette already paints the single
+    /// glass layer for the whole window; painting `INPUT_BG` on top would add
+    /// a second layer and Windows accumulates destination alpha, so the field
+    /// would turn into an opaque dark block against the glass around it.
+    pub fn input_background(&self) -> Rgba {
+        if self.is_translucent() {
+            gpui::transparent_black().into()
+        } else {
+            self.INPUT_BG
+        }
+    }
+
     pub fn global() -> &'static Self {
         let palettes = themes();
         let active = ACTIVE_THEME.load(Ordering::Acquire);
@@ -264,10 +276,17 @@ impl Theme {
 
     /// Window background the settled palette needs.
     pub fn window_background() -> gpui::WindowBackgroundAppearance {
-        if Self::selected().is_translucent() {
-            gpui::WindowBackgroundAppearance::Blurred
+        if !Self::selected().is_translucent() {
+            return gpui::WindowBackgroundAppearance::Opaque;
+        }
+        if Self::background_opacity() < 1.0 {
+            // Below full opacity the user is asking to see through the window.
+            // The acrylic backdrop blurs the desktop into one flat color, so
+            // lowering the alpha only washed the tint out instead of showing
+            // the desktop; a plain transparent backdrop keeps it visible.
+            gpui::WindowBackgroundAppearance::Transparent
         } else {
-            gpui::WindowBackgroundAppearance::Opaque
+            gpui::WindowBackgroundAppearance::Blurred
         }
     }
 
@@ -317,9 +336,50 @@ impl Theme {
         if opacity >= 1.0 {
             return;
         }
-        for color in [&mut self.BG, &mut self.PANEL_BG, &mut self.HEADER_BG] {
-            color.a *= opacity;
+        let floors = [
+            self.legibility_floor(self.BG),
+            self.legibility_floor(self.PANEL_BG),
+            self.legibility_floor(self.HEADER_BG),
+        ];
+        for (color, floor) in [&mut self.BG, &mut self.PANEL_BG, &mut self.HEADER_BG]
+            .into_iter()
+            .zip(floors)
+        {
+            color.a = (color.a * opacity).max(floor);
         }
+    }
+
+    /// Smallest alpha at which `role` still keeps both primary and dim text at
+    /// WCAG 4.5:1 over the worst-case wallpaper (white behind a dark palette,
+    /// black behind a light one). The opacity slider stops there: below it the
+    /// desktop washes the surface out and the ink can no longer be read.
+    fn legibility_floor(&self, role: Rgba) -> f32 {
+        let wallpaper = if srgb_luminance(self.TEXT) > 0.5 {
+            rgb(0xffffff)
+        } else {
+            rgb(0x000000)
+        };
+        let passes = |alpha: f32| {
+            let surface = over_opaque(Rgba { a: alpha, ..role }, wallpaper);
+            contrast_ratio(self.TEXT, surface) >= 4.5
+                && contrast_ratio(self.TEXT_DIM, surface) >= 4.5
+        };
+        if !passes(1.0) {
+            return 1.0;
+        }
+        if passes(0.0) {
+            return 0.0;
+        }
+        let (mut low, mut high) = (0.0f32, 1.0f32);
+        for _ in 0..24 {
+            let mid = (low + high) * 0.5;
+            if passes(mid) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        high
     }
 
     /// Background for a window's root canvas. Below full opacity the regions
@@ -500,10 +560,11 @@ pub enum ThemePreset {
     PureBlack,
     Glass,
     LiquidGlass,
+    FrostedGlass,
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::WarmNeutral,
         Self::WarmStudio,
         Self::NeutralDark,
@@ -523,6 +584,7 @@ impl ThemePreset {
         Self::PureBlack,
         Self::Glass,
         Self::LiquidGlass,
+        Self::FrostedGlass,
     ];
     pub const fn id(self) -> &'static str {
         match self {
@@ -545,6 +607,7 @@ impl ThemePreset {
             Self::PureBlack => "pure-black",
             Self::Glass => "glass",
             Self::LiquidGlass => "liquid-glass",
+            Self::FrostedGlass => "frosted-glass",
         }
     }
     pub const fn label(self) -> &'static str {
@@ -568,6 +631,7 @@ impl ThemePreset {
             Self::PureBlack => "Pure Black",
             Self::Glass => "Glass",
             Self::LiquidGlass => "Liquid Glass",
+            Self::FrostedGlass => "Frosted Glass",
         }
     }
     const fn index(self) -> usize {
@@ -591,6 +655,7 @@ impl ThemePreset {
             Self::PureBlack => 16,
             Self::Glass => 17,
             Self::LiquidGlass => 18,
+            Self::FrostedGlass => 19,
         }
     }
     pub fn from_id(value: &str) -> Self {
@@ -856,6 +921,7 @@ fn raw_themes() -> [Theme; ThemePreset::ALL.len()] {
         palettes::pure_black(),
         palettes::glass(),
         palettes::liquid_glass(),
+        palettes::frosted_glass(),
     ]
     .map(|mut theme| {
         palettes::apply_code_colors(&mut theme);
@@ -865,6 +931,38 @@ fn raw_themes() -> [Theme; ThemePreset::ALL.len()] {
 
 fn build_themes(background_opacity: f32) -> [Theme; ThemePreset::ALL.len()] {
     raw_themes().map(|theme| Theme::configured(theme, background_opacity))
+}
+
+/// WCAG relative luminance of an sRGB color.
+fn srgb_luminance(color: Rgba) -> f32 {
+    let channel = |value: f32| {
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// WCAG contrast ratio between two opaque colors.
+fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    let (bright, dark) = if srgb_luminance(a) > srgb_luminance(b) {
+        (srgb_luminance(a), srgb_luminance(b))
+    } else {
+        (srgb_luminance(b), srgb_luminance(a))
+    };
+    (bright + 0.05) / (dark + 0.05)
+}
+
+/// `top` composited over an opaque `bottom`.
+fn over_opaque(top: Rgba, bottom: Rgba) -> Rgba {
+    Rgba {
+        r: top.r * top.a + bottom.r * (1.0 - top.a),
+        g: top.g * top.a + bottom.g * (1.0 - top.a),
+        b: top.b * top.a + bottom.b * (1.0 - top.a),
+        a: 1.0,
+    }
 }
 
 /// One table per opacity step. Dragging the slider revisits the same handful
@@ -1452,10 +1550,15 @@ mod tests {
             (opaque.PANEL_BG, translucent.PANEL_BG),
             (opaque.HEADER_BG, translucent.HEADER_BG),
         ] {
+            // The slider scales the surface down, but stops at the contrast
+            // floor so text never washes out over the desktop.
             assert!(
-                (after.a - before.a * 0.5).abs() < 0.001,
+                after.a <= before.a && after.a >= before.a * 0.5 - 0.001,
                 "{before:?} -> {after:?}"
             );
+            let surface = over(after, rgb_c(0xffffff));
+            assert!(contrast(translucent.TEXT, surface) >= 4.5);
+            assert!(contrast(translucent.TEXT_DIM, surface) >= 4.5);
         }
         // Content surfaces stay opaque: Windows accumulates destination alpha
         // across layers, so a nested translucent card would blend the desktop
@@ -1491,7 +1594,10 @@ mod tests {
         assert!(glass_opaque.is_translucent());
         assert_eq!(glass_opaque.BG.a, glass.BG.a);
         let glass_dimmed = Theme::configured(glass.clone(), 0.5);
-        assert!((glass_dimmed.BG.a - glass.BG.a * 0.5).abs() < 0.001);
+        assert!(glass_dimmed.BG.a <= glass.BG.a);
+        let surface = over(glass_dimmed.BG, rgb_c(0xffffff));
+        assert!(contrast(glass_dimmed.TEXT, surface) >= 4.5);
+        assert!(contrast(glass_dimmed.TEXT_DIM, surface) >= 4.5);
     }
 
     #[test]
@@ -1502,7 +1608,10 @@ mod tests {
         for (other, theme) in ThemePreset::ALL.into_iter().zip(raw_themes()) {
             assert_eq!(
                 theme.is_translucent(),
-                matches!(other, ThemePreset::Glass | ThemePreset::LiquidGlass),
+                matches!(
+                    other,
+                    ThemePreset::Glass | ThemePreset::LiquidGlass | ThemePreset::FrostedGlass
+                ),
                 "{other:?}"
             );
         }
@@ -1649,6 +1758,48 @@ mod tests {
             (overlay.r, overlay.g, overlay.b),
             (theme.PANEL_BG.r, theme.PANEL_BG.g, theme.PANEL_BG.b)
         );
+    }
+
+    #[test]
+    fn frosted_glass_is_a_warm_light_glass_with_readable_ink() {
+        let preset = ThemePreset::FrostedGlass;
+        assert_eq!(ThemePreset::from_id("frosted-glass"), preset);
+        assert_eq!(preset.label(), "Frosted Glass");
+        let theme = &raw_themes()[preset.index()];
+        assert!(theme.is_translucent());
+        assert!(luminance(theme.PANEL_BG) > 0.5, "light glass base");
+        // Warm white glass, distinct from the cool blue Liquid Glass.
+        assert!(theme.PANEL_BG.r > theme.PANEL_BG.b);
+        let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
+        assert!(liquid.PANEL_BG.b > liquid.PANEL_BG.r);
+        // Dark ink, not light ink, on every light surface.
+        assert!(luminance(theme.TEXT) < 0.2);
+        assert!(luminance(theme.TEXT_DIM) < 0.3);
+        assert_eq!(theme.USER_BG.a, 1.0);
+        for wallpaper in [rgb_c(0xffffff), rgb_c(0x000000)] {
+            for role in [
+                theme.PANEL_BG,
+                theme.HEADER_BG,
+                theme.INPUT_BG,
+                theme.CODE_BG,
+                theme.INLINE_CODE_BG,
+                theme.TOOL_BG,
+            ] {
+                let painted = painted_over(theme, role, wallpaper);
+                assert!(
+                    contrast(theme.TEXT, painted) >= 4.5,
+                    "{role:?} contrast {}",
+                    contrast(theme.TEXT, painted)
+                );
+                assert!(
+                    contrast(theme.TEXT_DIM, painted) >= 4.5,
+                    "{role:?} dim contrast {}",
+                    contrast(theme.TEXT_DIM, painted)
+                );
+            }
+        }
+        assert!(contrast(theme.HEADING, theme.USER_BG) >= 7.0);
+        assert!(contrast(theme.CODE_TEXT, theme.CODE_BG) >= 4.5);
     }
 
     #[test]

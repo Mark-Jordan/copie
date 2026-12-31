@@ -1163,9 +1163,11 @@ mod tests {
             "20%"
         );
         assert!(Theme::global().is_translucent());
+        // Below full opacity the window drops the acrylic blur so the desktop
+        // actually shows through instead of washing the tint out.
         assert_eq!(
             Theme::window_background(),
-            gpui::WindowBackgroundAppearance::Blurred
+            gpui::WindowBackgroundAppearance::Transparent
         );
         assert!(
             vcx.debug_bounds("settings-background-opacity")

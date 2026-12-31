@@ -17517,6 +17517,7 @@ mod tests {
             "theme-preset-16",
             "theme-preset-17",
             "theme-preset-18",
+            "theme-preset-19",
         ];
         assert_eq!(selectors.len(), ThemePreset::ALL.len());
         for (selector, preset) in selectors.into_iter().zip(ThemePreset::ALL) {

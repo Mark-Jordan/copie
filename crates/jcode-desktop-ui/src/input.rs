@@ -2598,7 +2598,7 @@ impl Render for PromptInput {
             .w_full()
             .min_w_0()
             .flex_none()
-            .when(self.chrome, |el| el.bg(Theme::global().INPUT_BG))
+            .when(self.chrome, |el| el.bg(Theme::global().input_background()))
             .border_1()
             .when(self.attached_above, |el| el.border_t_0())
             .border_color(if !self.chrome {

@@ -400,10 +400,28 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let background = Theme::global().panel_background(self.surface_focused);
-        let veil = |alpha: f32| gpui::Rgba {
-            a: alpha,
-            ..background
+        let theme = Theme::global();
+        let background = theme.panel_background(self.surface_focused);
+        // A translucent palette paints one glass layer for the whole window.
+        // Painting the veil on top of it adds a second alpha layer, and
+        // Windows accumulates destination alpha, so the dock turned into an
+        // opaque dark band against the glass around it. Leave the glass
+        // showing there instead.
+        let translucent = theme.is_translucent();
+        let veil = move |alpha: f32| {
+            if translucent {
+                gpui::Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.,
+                }
+            } else {
+                gpui::Rgba {
+                    a: alpha,
+                    ..background
+                }
+            }
         };
         let panel = cx.entity().downgrade();
         div()

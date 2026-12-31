@@ -2029,6 +2029,7 @@ zh_hans_table! {
     "Pure Black" => "纯黑",
     "Glass" => "玻璃",
     "Liquid Glass" => "液态玻璃",
+    "Frosted Glass" => "毛玻璃",
     "applet {} is not registered" => "应用 {} 未注册",
     "manifest id {} does not match provider {}" => "清单 id {} 与提供方 {} 不匹配",
     "instance {} belongs to another applet" => "实例 {} 属于其他应用",
