@@ -2207,7 +2207,7 @@ impl Workspace {
                 if self.folder_picker_sets_default {
                     crate::i18n::tr("enter a directory path, then press enter to set default")
                 } else if self.folder_picker_relocates_personal {
-                    crate::i18n::tr("enter a directory path, then press enter to move the Personal Agent")
+                    crate::i18n::tr("enter a directory path, then press enter to move the Personal Assistant")
                 } else {
                     crate::i18n::tr("type a folder name, or a path then enter to go there")
                 },
@@ -7191,7 +7191,7 @@ impl Workspace {
                                                         .hover(|el| el.bg(Theme::global().TOOL_BG))
                                                         .tooltip(|_, cx| {
                                                             cx.new(|_| remotes::HeaderTooltip(
-                                                                crate::i18n::tr("Change Personal Agent directory").into(),
+                                                                crate::i18n::tr("Change Personal Assistant directory").into(),
                                                             ))
                                                             .into()
                                                         })
@@ -8412,7 +8412,7 @@ impl Workspace {
             )
             .child(toggle(
                 "settings-personal",
-                "Personal Agent",
+                "Personal Assistant",
                 agents.personal,
                 |mut next| {
                     next.personal = !next.personal;
@@ -8507,7 +8507,7 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
-                        "The Personal Agent opens at startup and pins above your projects; it routes work to one Project Lead per project.",
+                        "The Personal Assistant opens at startup and pins above your projects; it routes work to one Project Lead per project.",
                     )),
             )
             .child(
@@ -8531,7 +8531,7 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
-                        "Background wake lets the Personal Agent resume an idle Project Lead for results, questions and blocked reports.",
+                        "Background wake lets the Personal Assistant resume an idle Project Lead for results, questions and blocked reports.",
                     )),
             )
             .into_any_element()
@@ -9517,7 +9517,7 @@ impl Workspace {
                                 if self.folder_picker_sets_default {
                                     crate::i18n::tr("Default directory")
                                 } else if self.folder_picker_relocates_personal {
-                                    crate::i18n::tr("Personal Agent directory")
+                                    crate::i18n::tr("Personal Assistant directory")
                                 } else if self.folder_picker_source.is_some() {
                                     crate::i18n::tr("switch folder")
                                 } else {
@@ -9549,7 +9549,7 @@ impl Workspace {
                                     crate::i18n::tr("Choose a drive or folder to set as the default directory.")
                                         .to_string()
                                 } else if self.folder_picker_relocates_personal {
-                                    crate::i18n::tr("Choose a drive or folder for the Personal Agent. Projects keep their own folders.")
+                                    crate::i18n::tr("Choose a drive or folder for the Personal Assistant. Projects keep their own folders.")
                                         .to_string()
                                 } else {
                                     crate::i18n::tr("Choose a drive, click folders to browse, then select the project folder.")
@@ -9561,7 +9561,7 @@ impl Workspace {
                                 format!(
                                     "{} · {}",
                                     directory.display(),
-                                    crate::i18n::tr("The Personal Agent forks into this directory and stays pinned above every project.")
+                                    crate::i18n::tr("The Personal Assistant forks into this directory and stays pinned above every project.")
                                 )
                             } else {
                                 directory.display().to_string()
@@ -9667,7 +9667,7 @@ impl Workspace {
                                 .child(if self.folder_picker_sets_default {
                                     crate::i18n::tr("Set as default")
                                 } else if self.folder_picker_relocates_personal {
-                                    crate::i18n::tr("Move Personal Agent here")
+                                    crate::i18n::tr("Move Personal Assistant here")
                                 } else {
                                     crate::i18n::tr("open this folder")
                                 }),

@@ -95,7 +95,7 @@ fn wash(tint: gpui::Rgba, strength: f32) -> gpui::Rgba {
 pub(super) fn style(role: Role) -> Style {
     let theme = Theme::global();
     let (tint, pill) = match role {
-        Role::Personal => (hue_shift(theme.ACCENT, 70.0), crate::i18n::tr("Personal")),
+        Role::Personal => (hue_shift(theme.ACCENT, 70.0), crate::i18n::tr("Personal Assistant")),
         Role::ProjectLead => (
             hue_shift(theme.ACCENT, 35.0),
             crate::i18n::tr("Project Lead"),

@@ -52,7 +52,7 @@ impl Workspace {
         let personal = {
             let mut session = base.clone();
             session.session_id = "screenshot-personal".into();
-            session.title = Some("Personal Agent".into());
+            session.title = Some(crate::i18n::tr("Personal Assistant").to_owned());
             session.working_dir = Some("/home/user".into());
             session.status = "idle".into();
             session.role = Some("personal".into());
@@ -258,7 +258,7 @@ mod tests {
     use super::*;
 
     fn personal(id: &str, dir: Option<&str>) -> jcode_sdk::SessionInfo {
-        let mut session = super::super::tests::session_info(id, Some("Personal Agent"));
+        let mut session = super::super::tests::session_info(id, Some("Personal Assistant"));
         session.role = Some("personal".into());
         session.working_dir = dir.map(str::to_owned);
         session
