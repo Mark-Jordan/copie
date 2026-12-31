@@ -9,7 +9,7 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::login_input::LoginInput;
 use crate::providers::{
-    self, ApiKeyChange, KeySource, NewModel, NewProvider, ProviderModelView,
+    self, ApiKeyChange, FetchedModel, KeySource, NewModel, NewProvider, ProviderModelView,
     ProviderSettings, ProviderUpdate, ProviderView,
 };
 use gpui::{AnyElement, Entity, Task};
@@ -21,6 +21,7 @@ const FIELD_HEIGHT: f32 = 38.0;
 enum Field {
     Search,
     ModelSearch,
+    CustomModelSearch,
     BaseUrl,
     ApiType,
     ProviderName,
@@ -44,6 +45,7 @@ pub(super) struct CustomForm {
     pub base_url: String,
     pub api: String,
     pub model_ids: String,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -61,6 +63,7 @@ pub(super) struct AddModelForm {
 pub(super) struct ProviderInputs {
     pub search: Entity<PromptInput>,
     pub model_search: Entity<PromptInput>,
+    pub custom_model_search: Entity<PromptInput>,
     pub base_url: Entity<PromptInput>,
     pub api_type: Entity<PromptInput>,
     pub provider_name: Entity<PromptInput>,
@@ -84,6 +87,7 @@ impl ProviderInputs {
         Self {
             search: prompt_input(cx, Field::Search, tr("Search providers")),
             model_search: prompt_input(cx, Field::ModelSearch, tr("Search models")),
+            custom_model_search: prompt_input(cx, Field::CustomModelSearch, tr("Search models")),
             base_url: prompt_input(cx, Field::BaseUrl, tr("Base URL")),
             api_type: prompt_input(cx, Field::ApiType, tr("API type")),
             provider_name: prompt_input(cx, Field::ProviderName, tr("Display name")),
@@ -148,6 +152,16 @@ pub(super) struct ProviderState {
     pub add_model: AddModelForm,
     pub fetching: bool,
     pub fetch_task: Option<Task<()>>,
+    pub testing: bool,
+    pub test_task: Option<Task<()>>,
+    pub custom_fetched: Vec<FetchedModel>,
+    pub custom_selected: std::collections::HashSet<String>,
+    pub custom_model_query: String,
+    pub custom_fetching: bool,
+    pub custom_testing: bool,
+    pub custom_status: Option<(String, bool)>,
+    pub custom_fetch_task: Option<Task<()>>,
+    pub custom_test_task: Option<Task<()>>,
     pub inputs: ProviderInputs,
 }
 
@@ -179,12 +193,23 @@ impl ProviderState {
             custom_open: false,
             custom: CustomForm {
                 api: "openai-completions".into(),
+                enabled: true,
                 ..Default::default()
             },
             add_model_open: false,
             add_model: AddModelForm::default(),
             fetching: false,
             fetch_task: None,
+            testing: false,
+            test_task: None,
+            custom_fetched: Vec::new(),
+            custom_selected: std::collections::HashSet::new(),
+            custom_model_query: String::new(),
+            custom_fetching: false,
+            custom_testing: false,
+            custom_status: None,
+            custom_fetch_task: None,
+            custom_test_task: None,
             inputs,
         };
         state.sync_selected_fields(cx);
@@ -225,6 +250,7 @@ impl ProviderState {
         let input = match field {
             Field::Search => &self.inputs.search,
             Field::ModelSearch => &self.inputs.model_search,
+            Field::CustomModelSearch => &self.inputs.custom_model_search,
             Field::BaseUrl => &self.inputs.base_url,
             Field::ApiType => &self.inputs.api_type,
             Field::ProviderName => &self.inputs.provider_name,
@@ -317,6 +343,190 @@ impl ProviderState {
         }));
         cx.notify();
     }
+
+    fn reset_custom_fetched(&mut self, cx: &mut Context<Workspace>) {
+        self.custom_fetched.clear();
+        self.custom_selected.clear();
+        self.custom_model_query.clear();
+        self.custom_status = None;
+        self.custom_fetching = false;
+        self.custom_testing = false;
+        self.custom_fetch_task = None;
+        self.custom_test_task = None;
+        self.inputs
+            .custom_model_search
+            .update(cx, |input, cx| input.set_content(String::new(), cx));
+    }
+
+    fn select_all_custom_models(&mut self, cx: &mut Context<Workspace>) {
+        let ids = self
+            .custom_fetched
+            .iter()
+            .map(|model| model.id.clone())
+            .collect::<Vec<_>>();
+        self.custom_selected.extend(ids);
+        cx.notify();
+    }
+
+    fn invert_custom_selection(&mut self, cx: &mut Context<Workspace>) {
+        for model in &self.custom_fetched {
+            if !self.custom_selected.insert(model.id.clone()) {
+                self.custom_selected.remove(&model.id);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_custom_model(&mut self, model_id: String, cx: &mut Context<Workspace>) {
+        if !self.custom_selected.insert(model_id.clone()) {
+            self.custom_selected.remove(&model_id);
+        }
+        cx.notify();
+    }
+
+    fn custom_model_candidates(&self, cx: &App) -> (String, String, String) {
+        let base_url = self.inputs.custom_base_url.read(cx).content.trim().to_owned();
+        let api = self.inputs.custom_api.read(cx).content.trim().to_owned();
+        let key = self.inputs.custom_api_key.read(cx).value().to_owned();
+        (base_url, api, key)
+    }
+
+    fn custom_test_model(&self) -> Option<String> {
+        let manual = self
+            .custom
+            .model_ids
+            .split(|ch: char| ch == ',' || ch.is_whitespace())
+            .map(str::trim)
+            .find(|id| !id.is_empty())
+            .map(str::to_owned);
+        manual.or_else(|| {
+            self.custom_fetched
+                .iter()
+                .find(|model| self.custom_selected.contains(&model.id))
+                .map(|model| model.id.clone())
+        })
+    }
+
+    fn test_custom_provider(&mut self, cx: &mut Context<Workspace>) {
+        if self.custom_testing {
+            return;
+        }
+        let (base_url, api, key) = self.custom_model_candidates(cx);
+        let Some(model) = self.custom_test_model() else {
+            self.custom_status = Some((tr("Enter a model id to test.").to_owned(), true));
+            cx.notify();
+            return;
+        };
+        self.custom_testing = true;
+        self.custom_status = None;
+        let request = cx.background_executor().spawn(async move {
+            providers::test_provider_config(&base_url, &api, &key, &model)
+        });
+        self.custom_test_task = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |this, cx| {
+                this.providers_ui.custom_testing = false;
+                this.providers_ui.custom_test_task = None;
+                this.providers_ui.custom_status = Some(match result {
+                    Ok(test) => (
+                        tr_fmt(
+                            "Connection succeeded ({} ms)",
+                            &[&test.latency_ms.to_string()],
+                        ),
+                        false,
+                    ),
+                    Err(error) => (error, true),
+                });
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn fetch_custom_models(&mut self, cx: &mut Context<Workspace>) {
+        if self.custom_fetching {
+            return;
+        }
+        let (base_url, api, key) = self.custom_model_candidates(cx);
+        self.custom_fetching = true;
+        self.custom_status = None;
+        let request = cx.background_executor().spawn(async move {
+            providers::fetch_models_for_config(&base_url, &api, &key)
+        });
+        self.custom_fetch_task = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |this, cx| {
+                this.providers_ui.custom_fetching = false;
+                this.providers_ui.custom_fetch_task = None;
+                match result {
+                    Ok(models) => {
+                        let count = models.len();
+                        this.providers_ui.custom_selected =
+                            models.iter().map(|model| model.id.clone()).collect();
+                        this.providers_ui.custom_fetched = models;
+                        this.providers_ui.custom_status = Some((
+                            tr_fmt("Fetched {} models.", &[&count.to_string()]),
+                            false,
+                        ));
+                    }
+                    Err(error) => this.providers_ui.custom_status = Some((error, true)),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn test_saved_provider(&mut self, cx: &mut Context<Workspace>) {
+        if self.testing {
+            return;
+        }
+        let Some(provider) = self.selected_view().cloned() else {
+            return;
+        };
+        if provider.models.is_empty() {
+            self.error = Some(tr("Add or fetch a model before testing.").to_owned());
+            self.notice = None;
+            cx.notify();
+            return;
+        }
+        let base_url = self.inputs.base_url.read(cx).content.trim().to_owned();
+        let api = self.inputs.api_type.read(cx).content.trim().to_owned();
+        let key = self.api_key_draft(cx).trim().to_owned();
+        let dir = self.dir.clone();
+        let id = provider.id.clone();
+        self.testing = true;
+        self.error = None;
+        self.notice = None;
+        let request = cx.background_executor().spawn(async move {
+            providers::test_provider_at(
+                &dir,
+                &id,
+                (!base_url.is_empty()).then_some(base_url.as_str()),
+                (!api.is_empty()).then_some(api.as_str()),
+                (!key.is_empty()).then_some(key.as_str()),
+                None,
+            )
+        });
+        self.test_task = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |this, cx| {
+                this.providers_ui.testing = false;
+                this.providers_ui.test_task = None;
+                match result {
+                    Ok(test) => {
+                        this.providers_ui.notice = Some(tr_fmt(
+                            "Connection succeeded ({} ms)",
+                            &[&test.latency_ms.to_string()],
+                        ));
+                    }
+                    Err(error) => this.providers_ui.error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
 }
 
 impl Workspace {
@@ -328,6 +538,7 @@ impl Workspace {
         match field {
             Field::Search => self.providers_ui.search = text,
             Field::ModelSearch => self.providers_ui.model_search = text,
+            Field::CustomModelSearch => self.providers_ui.custom_model_query = text,
             Field::BaseUrl => {}
             Field::ApiType => {}
             Field::ProviderName => {}
@@ -362,6 +573,7 @@ impl Workspace {
         self.providers_ui.notice = None;
         self.providers_ui.add_model_open = false;
         self.providers_ui.custom_open = false;
+        self.providers_ui.reset_custom_fetched(cx);
         self.providers_ui.clear_key_inputs(cx);
         self.providers_ui.sync_selected_fields(cx);
         cx.notify();
@@ -540,8 +752,10 @@ impl Workspace {
         self.providers_ui.advanced_open = false;
         self.providers_ui.error = None;
         self.providers_ui.notice = None;
+        self.providers_ui.reset_custom_fetched(cx);
         self.providers_ui.custom = CustomForm {
             api: "openai-completions".into(),
+            enabled: true,
             ..Default::default()
         };
         self.providers_ui
@@ -574,6 +788,7 @@ impl Workspace {
     fn cancel_custom_provider(&mut self, cx: &mut Context<Self>) {
         self.providers_ui.custom_open = false;
         self.providers_ui.error = None;
+        self.providers_ui.reset_custom_fetched(cx);
         self.providers_ui
             .inputs
             .custom_api_key
@@ -583,13 +798,27 @@ impl Workspace {
 
     fn add_custom_provider(&mut self, cx: &mut Context<Self>) {
         let form = self.providers_ui.custom.clone();
-        let model_ids = form
+        let mut models: Vec<FetchedModel> = form
             .model_ids
             .split(|ch: char| ch == ',' || ch.is_whitespace())
             .map(str::trim)
             .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+            .map(|id| FetchedModel {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                context_window: None,
+                max_tokens: None,
+                reasoning: false,
+                vision: false,
+            })
+            .collect();
+        for model in &self.providers_ui.custom_fetched {
+            if self.providers_ui.custom_selected.contains(&model.id)
+                && !models.iter().any(|existing| existing.id == model.id)
+            {
+                models.push(model.clone());
+            }
+        }
         let api_key = {
             let input = self.providers_ui.inputs.custom_api_key.read(cx);
             (!input.content_empty()).then(|| input.value().to_owned())
@@ -602,13 +831,15 @@ impl Workspace {
                 base_url: form.base_url,
                 api: form.api,
                 api_key,
-                model_ids,
+                models,
+                enabled: form.enabled,
             },
         ) {
             Ok(id) => {
                 self.providers_ui.custom_open = false;
                 self.providers_ui.selected = Some(id);
                 self.providers_ui.error = None;
+                self.providers_ui.reset_custom_fetched(cx);
                 self.providers_ui.notice = Some(tr("Custom provider added.").to_owned());
                 self.providers_ui
                     .inputs
@@ -1800,6 +2031,35 @@ impl Workspace {
                             .gap_2()
                             .child(
                                 div()
+                                    .id("provider-models-test")
+                                    .debug_selector(|| "provider-models-test".into())
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.TOOL_BG)
+                                    .text_size(px(10.0))
+                                    .text_color(if state.testing {
+                                        theme.TEXT_FAINT
+                                    } else {
+                                        theme.TEXT
+                                    })
+                                    .when(!state.testing, |el| {
+                                        el.hover(|el| el.bg(theme.HEADER_BG)).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.providers_ui.test_saved_provider(cx);
+                                            }),
+                                        )
+                                    })
+                                    .child(if state.testing {
+                                        tr("Testing…")
+                                    } else {
+                                        tr("Test")
+                                    }),
+                            )
+                            .child(
+                                div()
                                     .id("provider-models-fetch")
                                     .debug_selector(|| "provider-models-fetch".into())
                                     .px_3()
@@ -2288,21 +2548,43 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .id("provider-custom-cancel")
-                            .debug_selector(|| "provider-custom-cancel".into())
-                            .px_3()
-                            .py_1p5()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(theme.TOOL_BG)
-                            .text_size(px(10.0))
-                            .text_color(theme.TEXT_DIM)
-                            .hover(|el| el.bg(theme.HEADER_BG))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.cancel_custom_provider(cx);
-                            }))
-                            .child(tr("Cancel")),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(tr("Enable provider")),
+                            )
+                            .child(self.toggle_switch(
+                                "provider-custom-enabled-toggle",
+                                state.custom.enabled,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.providers_ui.custom.enabled =
+                                        !this.providers_ui.custom.enabled;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .id("provider-custom-cancel")
+                                    .debug_selector(|| "provider-custom-cancel".into())
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.TOOL_BG)
+                                    .text_size(px(10.0))
+                                    .text_color(theme.TEXT_DIM)
+                                    .hover(|el| el.bg(theme.HEADER_BG))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.cancel_custom_provider(cx);
+                                    }))
+                                    .child(tr("Cancel")),
+                            ),
                     ),
             )
             .child(
@@ -2406,12 +2688,284 @@ impl Workspace {
                             .child(state.inputs.custom_api_key.clone()),
                     ),
             )
-            .child(self.labelled_input(
-                "provider-custom-models-field",
-                tr("Model ids (comma separated)"),
-                state.inputs.custom_model_ids.clone(),
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme.TEXT_DIM)
+                            .child(tr("Model ids (comma separated)")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("provider-custom-models-field")
+                                    .debug_selector(|| "provider-custom-models-field".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(FIELD_HEIGHT))
+                                    .px_2()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(theme.PANEL_BORDER)
+                                    .bg(theme.TEXT.opacity(0.04))
+                                    .flex()
+                                    .items_center()
+                                    .child(state.inputs.custom_model_ids.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id("provider-custom-test")
+                                    .debug_selector(|| "provider-custom-test".into())
+                                    .flex_none()
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.TOOL_BG)
+                                    .text_size(px(10.0))
+                                    .text_color(if state.custom_testing {
+                                        theme.TEXT_FAINT
+                                    } else {
+                                        theme.TEXT
+                                    })
+                                    .when(!state.custom_testing, |el| {
+                                        el.hover(|el| el.bg(theme.HEADER_BG)).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.providers_ui.test_custom_provider(cx);
+                                            }),
+                                        )
+                                    })
+                                    .child(if state.custom_testing {
+                                        tr("Testing…")
+                                    } else {
+                                        tr("Test")
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("provider-custom-fetch")
+                                    .debug_selector(|| "provider-custom-fetch".into())
+                                    .flex_none()
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.TOOL_BG)
+                                    .text_size(px(10.0))
+                                    .text_color(if state.custom_fetching {
+                                        theme.TEXT_FAINT
+                                    } else {
+                                        theme.TEXT
+                                    })
+                                    .when(!state.custom_fetching, |el| {
+                                        el.hover(|el| el.bg(theme.HEADER_BG)).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.providers_ui.fetch_custom_models(cx);
+                                            }),
+                                        )
+                                    })
+                                    .child(if state.custom_fetching {
+                                        tr("Fetching…")
+                                    } else {
+                                        tr("Fetch")
+                                    }),
+                            ),
+                    ),
+            )
+            .when_some(state.custom_status.clone(), |el, (message, error)| {
+                el.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded_xl()
+                        .bg(if error {
+                            theme.ACCENT_DIM
+                        } else {
+                            theme.TOOL_BG
+                        })
+                        .text_size(px(10.0))
+                        .text_color(if error { theme.ACCENT } else { theme.TEXT })
+                        .child(message),
+                )
+            })
+            .when(!state.custom_fetched.is_empty(), |el| {
+                let query = state.custom_model_query.trim().to_ascii_lowercase();
+                let filtered = state
+                    .custom_fetched
+                    .iter()
+                    .filter(|model| {
+                        query.is_empty()
+                            || model.id.to_ascii_lowercase().contains(&query)
+                            || model.name.to_ascii_lowercase().contains(&query)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let selected_count = state
+                    .custom_fetched
+                    .iter()
+                    .filter(|model| state.custom_selected.contains(&model.id))
+                    .count();
+                let mut rows = div().flex().flex_col().gap_1();
+                for model in &filtered {
+                    let toggle_id = model.id.clone();
+                    let checked = state.custom_selected.contains(&model.id);
+                    rows = rows.child(
+                        div()
+                            .id(format!("provider-custom-model-{}", model.id))
+                            .debug_selector({
+                                let id = model.id.clone();
+                                move || format!("provider-custom-model-{}", id)
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .rounded_full()
+                            .bg(if checked {
+                                theme.TOOL_BG
+                            } else {
+                                theme.TEXT.opacity(0.02)
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(if checked {
+                                                theme.TEXT
+                                            } else {
+                                                theme.TEXT_DIM
+                                            })
+                                            .child(model.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(9.0))
+                                            .text_color(theme.TEXT_FAINT)
+                                            .child(model.id.clone()),
+                                    ),
+                            )
+                            .child(self.toggle_switch(
+                                format!("provider-custom-model-toggle-{}", model.id),
+                                checked,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.providers_ui.toggle_custom_model(toggle_id.clone(), cx);
+                                }),
+                            )),
+                    );
+                }
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(theme.PANEL_BORDER)
+                        .bg(theme.TEXT.opacity(0.02))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(theme.TEXT_DIM)
+                                        .child(tr_fmt(
+                                            "Selected {} of {}",
+                                            &[
+                                                &selected_count.to_string(),
+                                                &state.custom_fetched.len().to_string(),
+                                            ],
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("provider-custom-models-select-all")
+                                                .debug_selector(|| {
+                                                    "provider-custom-models-select-all".into()
+                                                })
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_full()
+                                                .cursor_pointer()
+                                                .bg(theme.TOOL_BG)
+                                                .text_size(px(9.0))
+                                                .text_color(theme.TEXT)
+                                                .hover(|el| el.bg(theme.HEADER_BG))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.providers_ui.select_all_custom_models(cx);
+                                                }))
+                                                .child(tr("Select all")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("provider-custom-models-invert")
+                                                .debug_selector(|| {
+                                                    "provider-custom-models-invert".into()
+                                                })
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_full()
+                                                .cursor_pointer()
+                                                .bg(theme.TOOL_BG)
+                                                .text_size(px(9.0))
+                                                .text_color(theme.TEXT)
+                                                .hover(|el| el.bg(theme.HEADER_BG))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.providers_ui.invert_custom_selection(cx);
+                                                }))
+                                                .child(tr("Invert selection")),
+                                        ),
+                                ),
+                        )
+                        .child(self.pill_text_input(
+                            "provider-custom-model-search",
+                            state.inputs.custom_model_search.clone(),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .id("provider-custom-model-list")
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .max_h(px(260.0))
+                                .overflow_y_scroll()
+                                .child(rows),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -2680,6 +3234,111 @@ mod tests {
         vcx.simulate_click(providers.center(), gpui::Modifiers::default());
         vcx.run_until_parked();
         (workspace, vcx)
+    }
+
+    #[gpui::test]
+    fn custom_provider_form_exposes_test_fetch_and_enable_controls(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = open_providers(cx);
+        let add = vcx.debug_bounds("provider-add-custom").unwrap();
+        vcx.simulate_click(add.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        for id in ["provider-custom-test", "provider-custom-fetch"] {
+            assert!(vcx.debug_bounds(id).is_some(), "{id} is missing from the form");
+        }
+        assert!(
+            workspace.read_with(vcx, |workspace, _| workspace.providers_ui.custom.enabled),
+            "new providers start enabled"
+        );
+        // Every switch shares the "provider-toggle" debug selector; the custom
+        // form has exactly one (the provider enable switch).
+        let toggle = vcx.debug_bounds("provider-toggle").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(
+            !workspace.read_with(vcx, |workspace, _| workspace.providers_ui.custom.enabled),
+            "the enable toggle turns the provider off"
+        );
+    }
+
+    #[gpui::test]
+    fn custom_provider_test_reports_missing_model_and_fetched_list_selects_models(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = open_providers(cx);
+        let add = vcx.debug_bounds("provider-add-custom").unwrap();
+        vcx.simulate_click(add.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        // The form scrolls inside the dialog, so the model-ids row sits below
+        // the fold in this small test window; drive the same actions directly.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.test_custom_provider(cx);
+        });
+        vcx.run_until_parked();
+        let (message, error) = workspace
+            .read_with(vcx, |workspace, _| workspace.providers_ui.custom_status.clone())
+            .expect("a status message after testing without a model");
+        assert!(error, "missing model is an error: {message}");
+        assert!(message.contains("model id"), "{message}");
+
+        // Fetched models render as a list of switchable rows.
+        workspace.update(vcx, |workspace, cx| {
+            let model = |id: &str| FetchedModel {
+                id: id.into(),
+                name: id.into(),
+                context_window: None,
+                max_tokens: None,
+                reasoning: false,
+                vision: false,
+            };
+            workspace.providers_ui.custom_fetched = vec![model("a6-pro"), model("a6-mini")];
+            workspace.providers_ui
+                .custom_selected
+                .insert("a6-pro".into());
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("provider-custom-model-a6-pro").is_some());
+        assert!(vcx.debug_bounds("provider-custom-model-a6-mini").is_some());
+        assert!(vcx.debug_bounds("provider-custom-model-search-field").is_some());
+        assert!(
+            workspace.read_with(vcx, |workspace, _| {
+                workspace.providers_ui.custom_selected.contains("a6-pro")
+            })
+        );
+
+        // Invert selection flips every fetched model.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.invert_custom_selection(cx);
+        });
+        vcx.run_until_parked();
+        assert!(workspace.read_with(vcx, |workspace, _| {
+            !workspace.providers_ui.custom_selected.contains("a6-pro")
+                && workspace.providers_ui.custom_selected.contains("a6-mini")
+        }));
+
+        // Select all ticks everything back.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.select_all_custom_models(cx);
+        });
+        vcx.run_until_parked();
+        assert!(workspace.read_with(vcx, |workspace, _| {
+            workspace.providers_ui.custom_selected.len() == 2
+        }));
+
+        // A per-model switch toggles one entry only.
+        workspace.update(vcx, |workspace, cx| {
+            workspace
+                .providers_ui
+                .toggle_custom_model("a6-pro".into(), cx);
+        });
+        vcx.run_until_parked();
+        assert!(workspace.read_with(vcx, |workspace, _| {
+            !workspace.providers_ui.custom_selected.contains("a6-pro")
+                && workspace.providers_ui.custom_selected.contains("a6-mini")
+        }));
     }
 
     #[gpui::test]

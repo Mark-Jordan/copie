@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CATALOG_JSON: &str = include_str!("../assets/provider-catalog.json");
 const PREFERENCES_FILE: &str = "copie-providers.json";
@@ -411,7 +411,15 @@ pub struct NewProvider {
     pub base_url: String,
     pub api: String,
     pub api_key: Option<String>,
-    pub model_ids: Vec<String>,
+    pub models: Vec<FetchedModel>,
+    pub enabled: bool,
+}
+
+/// Result of a live connection test against a provider configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionTest {
+    pub model: String,
+    pub latency_ms: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -1307,6 +1315,23 @@ pub fn set_all_models_enabled_at(
     Ok(())
 }
 
+fn fetched_model_entry(model_id: &str, model: &FetchedModel) -> Value {
+    let name = model.name.trim();
+    let name = if name.is_empty() { model_id } else { name };
+    let mut entry = Map::new();
+    entry.insert("id".into(), Value::String(model_id.to_owned()));
+    entry.insert("name".into(), Value::String(name.to_owned()));
+    if let Some(value) = model.context_window {
+        entry.insert("contextWindow".into(), Value::Number(value.into()));
+    }
+    if let Some(value) = model.max_tokens {
+        entry.insert("maxTokens".into(), Value::Number(value.into()));
+    }
+    entry.insert("reasoning".into(), Value::Bool(model.reasoning));
+    entry.insert("input".into(), input_value(model.vision));
+    Value::Object(entry)
+}
+
 pub fn add_custom_provider_at(dir: &Path, input: NewProvider) -> Result<String, String> {
     let _guard = lock_writes();
     let id = input.id.trim().to_owned();
@@ -1335,8 +1360,8 @@ pub fn add_custom_provider_at(dir: &Path, input: NewProvider) -> Result<String, 
     provider.insert("api".into(), Value::String(api));
     let mut model_entries = Vec::new();
     let mut seen = HashSet::new();
-    for model_id in &input.model_ids {
-        let model_id = model_id.trim();
+    for model in &input.models {
+        let model_id = model.id.trim();
         if model_id.is_empty() {
             continue;
         }
@@ -1344,7 +1369,7 @@ pub fn add_custom_provider_at(dir: &Path, input: NewProvider) -> Result<String, 
         if !seen.insert(model_id.to_owned()) {
             continue;
         }
-        model_entries.push(json!({"id": model_id, "name": model_id}));
+        model_entries.push(fetched_model_entry(model_id, model));
     }
     if !model_entries.is_empty() {
         provider.insert("models".into(), Value::Array(model_entries));
@@ -1365,7 +1390,7 @@ pub fn add_custom_provider_at(dir: &Path, input: NewProvider) -> Result<String, 
     }
 
     let mut preferences = read_preferences_for_write(dir)?;
-    if set_preference_enabled(&mut preferences, &id, true) {
+    if set_preference_enabled(&mut preferences, &id, input.enabled) {
         prune_preferences(&mut preferences);
         write_preferences_at(dir, &preferences)?;
     }
@@ -1689,14 +1714,23 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
         format!("{trimmed}/models")
     };
     let request = if anthropic {
-        client
-            .get(&url)
-            .header("x-api-key", api_key)
-            .header("anthropic-version", "2023-06-01")
+        let mut request = client.get(&url).header("anthropic-version", "2023-06-01");
+        if !api_key.is_empty() {
+            request = request.header("x-api-key", api_key);
+        }
+        request
     } else if google {
-        client.get(&url).query(&[("key", api_key)])
+        let mut request = client.get(&url);
+        if !api_key.is_empty() {
+            request = request.query(&[("key", api_key)]);
+        }
+        request
     } else {
-        client.get(&url).bearer_auth(api_key)
+        let mut request = client.get(&url);
+        if !api_key.is_empty() {
+            request = request.bearer_auth(api_key);
+        }
+        request
     };
     let response = request
         .header("accept", "application/json")
@@ -1705,29 +1739,7 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
     let status = response.status();
     let text = response.text().unwrap_or_default();
     if !status.is_success() {
-        let body = text.trim();
-        let body = if body.is_empty() {
-            status
-                .canonical_reason()
-                .unwrap_or("request failed")
-                .to_owned()
-        } else {
-            body.chars().take(MAX_ERROR_BODY).collect()
-        };
-        return Err(match status.as_u16() {
-            401 | 403 => tr_fmt(
-                "Authentication failed (HTTP {}): check the API key. {}",
-                &[&status.as_u16().to_string(), &body],
-            ),
-            404 => tr_fmt(
-                "Endpoint not found (HTTP 404) at {}: check the Base URL. {}",
-                &[&url, &body],
-            ),
-            code => tr_fmt(
-                "HTTP {}: {}",
-                &[&code.to_string(), &body],
-            ),
-        });
+        return Err(http_status_error(status, &url, &text));
     }
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| tr_fmt("Invalid response from {}: {}", &[&url, &error.to_string()]))?;
@@ -1736,6 +1748,227 @@ fn fetch_models(base_url: &str, api: &str, api_key: &str) -> Result<Vec<FetchedM
         return Err(tr("The provider returned no models.").to_owned());
     }
     Ok(models)
+}
+
+/// Fetch models with unsaved form values, before the provider exists.
+pub fn fetch_models_for_config(
+    base_url: &str,
+    api: &str,
+    api_key: &str,
+) -> Result<Vec<FetchedModel>, String> {
+    let base_url = validate_base_url(base_url)?;
+    let api = validate_api_type(api)?;
+    let key = if api_key.trim().is_empty() {
+        String::new()
+    } else {
+        resolve_raw_key(api_key)?
+    };
+    fetch_models(&base_url, &api, &key)
+}
+
+/// Send one minimal request with unsaved form values to verify the endpoint,
+/// API key, and model actually answer.
+pub fn test_provider_config(
+    base_url: &str,
+    api: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<ConnectionTest, String> {
+    let base_url = validate_base_url(base_url)?;
+    let api = validate_api_type(api)?;
+    let model = model.trim();
+    if model.is_empty() {
+        return Err(tr("Enter a model id to test.").to_owned());
+    }
+    let key = if api_key.trim().is_empty() {
+        String::new()
+    } else {
+        resolve_raw_key(api_key)?
+    };
+    test_provider(&base_url, &api, &key, model)
+}
+
+/// Test a saved provider, letting the form override unsaved endpoint values.
+pub fn test_provider_at(
+    dir: &Path,
+    provider_id: &str,
+    base_url_override: Option<&str>,
+    api_override: Option<&str>,
+    api_key_override: Option<&str>,
+    model_override: Option<&str>,
+) -> Result<ConnectionTest, String> {
+    let settings = load_at(dir);
+    let view = settings
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or_else(|| tr("Custom provider not found.").to_owned())?;
+    let base_url = base_url_override
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&view.base_url);
+    let api = api_override
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&view.api);
+    let key = if let Some(key) = api_key_override
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        resolve_raw_key(key)?
+    } else {
+        match resolve_provider_key_at(dir, view) {
+            Ok(key) => key,
+            Err(_) if view.key_source == KeySource::None => String::new(),
+            Err(error) => return Err(error),
+        }
+    };
+    let model = match model_override
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_owned)
+    {
+        Some(model) => model,
+        None => view
+            .models
+            .iter()
+            .find(|model| model.enabled)
+            .or_else(|| view.models.first())
+            .map(|model| model.id.clone())
+            .ok_or_else(|| tr("Add or fetch a model before testing.").to_owned())?,
+    };
+    test_provider(base_url, api, &key, &model)
+}
+
+fn test_provider(
+    base_url: &str,
+    api: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<ConnectionTest, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let client = reqwest::blocking::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent("copie")
+        .build()
+        .map_err(|error| tr_fmt("Connection test failed: {}", &[&error.to_string()]))?;
+    let lower = api.to_ascii_lowercase();
+    let (url, request) = if lower.contains("anthropic") {
+        let url = if trimmed.ends_with("/messages") {
+            trimmed.to_owned()
+        } else if trimmed.ends_with("/v1") {
+            format!("{trimmed}/messages")
+        } else {
+            format!("{trimmed}/v1/messages")
+        };
+        let body = json!({
+            "model": model,
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "ping"}],
+        });
+        let mut request = client
+            .post(&url)
+            .header("anthropic-version", "2023-06-01")
+            .header("accept", "application/json")
+            .json(&body);
+        if !api_key.is_empty() {
+            request = request.header("x-api-key", api_key);
+        }
+        (url, request)
+    } else if lower.contains("responses") {
+        let url = if trimmed.ends_with("/responses") {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}/responses")
+        };
+        let body = json!({
+            "model": model,
+            "input": "ping",
+            "max_output_tokens": 16,
+        });
+        let mut request = client.post(&url).header("accept", "application/json").json(&body);
+        if !api_key.is_empty() {
+            request = request.bearer_auth(api_key);
+        }
+        (url, request)
+    } else if lower.contains("google-generative-ai") {
+        let url = if trimmed.ends_with(":generateContent") {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}/models/{model}:generateContent")
+        };
+        let body = json!({"contents": [{"parts": [{"text": "ping"}]}]});
+        let mut request = client.post(&url).header("accept", "application/json").json(&body);
+        if !api_key.is_empty() {
+            request = request.query(&[("key", api_key)]);
+        }
+        (url, request)
+    } else {
+        let url = if trimmed.ends_with("/chat/completions") {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}/chat/completions")
+        };
+        let body = json!({
+            "model": model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 16,
+            "stream": false,
+        });
+        let mut request = client.post(&url).header("accept", "application/json").json(&body);
+        if !api_key.is_empty() {
+            request = request.bearer_auth(api_key);
+        }
+        (url, request)
+    };
+    let started = Instant::now();
+    let response = request
+        .send()
+        .map_err(|error| fetch_transport_error(&url, &error))?;
+    let status = response.status();
+    let text = response.text().unwrap_or_default();
+    if !status.is_success() {
+        return Err(http_status_error(status, &url, &text));
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(&text)
+        && let Some(error) = value.get("error")
+        && !error.is_null()
+    {
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| error.to_string());
+        let message: String = message.chars().take(MAX_ERROR_BODY).collect();
+        return Err(tr_fmt("Provider returned an error: {}", &[&message]));
+    }
+    Ok(ConnectionTest {
+        model: model.to_owned(),
+        latency_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+fn http_status_error(status: reqwest::StatusCode, url: &str, text: &str) -> String {
+    let body = text.trim();
+    let body = if body.is_empty() {
+        status
+            .canonical_reason()
+            .unwrap_or("request failed")
+            .to_owned()
+    } else {
+        body.chars().take(MAX_ERROR_BODY).collect()
+    };
+    match status.as_u16() {
+        401 | 403 => tr_fmt(
+            "Authentication failed (HTTP {}): check the API key. {}",
+            &[&status.as_u16().to_string(), &body],
+        ),
+        404 => tr_fmt(
+            "Endpoint not found (HTTP 404) at {}: check the Base URL. {}",
+            &[&url, &body],
+        ),
+        code => tr_fmt("HTTP {}: {}", &[&code.to_string(), &body]),
+    }
 }
 
 /// Explain a transport failure in terms the user can act on: a bad address,
@@ -2149,6 +2382,17 @@ mod tests {
         tempfile::tempdir().expect("tempdir")
     }
 
+    fn fetched_model(id: &str) -> FetchedModel {
+        FetchedModel {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            context_window: None,
+            max_tokens: None,
+            reasoning: false,
+            vision: false,
+        }
+    }
+
     #[test]
     fn catalog_is_available_and_has_expected_providers() {
         let catalog = catalog();
@@ -2291,7 +2535,8 @@ mod tests {
                 base_url: "http://localhost:11434/v1".into(),
                 api: "openai-completions".into(),
                 api_key: Some("local-key".into()),
-                model_ids: vec!["llama3".into(), "qwen3".into()],
+                enabled: true,
+                models: vec![fetched_model("llama3"), fetched_model("qwen3")],
             },
         )
         .unwrap();
@@ -2455,6 +2700,50 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_keeps_fetched_model_metadata() {
+        let dir = temp_dir();
+        add_custom_provider_at(
+            dir.path(),
+            NewProvider {
+                id: "a6".into(),
+                name: "A6".into(),
+                base_url: "https://example.com/v1".into(),
+                api: "openai-completions".into(),
+                api_key: None,
+                models: vec![
+                    FetchedModel {
+                        id: "a6-pro".into(),
+                        name: "A6 Pro".into(),
+                        context_window: Some(200_000),
+                        max_tokens: Some(8_192),
+                        reasoning: true,
+                        vision: true,
+                    },
+                    fetched_model("a6-mini"),
+                ],
+                enabled: true,
+            },
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "a6")
+            .unwrap();
+        assert_eq!(provider.models.len(), 2);
+        let pro = provider
+            .models
+            .iter()
+            .find(|model| model.id == "a6-pro")
+            .unwrap();
+        assert_eq!(pro.name, "A6 Pro");
+        assert_eq!(pro.context_window, Some(200_000));
+        assert_eq!(pro.max_tokens, Some(8_192));
+        assert!(pro.reasoning && pro.vision);
+    }
+
+    #[test]
     fn custom_provider_validation_rejects_conflicts_and_bad_urls() {
         let dir = temp_dir();
         assert!(
@@ -2466,7 +2755,8 @@ mod tests {
                     base_url: "https://example.com/v1".into(),
                     api: "openai-completions".into(),
                     api_key: None,
-                    model_ids: Vec::new(),
+                    enabled: true,
+                models: Vec::new(),
                 },
             )
             .is_err()
@@ -2480,7 +2770,8 @@ mod tests {
                     base_url: "ftp://example.com".into(),
                     api: "openai-completions".into(),
                     api_key: None,
-                    model_ids: Vec::new(),
+                    enabled: true,
+                models: Vec::new(),
                 },
             )
             .is_err()
@@ -2567,5 +2858,144 @@ mod tests {
                 .unwrap()
                 .contains("desktop")
         );
+    }
+
+    /// Minimal one-shot HTTP server: returns the status line and full request
+    /// text so tests can assert both the response handling and the request.
+    fn serve_once(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 2048];
+            loop {
+                let n = stream.read(&mut tmp).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                while buf.len() < pos + 4 + length {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+                break;
+            }
+            String::from_utf8_lossy(&buf).to_string()
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn connection_test_posts_a_chat_completion_for_openai_configs() {
+        let (base, handle) = serve_once(
+            "200 OK",
+            r#"{"id":"x","choices":[{"message":{"content":"pong"}}]}"#,
+        );
+        let result = test_provider_config(
+            &format!("{base}/v1"),
+            "openai-completions",
+            "sk-test",
+            "a6-model",
+        )
+        .unwrap();
+        assert_eq!(result.model, "a6-model");
+        let request = handle.join().unwrap();
+        assert!(
+            request.starts_with("POST /v1/chat/completions "),
+            "{request}"
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-test"),
+            "{request}"
+        );
+        assert!(request.contains("\"model\":\"a6-model\""), "{request}");
+        assert!(request.contains("\"stream\":false"), "{request}");
+    }
+
+    #[test]
+    fn connection_test_reports_provider_errors_and_rejects_missing_inputs() {
+        let (base, handle) = serve_once("401 Unauthorized", r#"{"error":"bad key"}"#);
+        let error =
+            test_provider_config(&format!("{base}/v1"), "openai-completions", "bad", "m")
+                .unwrap_err();
+        assert!(error.contains("Authentication failed"), "{error}");
+        handle.join().unwrap();
+
+        let error = test_provider_config("http://127.0.0.1:1/v1", "openai-completions", "k", "")
+            .unwrap_err();
+        assert!(error.contains("model id"), "{error}");
+        assert!(test_provider_config("", "openai-completions", "k", "m").is_err());
+        assert!(test_provider_config("ftp://example.com", "openai-completions", "k", "m").is_err());
+    }
+
+    #[test]
+    fn fetch_models_for_config_works_before_the_provider_exists() {
+        let (base, handle) = serve_once(
+            "200 OK",
+            r#"{"data":[{"id":"a6-chat"},{"id":"a6-mini"}]}"#,
+        );
+        let models =
+            fetch_models_for_config(&format!("{base}/v1"), "openai-completions", "sk-test")
+                .unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "a6-chat");
+        let request = handle.join().unwrap();
+        assert!(request.starts_with("GET /v1/models "), "{request}");
+
+        // A local provider without an API key can still fetch its models.
+        let (base, handle) = serve_once("200 OK", r#"{"data":[{"id":"local-a"}]}"#);
+        let models =
+            fetch_models_for_config(&format!("{base}/v1"), "openai-completions", "").unwrap();
+        assert_eq!(models[0].id, "local-a");
+        let request = handle.join().unwrap();
+        assert!(!request.to_ascii_lowercase().contains("authorization:"), "{request}");
+    }
+
+    #[test]
+    fn custom_provider_can_be_added_disabled() {
+        let dir = temp_dir();
+        add_custom_provider_at(
+            dir.path(),
+            NewProvider {
+                id: "paused".into(),
+                name: "Paused".into(),
+                base_url: "https://example.com/v1".into(),
+                api: "openai-completions".into(),
+                api_key: None,
+                models: vec![fetched_model("m")],
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(!ProviderFilter::load_at(dir.path()).allows("paused", "m"));
+        set_provider_enabled_at(dir.path(), "paused", true).unwrap();
+        assert!(ProviderFilter::load_at(dir.path()).allows("paused", "m"));
     }
 }

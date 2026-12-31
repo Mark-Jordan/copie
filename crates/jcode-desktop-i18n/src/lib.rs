@@ -2103,6 +2103,23 @@ zh_hans_table! {
     "Fetched {} models; the list is already up to date." => "已获取 {} 个模型，列表已是最新。",
     "Could not save shortcut display setting: {}" => "无法保存快捷键显示设置：{}",
     "Could not save minimap setting: {}" => "无法保存缩略图设置：{}",
+    "Enter a model id to test." => "请输入要测试的模型 ID。",
+    "Add or fetch a model before testing." => "请先添加或获取模型再测试。",
+    "Connection succeeded ({} ms)" => "连接成功（{} 毫秒）",
+    "Fetched {} models." => "已获取 {} 个模型。",
+    "Selected {} of {}" => "已选 {} / {}",
+    "Invert selection" => "反选",
+    "Enable provider" => "启用提供商",
+    "Provider returned an error: {}" => "提供商返回错误：{}",
+    "Connection test failed: {}" => "连接测试失败：{}",
+    "Base URL is required." => "Base URL 不能为空。",
+    "Base URL must start with http:// or https://." => "Base URL 必须以 http:// 或 https:// 开头。",
+    "API type is required." => "API 类型不能为空。",
+    "The provider returned no models." => "提供商没有返回任何模型。",
+    "Custom provider not found." => "找不到自定义提供商。",
+    "No API key configured." => "尚未配置 API 密钥。",
+    "HTTP {}: {}" => "HTTP {}：{}",
+    "Invalid response from {}: {}" => "{} 返回的响应无效：{}",
 }
 
 #[cfg(test)]
