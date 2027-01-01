@@ -1277,6 +1277,23 @@ pub(super) fn base_options(
             .to_string_lossy()
             .into_owned(),
     ));
+    let agent_shell_spec = copie_desktop_model::terminal_shell::configured_agent_spec();
+    let agent_shell = copie_desktop_model::terminal_shell::resolve_agent_configured();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = copie_desktop_model::terminal_shell::write_agent_shell_state(
+        &agent_shell_spec,
+        &agent_shell,
+    );
+    #[cfg(any(test, feature = "test-support"))]
+    let _ = &agent_shell_spec;
+    options.env.push((
+        "COPIE_AGENT_SHELL_KIND".into(),
+        agent_shell.kind_id().into(),
+    ));
+    options.env.push((
+        "COPIE_AGENT_SHELL_PROGRAM".into(),
+        agent_shell.program.to_string_lossy().into_owned(),
+    ));
     match ensure_extensions() {
         Ok(paths) => options.extensions = paths,
         Err(error) => eprintln!("copie: {error}"),
@@ -3659,6 +3676,11 @@ mod tests {
         assert_eq!(
             value("PI_CODING_AGENT_SESSION_DIR"),
             Some(agent_dir.join("sessions").to_string_lossy().into_owned())
+        );
+        assert!(value("COPIE_AGENT_SHELL_KIND").is_some_and(|kind| !kind.is_empty()));
+        assert!(
+            value("COPIE_AGENT_SHELL_PROGRAM").is_some_and(|program| !program.is_empty()),
+            "the resolved agent shell path must reach the pi extension"
         );
     }
 

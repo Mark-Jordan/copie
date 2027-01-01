@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Settings → Terminal now has separate **Terminal panel shell** and **Agent shell** choices. Agent commands honor the selected shell (including a configured Git Bash path), expose only the matching shell tool (`bash` or `powershell`) to the agent, and pick up changes in already-open sessions before their next turn instead of silently falling back to PowerShell.
+
 ### copie 0.9.4
 
 - Editing or resending a prompt after a failed turn no longer shows a false "pi did not rewind the session" error when the session was compacted: the rewind now verifies that pi moved the active leaf to the prompt's parent instead of comparing current-context user message counts, and it picks the prompt from the active branch so earlier rewinds cannot shift the numbering.

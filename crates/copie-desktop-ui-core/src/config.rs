@@ -142,6 +142,9 @@ pub struct AgentsConfig {
     pub clarify_rounds: u32,
     /// Minutes before a waiting question is treated as timed out.
     pub clarify_timeout_min: u32,
+    /// Shell used by agent commands: `auto`, `git_bash`, `powershell`, or a
+    /// custom executable path. Independent of the terminal panel shell.
+    pub shell: String,
 }
 
 impl Default for AgentsConfig {
@@ -155,6 +158,7 @@ impl Default for AgentsConfig {
             compact_percent: COMPACT_PERCENT_DEFAULT,
             clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
             clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
+            shell: copie_desktop_model::terminal_shell::AUTO.into(),
         }
     }
 }
@@ -168,6 +172,10 @@ impl AgentsConfig {
         self.compact_percent = self.compact_percent.clamp(50, 95);
         self.clarify_rounds = self.clarify_rounds.clamp(1, CLARIFY_ROUNDS_DEFAULT);
         self.clarify_timeout_min = self.clarify_timeout_min.clamp(5, 240);
+        self.shell = self.shell.trim().to_string();
+        if self.shell.is_empty() {
+            self.shell = copie_desktop_model::terminal_shell::AUTO.into();
+        }
         self
     }
 }
@@ -511,6 +519,7 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "compact_percent",
         "clarify_rounds",
         "clarify_timeout_min",
+        "shell",
     ] {
         persist_value_at(path, true, "agents", key, &values[key].to_string()).map_err(|error| {
             crate::i18n::tr_fmt(
@@ -702,6 +711,36 @@ pub fn terminal_shell() -> String {
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
+}
+
+/// Live agent shell choice, shared with the pi extension.
+pub fn agent_shell() -> String {
+    agents().shell
+}
+
+/// Persist the agent shell choice and publish it to the running UI and any
+/// already-open agent sessions before their next turn.
+pub fn set_agent_shell(shell: &str) -> Result<String, String> {
+    let shell = shell.trim().to_string();
+    let shell = if shell.is_empty() {
+        copie_desktop_model::terminal_shell::AUTO.to_string()
+    } else {
+        shell
+    };
+    let mut next = agents();
+    next.shell = shell;
+    let next = set_agents(next)?;
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        copie_desktop_model::terminal_shell::write_agent_shell_state_for_spec(&next.shell)
+            .map_err(|error| {
+                crate::i18n::tr_fmt(
+                    "Could not save the agent shell: {}",
+                    &[&error.to_string()],
+                )
+            })?;
+    }
+    Ok(next.shell)
 }
 
 /// Live shared transcript font size. Sessions without an override follow this.
@@ -1460,6 +1499,7 @@ mod tests {
         assert_eq!(defaults.agents.compact_percent, 80);
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
+        assert_eq!(defaults.agents.shell, "auto");
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(&path, "[appearance]\ntheme = \"pure_black\"\n").unwrap();
@@ -1486,6 +1526,7 @@ mod tests {
             compact_percent: 75,
             clarify_rounds: 2,
             clarify_timeout_min: 45,
+            shell: "git_bash".into(),
         };
         super::persist_agents_at(&path, &next).unwrap();
         // A second save must replace the same keys instead of duplicating them.
@@ -1493,6 +1534,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.matches("project_workers").count(), 1);
         assert_eq!(text.matches("personal").count(), 1);
+        assert_eq!(text.matches("shell =").count(), 1);
         let parsed = super::parse(&text, true).unwrap();
         assert_eq!(parsed.agents, next);
         assert_eq!(parsed.appearance.theme, "pure_black");

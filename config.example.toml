@@ -40,6 +40,10 @@ enabled = false
 model = ""
 
 [agents]
+# Shell used by agent commands: "auto" (Git Bash when installed, else
+# PowerShell), "git_bash", "powershell", or an absolute path. Settings has the
+# same switch, independent of the terminal panel shell above.
+shell = "auto"
 # Built-in pi subagents are opt-in. When enabled, the main session can start
 # real child pi sessions that appear nested under it in the sidebar, exchange
 # messages with them, and receive their progress and final results.

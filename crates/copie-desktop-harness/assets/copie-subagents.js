@@ -401,6 +401,17 @@ export default function copieSubagents(pi) {
     for (const name of denied) active.delete(name);
     for (const name of spec.allow || []) active.add(name);
     if (ROOT_ROLE === "worker" && SWARM_TASK_ID) active.add("swarm_post");
+    // Keep only the selected shell tool when this role allows shell access.
+    if (active.has("bash") || active.has("powershell")) {
+      const shellKind = (process.env.COPIE_AGENT_SHELL_KIND || "").trim().toLowerCase();
+      if (shellKind === "powershell" && process.platform === "win32") {
+        active.delete("bash");
+        active.add("powershell");
+      } else {
+        active.delete("powershell");
+        active.add("bash");
+      }
+    }
     pi.setActiveTools(Array.from(active));
   }
 

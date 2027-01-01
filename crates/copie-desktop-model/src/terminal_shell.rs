@@ -16,6 +16,10 @@ pub const CMD: &str = "cmd";
 /// custom executable path.
 pub const CHOICES: [&str; 4] = [AUTO, POWERSHELL, GIT_BASH, CMD];
 
+/// Shell choices for agent commands. pi only runs POSIX shells and
+/// PowerShell, so Command Prompt is intentionally not offered here.
+pub const AGENT_CHOICES: [&str; 3] = [AUTO, GIT_BASH, POWERSHELL];
+
 /// How a resolved shell is started: which arguments it needs and how the rest
 /// of the app should describe it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +65,18 @@ impl ResolvedShell {
         self.program
             .file_stem()
             .is_some_and(|stem| stem.eq_ignore_ascii_case("pwsh"))
+    }
+
+    /// Stable identifier passed to the pi extension in
+    /// `COPIE_AGENT_SHELL_KIND`.
+    pub fn kind_id(&self) -> &'static str {
+        match self.kind {
+            ShellKind::PowerShell => "powershell",
+            ShellKind::GitBash => "git_bash",
+            ShellKind::Cmd => "cmd",
+            ShellKind::Unix => "unix",
+            ShellKind::Custom => "custom",
+        }
     }
 }
 
@@ -272,6 +288,31 @@ pub fn resolve_custom(path: &Path) -> Option<ResolvedShell> {
     })
 }
 
+/// Auto for agent commands: pi has a bash tool and a PowerShell tool but no
+/// cmd tool, so never select Command Prompt here.
+fn auto_agent_shell(detected: &Detected) -> Option<ResolvedShell> {
+    if let Some(program) = detected.git_bash.clone() {
+        return Some(git_bash_shell(program));
+    }
+    if let Some(program) = detected.powershell.clone() {
+        return Some(powershell_shell(program));
+    }
+    detected.unix.clone().map(unix_shell)
+}
+
+/// Resolve the agent shell setting. `cmd` and other unusable choices fall back
+/// to Auto so the agent always gets a tool pi can actually run.
+pub fn resolve_agent_spec(spec: &str, detected: &Detected) -> Option<ResolvedShell> {
+    let spec = spec.trim();
+    if spec.is_empty() || spec.eq_ignore_ascii_case(AUTO) {
+        return auto_agent_shell(detected);
+    }
+    match resolve_spec(spec, detected) {
+        Some(shell) if shell.kind == ShellKind::Cmd => auto_agent_shell(detected),
+        other => other,
+    }
+}
+
 /// Resolve a settings value. An unavailable choice falls back to `auto`, so a
 /// machine without Git Bash never leaves the terminal unusable.
 pub fn resolve_spec(spec: &str, detected: &Detected) -> Option<ResolvedShell> {
@@ -316,6 +357,34 @@ pub fn config_path() -> Option<PathBuf> {
     crate::platform_dirs::state_dir().map(|dir| dir.join("config.toml"))
 }
 
+/// Read the `shell` value from the `[agents]` table of a config file.
+pub fn agent_shell_spec_from_toml(text: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Partial {
+        agents: Option<Agents>,
+        desktop: Option<Desktop>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Desktop {
+        agents: Option<Agents>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Agents {
+        shell: Option<String>,
+    }
+    let config: Partial = toml::from_str(text).ok()?;
+    config
+        .agents
+        .and_then(|agents| agents.shell)
+        .or_else(|| {
+            config
+                .desktop
+                .and_then(|desktop| desktop.agents)
+                .and_then(|agents| agents.shell)
+        })
+        .filter(|shell| !shell.trim().is_empty())
+}
+
 /// Read the `shell` value from the terminal table of a config file.
 pub fn shell_spec_from_toml(text: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
@@ -349,6 +418,85 @@ pub fn configured_spec() -> String {
         .unwrap_or_else(|| AUTO.to_string())
 }
 
+/// The saved `[agents] shell` value, or `auto`.
+pub fn configured_agent_spec() -> String {
+    config_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| agent_shell_spec_from_toml(&text))
+        .unwrap_or_else(|| AUTO.to_string())
+}
+
+fn fallback_resolved() -> ResolvedShell {
+    ResolvedShell {
+        program: PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "sh" }),
+        args: Vec::new(),
+        kind: if cfg!(windows) {
+            ShellKind::Cmd
+        } else {
+            ShellKind::Unix
+        },
+    }
+}
+
+/// The shell a new agent session uses: the saved `[agents] shell`, resolved
+/// against this machine's shells. Never fails while a fallback exists.
+pub fn resolve_agent_configured() -> ResolvedShell {
+    let environment = ShellEnvironment::current();
+    let detected = detect(&environment);
+    resolve_agent_spec(&configured_agent_spec(), &detected).unwrap_or_else(fallback_resolved)
+}
+
+/// Resolve an explicit agent setting for the settings row without reading the
+/// config file back, so UI tests and live config state agree.
+pub fn resolve_agent(spec: &str) -> ResolvedShell {
+    let environment = ShellEnvironment::current();
+    let detected = detect(&environment);
+    resolve_agent_spec(spec, &detected).unwrap_or_else(fallback_resolved)
+}
+
+/// Location of the small state file the pi extension reads to apply agent
+/// shell changes to an already-running session before its next turn.
+pub fn agent_shell_state_path() -> PathBuf {
+    crate::providers::agent_dir().join("agent-shell.json")
+}
+
+/// Publish the resolved agent shell for the pi extension.
+pub fn write_agent_shell_state(spec: &str, resolved: &ResolvedShell) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let path = agent_shell_state_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::json!({
+        "spec": spec,
+        "kind": resolved.kind_id(),
+        "program": resolved.program.to_string_lossy(),
+    });
+    let sequence = SEQ.fetch_add(1, Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(
+        "agent-shell.{}.{}.tmp",
+        std::process::id(),
+        sequence
+    ));
+    std::fs::write(&temporary, json.to_string())?;
+    match std::fs::rename(&temporary, &path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
+}
+
+/// Resolve the saved `[agents] shell` and publish it for running sessions.
+pub fn write_agent_shell_state_for_spec(spec: &str) -> std::io::Result<()> {
+    let environment = ShellEnvironment::current();
+    let detected = detect(&environment);
+    let resolved = resolve_agent_spec(spec, &detected).unwrap_or_else(fallback_resolved);
+    write_agent_shell_state(spec, &resolved)
+}
+
 /// The shell a new terminal panel starts: the environment override, else the
 /// saved setting, else the platform default. Never fails while `sh` exists.
 pub fn resolve_configured() -> ResolvedShell {
@@ -359,15 +507,7 @@ pub fn resolve_configured() -> ResolvedShell {
             return shell;
         }
     }
-    resolve_spec(&configured_spec(), &detected).unwrap_or_else(|| ResolvedShell {
-        program: PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "sh" }),
-        args: Vec::new(),
-        kind: if cfg!(windows) {
-            ShellKind::Cmd
-        } else {
-            ShellKind::Unix
-        },
-    })
+    resolve_spec(&configured_spec(), &detected).unwrap_or_else(fallback_resolved)
 }
 
 #[cfg(test)]
@@ -544,6 +684,63 @@ mod tests {
         assert_eq!(shell.kind, ShellKind::Custom);
         assert!(shell.args.is_empty());
         assert!(resolve_custom(&temp.path().join("missing.exe")).is_none());
+    }
+
+    #[test]
+    fn agent_shell_setting_is_read_from_the_agents_table() {
+        let text = r#"
+            [terminal]
+            shell = "cmd"
+
+            [agents]
+            shell = "git_bash" # prefer bash for agent commands
+
+            [desktop.agents]
+            shell = "powershell"
+        "#;
+        assert_eq!(agent_shell_spec_from_toml(text).as_deref(), Some("git_bash"));
+        assert_eq!(
+            agent_shell_spec_from_toml("[desktop.agents]\nshell = 'powershell'\n").as_deref(),
+            Some("powershell")
+        );
+        assert_eq!(
+            agent_shell_spec_from_toml("[terminal]\nshell = 'cmd'\n"),
+            None
+        );
+        assert_eq!(agent_shell_spec_from_toml("[agents]\nshell = \"\"\n"), None);
+    }
+
+    #[test]
+    fn agent_resolution_prefers_git_bash_and_never_selects_cmd() {
+        let detected = Detected {
+            powershell: Some(PathBuf::from(r"C:\Windows\powershell.exe")),
+            git_bash: Some(PathBuf::from(r"C:\Git\bin\bash.exe")),
+            cmd: Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")),
+            unix: None,
+        };
+        let shell = resolve_agent_spec(AUTO, &detected).unwrap();
+        assert_eq!(shell.kind, ShellKind::GitBash);
+        assert_eq!(shell.kind_id(), "git_bash");
+
+        let without_bash = Detected {
+            git_bash: None,
+            ..detected.clone()
+        };
+        let shell = resolve_agent_spec(AUTO, &without_bash).unwrap();
+        assert_eq!(shell.kind, ShellKind::PowerShell);
+        assert_eq!(shell.kind_id(), "powershell");
+
+        // Explicit cmd is not a pi agent tool; fall back to Auto.
+        let shell = resolve_agent_spec(CMD, &detected).unwrap();
+        assert_eq!(shell.kind, ShellKind::GitBash);
+
+        let only_cmd = Detected {
+            powershell: None,
+            git_bash: None,
+            cmd: detected.cmd.clone(),
+            unix: None,
+        };
+        assert!(resolve_agent_spec(AUTO, &only_cmd).is_none());
     }
 
     #[test]

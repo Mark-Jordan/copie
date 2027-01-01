@@ -1020,6 +1020,7 @@ mod tests {
             ("shortcuts", "settings-showcase"),
             ("sound", "settings-sounds"),
             ("terminal", "settings-terminal-shell"),
+            ("terminal", "settings-agent-shell"),
             ("voice", "settings-voice-toggle"),
             ("agents", "settings-personal"),
             ("agents", "settings-subagents"),
