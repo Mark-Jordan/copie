@@ -366,3 +366,23 @@ struct FileTouches {
 3. **并行大改走 worktree**：复用 `sidebar_worktrees`，先给 swarm worker 可选 `worktree`；不同 worktree 是不同项目键，天然不冲突。
 4. **任务级所有权**：copie 已有 `SwarmTask.owner` + `dependencies`（`subagents.rs:379`），把「改哪些文件」记进任务，比文件锁更早避免冲突。
 5. **验证**：`coordination` 单测（FIFO 顺序、超时 fail-open、TTL 回收、release_all、token 绑定 caller、路径规范化）；harness 集成测试：两会话同时 lease 同一文件 → 第二个等待、第一个释放后获授；pi 扩展集成测试确认 `tool_execution_end` 必释放。
+
+### 5.3 推荐架构 v2：按场景分层的组合（没有单一银弹）
+
+调研里没有一种机制能单独覆盖 copie 的全部并发场景，所以推荐按场景分层；这是对 §5.2 的修订版。
+
+| 场景 | 机制 | 来自哪家实践 |
+|---|---|---|
+| 任务可以提前划分文件范围（swarm 子任务、项目 lead 派活） | 任务板 `owner` + `dependencies`，任务文本里写明改哪些文件 | Claude Code agent teams、jcode swarm、copie 已有 `SwarmTask`（`subagents.rs:379`） |
+| 未知/临时的写重叠（Personal Agent + Project Lead + 用户面板共享同一工作树） | 感知层（已有）+ **短租约 FIFO 等待**（只覆盖 `write/edit` 工具执行期） | 无现成产品做跨会话等待；最接近的是 jcode `file_lock.rs`、pi `file-mutation-queue`（进程内） |
+| 大规模并行实现、彼此独立的大改 | git worktree 隔离（`--worktree` 式），不同 worktree 是不同项目键 | Claude Code、Zed、Copilot（sandbox）、Devin/OpenHands（VM/容器） |
+
+短租约在 §5.2 基础上补两条，否则「只锁住写瞬间」仍会丢更新：
+
+- **陈旧读检查**：授予租约时同时返回「自本会话上次读/写/触碰该文件后，是否有其他会话改过」（复用 `peer_touches` 即可）；有则要求先重读再改，`write`（整文件覆盖）尤其必须。
+- **失败安全**：等待上限（建议 10-15s）超时 fail-open + 提示；持锁者 session 结束/`SessionEnd`/崩溃由 `release_all` + TTL（建议 30-60s）兜底；等待与授予都给双方发一条短通知（持有方尽快收尾，等待方知道在等谁）。
+
+边界与代价（写进文档，不对外宣称全保护）：`bash`/脚本/格式化器写入不经租约，只能靠通知层与事后 git 检查兜底；跨 copie 进程（`--new-process`/外部 pi CLI）需后续用磁盘租约文件；租约只需在共享树开启，worktree 内会话天然不冲突。
+
+**结论**：§5.2 不是「调研里最好的单一方案」，而是针对 copie 默认共享工作树这一产品形态的最优组合中的关键一层；行业最强的单一方案是 worktree 隔离，但它要求改变用户工作方式且仍有合并成本。
+
