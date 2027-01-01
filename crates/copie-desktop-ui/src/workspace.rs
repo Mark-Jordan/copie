@@ -5327,6 +5327,23 @@ impl Workspace {
             .left(px(-camera_x))
             .w(px(strip_width + GAP * panels.len().saturating_sub(1) as f32))
             .h(px(panel_h));
+        // A translucent palette paints one glass layer per region, and a pane
+        // is a region: the tint therefore lives in the tab-row band above the
+        // panes, which they never cover, while each pane supplies its own. That
+        // keeps an unfocused pane as see-through as the focused one instead of
+        // stacking a second alpha layer over a shared backing.
+        if Theme::global().is_translucent() {
+            strip = strip.child(
+                div()
+                    .debug_selector(|| "glass-pane-band".into())
+                    .absolute()
+                    .top(px(-STRIP_PADDING_TOP))
+                    .left_0()
+                    .right_0()
+                    .h(px(STRIP_PADDING_TOP + FOLDER_CONTENT_INSET))
+                    .bg(Theme::global().glass_base()),
+            );
+        }
 
         let folders = self.layout_mode == crate::config::LayoutMode::FolderTabs;
         let visible_panels = {
@@ -5392,9 +5409,9 @@ impl Workspace {
                 .h(px(panel_h - top))
                 .flex_none()
                 // Paint focus on each pane, rather than inheriting the shared sheet.
-                // A translucent palette already painted its single glass layer
-                // on the canvas column: the focused pane shows it, and an
-                // unfocused pane composites over it so alpha never stacks.
+                // A translucent palette paints one glass layer per region: the
+                // pane claims its own tint and the band above the panes carries
+                // the shared backing, so destination alpha never stacks.
                 .bg(if Theme::global().is_translucent() {
                     Theme::global().glass_panel(focused)
                 } else {
@@ -10331,6 +10348,12 @@ impl Render for Workspace {
         let lone_panel = !folders
             && overview_progress <= 0.0
             && self.row_indices(self.active_row).count() == 1;
+        // A translucent palette leaves the canvas clear because every pane
+        // paints its own glass layer. An empty row has no pane to carry that
+        // layer, so its hint text keeps the shared tint instead of sitting on
+        // the bare desktop.
+        let glass_empty_row = Theme::global().is_translucent()
+            && self.row_indices(self.active_row).next().is_none();
         let root = div()
             .size_full()
             .flex()
@@ -10503,11 +10526,13 @@ impl Render for Workspace {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            // Translucent palettes paint their single glass
-                            // layer here: the tab strip, pane gaps and the
-                            // focused pane all share this one tint, instead of
-                            // letting the raw desktop show around the panes.
-                            .when(Theme::global().is_translucent(), |el| {
+                            // A translucent palette paints one glass layer per
+                            // region, and a pane is a region: the panes supply
+                            // their own tint (see `Theme::glass_panel`), so this
+                            // column stays clear instead of stacking a second
+                            // alpha layer under them. Only an empty row, whose
+                            // hint text has no pane to sit on, keeps the base.
+                            .when(glass_empty_row, |el| {
                                 el.bg(Theme::global().glass_base())
                             })
                             .pt(px(content_top_inset))

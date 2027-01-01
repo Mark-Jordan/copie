@@ -161,6 +161,8 @@ def main():
         "graphite", "slate", "paper", "silver", "light-neutral", "chatgpt-light", "dark-neutral", "pure-black", "glass", "liquid-glass", "light-glass",
     ), help="render a built-in palette with isolated settings")
     parser.add_argument("--ai-font", help="assistant-only font family for the isolated fixture")
+    parser.add_argument("--background-opacity", type=float, default=1.0,
+                        help="whole-app background opacity; below 1.0 makes every window translucent")
     parser.add_argument("--selection-drag", nargs=4, type=int, metavar=("X1", "Y1", "X2", "Y2"),
                         help="drag a native text selection on the private display before capture")
     args = parser.parse_args()
@@ -487,6 +489,8 @@ def main():
         config = root / "desktop.toml"
         config.write_text(f'[appearance]\nlayout_mode = "{args.layout_mode}"\ntheme = "{args.theme}"\n'
                           + (f"ai_font = {json.dumps(args.ai_font)}\n" if args.ai_font else "")
+                          + (f"background_opacity = {args.background_opacity:.2f}\n"
+                             if args.background_opacity < 1.0 else "")
                           + ("[workspace]\nsidebar = true\n" if args.history or args.history_interact else ""))
         if args.notification:
             env["JCODE_DESKTOP_SCREENSHOT_NOTIFICATION"] = "1"

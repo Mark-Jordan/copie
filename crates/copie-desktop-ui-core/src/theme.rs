@@ -118,16 +118,16 @@ impl Theme {
         self.HEADER_BG
     }
 
-    /// Pane background drawn on top of [`Self::glass_base`] for a translucent
-    /// palette: the focused pane shows the base itself (no second layer), an
-    /// unfocused pane paints its tint composited over the base, opaque.
+    /// Pane background for a translucent palette: each pane paints exactly one
+    /// translucent tint over the desktop, so the focused and the unfocused pane
+    /// stay equally see-through and differ only by tint. Nothing may be painted
+    /// underneath a pane: Windows accumulates destination alpha across painted
+    /// layers, so a second translucent layer turns the pane opaque.
     pub fn glass_panel(&self, focused: bool) -> Rgba {
         if focused {
-            let mut clear = self.PANEL_BG;
-            clear.a = 0.0;
-            clear
+            self.glass_base()
         } else {
-            Self::solid_over(self.PANEL_BG, self.glass_base())
+            self.PANEL_BG
         }
     }
 
@@ -1673,31 +1673,41 @@ mod tests {
     }
 
     #[test]
-    fn translucent_glass_regions_keep_one_layer_per_region() {
-        let glass = &raw_themes()[ThemePreset::Glass.index()];
-        assert_eq!(glass.glass_base(), glass.HEADER_BG);
-        // The focused pane shows the base layer the canvas column painted, so
-        // it adds no second translucent surface.
-        assert_eq!(glass.glass_panel(true).a, 0.0);
-        // An unfocused pane composites its tint over the base, opaque, because
-        // Windows accumulates destination alpha across painted layers.
-        let unfocused = glass.glass_panel(false);
-        assert_eq!(unfocused.a, 1.0);
-        let base = Theme::opaque(glass.glass_base());
-        let tint = glass.PANEL_BG;
-        let expected = Rgba {
-            r: tint.r * tint.a + base.r * (1.0 - tint.a),
-            g: tint.g * tint.a + base.g * (1.0 - tint.a),
-            b: tint.b * tint.a + base.b * (1.0 - tint.a),
-            a: 1.0,
-        };
-        assert_eq!(unfocused, expected);
-        // Every region the translucent layout paints (sidebar, canvas column,
-        // focused pane) shares the base, so the whole window is one tint.
-        let liquid = &raw_themes()[ThemePreset::LiquidGlass.index()];
-        assert_eq!(liquid.glass_base(), liquid.HEADER_BG);
-        assert_eq!(liquid.glass_panel(true).a, 0.0);
-        assert_eq!(liquid.glass_panel(false).a, 1.0);
+    fn translucent_glass_panes_each_paint_one_layer() {
+        for preset in [
+            ThemePreset::Glass,
+            ThemePreset::LiquidGlass,
+            ThemePreset::LightGlass,
+        ] {
+            let theme = &raw_themes()[preset.index()];
+            assert_eq!(theme.glass_base(), theme.HEADER_BG);
+            // The focused pane paints the shared base tint and the unfocused
+            // pane paints its own palette tint. Both keep the palette alpha, so
+            // an unfocused pane stays as see-through as the focused one instead
+            // of being composited into an opaque block. Nothing frames either
+            // pane with a second layer, because Windows accumulates destination
+            // alpha across painted layers.
+            let focused = theme.glass_panel(true);
+            let unfocused = theme.glass_panel(false);
+            assert_eq!(focused, theme.glass_base());
+            assert_eq!(unfocused, theme.PANEL_BG);
+            assert!(focused.a < 1.0, "{}: focused pane is opaque", preset.id());
+            assert!(
+                unfocused.a < 1.0,
+                "{}: unfocused pane is opaque",
+                preset.id()
+            );
+            // Focus still reads: the two panes keep visibly different tints.
+            let difference = (focused.r - unfocused.r)
+                .abs()
+                .max((focused.g - unfocused.g).abs())
+                .max((focused.b - unfocused.b).abs());
+            assert!(
+                difference >= 6.0 / 255.0,
+                "{} lacks pane focus contrast",
+                preset.id()
+            );
+        }
     }
 
     #[test]
