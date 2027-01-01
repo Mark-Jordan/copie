@@ -2391,6 +2391,13 @@ fn session_worker_loop(
         }
 
         loop {
+            // A model switch requested during a turn waits until the turn is
+            // idle. Apply it before draining queued input or auto-retrying so
+            // the next turn cannot start on the old model.
+            if !history.has_buffered() && !turn_active && unaccepted_sends.is_empty() {
+                apply_pending_model(&mut pending_model, &client, real_id, &updates, &session_id);
+            }
+
             // Establish activity and retry state from the bounded bootstrap
             // batch before dispatching queued input to a possibly busy turn.
             while !history.has_buffered() {
@@ -2402,6 +2409,18 @@ fn session_worker_loop(
                     // every panel from every retained UI generation.
                     WorkerCommand::Disconnected => return,
                 };
+                // A prompt submitted while the model switch is still pending
+                // must wait for that switch instead of steering the active turn
+                // (or starting the next one) on the old model.
+                if defer_send_for_model_switch(
+                    pending_model.is_some(),
+                    turn_active,
+                    !unaccepted_sends.is_empty(),
+                    &command,
+                ) {
+                    pending.push_front(command);
+                    break;
+                }
                 match command {
                     SessionCommand::RefreshRuntime => {
                         if let Ok(info) = client.get_runtime_info(real_id) {
@@ -2768,17 +2787,6 @@ fn session_worker_loop(
                 retry_countdown = None;
             }
 
-            if !history.has_buffered() && !turn_active && unaccepted_sends.is_empty() {
-                if let Some(model) = pending_model.take() {
-                    if let Err(error) = client.set_model(real_id, &model) {
-                        let _ = updates.send(Update::CommandFailed {
-                            session_id: session_id.clone(),
-                            reason: tr_fmt("Failed to switch model: {}", &[&error.to_string()]),
-                        });
-                    }
-                }
-            }
-
             // A transient turn failure scheduled an automatic continuation.
             // The failed prompt is already in the transcript, so resume the
             // session with a hidden reminder rather than resending it.
@@ -2909,6 +2917,15 @@ fn session_worker_loop(
                         continuation_message,
                         turn_active || !unaccepted_sends.is_empty(),
                     ) {
+                        if !turn_active && unaccepted_sends.is_empty() {
+                            apply_pending_model(
+                                &mut pending_model,
+                                &client,
+                                real_id,
+                                &updates,
+                                &session_id,
+                            );
+                        }
                         if let Err(error) =
                             client.send_system_reminder(real_id, continuation_message)
                         {
@@ -3248,6 +3265,38 @@ fn queue_wrong_session_retry(
         images,
     });
     true
+}
+
+fn apply_pending_model(
+    pending_model: &mut Option<String>,
+    client: &JcodeClient,
+    real_id: &str,
+    updates: &UpdateSender,
+    session_id: &str,
+) {
+    let Some(model) = pending_model.take() else {
+        return;
+    };
+    if let Err(error) = client.set_model(real_id, &model) {
+        let _ = updates.send(Update::CommandFailed {
+            session_id: session_id.to_owned(),
+            reason: tr_fmt("Failed to switch model: {}", &[&error.to_string()]),
+        });
+    }
+}
+
+/// A prompt submitted while a model switch is still waiting for the active
+/// turn must stay queued: steering now (or starting the next turn) would use
+/// the old model.
+fn defer_send_for_model_switch(
+    pending_model: bool,
+    turn_active: bool,
+    unaccepted_sends: bool,
+    command: &SessionCommand,
+) -> bool {
+    pending_model
+        && (turn_active || unaccepted_sends)
+        && matches!(command, SessionCommand::Send { .. })
 }
 
 fn is_already_processing_error(message: &str) -> bool {
@@ -4094,6 +4143,21 @@ mod tests {
             message: "daemon connection closed".into(),
         };
         assert!(is_daemon_connection_closed(&event));
+    }
+
+    #[test]
+    fn pending_model_switch_holds_prompts_until_the_turn_is_idle() {
+        let send = SessionCommand::Send {
+            client_id: None,
+            content: "next".into(),
+            images: Vec::new(),
+        };
+        let set_model = SessionCommand::SetModel("openai-api:gpt-6-astra".into());
+        assert!(defer_send_for_model_switch(true, true, false, &send));
+        assert!(defer_send_for_model_switch(true, false, true, &send));
+        assert!(!defer_send_for_model_switch(true, false, false, &send));
+        assert!(!defer_send_for_model_switch(false, true, false, &send));
+        assert!(!defer_send_for_model_switch(true, true, false, &set_model));
     }
 
     #[test]

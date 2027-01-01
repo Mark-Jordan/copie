@@ -938,6 +938,10 @@ struct WorkerState {
     /// Last tier model this worker applied from `[agents]`; a manual composer
     /// model choice is respected until the configured tier model changes.
     last_tier_model: Option<String>,
+    /// The model the user (or an applied tier binding) last chose. Every new
+    /// prompt re-asserts it before reaching pi so the next turn cannot fall
+    /// back to a stale model after a runtime reload or a mid-turn switch.
+    desired_model: Option<String>,
     run_trigger: RunTrigger,
     /// Prompts pi refused while its own compaction was running. They are
     /// delivered once compaction ends instead of surfacing a send failure.
@@ -1011,6 +1015,7 @@ impl WorkerState {
             context_window_override: override_window,
             thinking_level: None,
             last_tier_model: None,
+            desired_model: None,
             run_trigger: RunTrigger::Resume,
             deferred_prompts: Vec::new(),
             compacting: false,
@@ -1132,14 +1137,37 @@ impl WorkerState {
         }
     }
 
-    fn set_model(&mut self, model: &str, rpc: &PiRpc, report_error: bool) -> bool {
-        let selected = self.models.iter().find_map(|candidate| {
+    /// Re-assert the selected model before a new prompt. A switch made while a
+    /// turn was running must win over whatever pi reports on the next request,
+    /// and a failed switch must fail the prompt instead of silently using the
+    /// old model.
+    fn ensure_desired_model(&mut self, rpc: &PiRpc) -> Result<(), String> {
+        let Some(desired) = self.desired_model.clone() else {
+            return Ok(());
+        };
+        if self.current_model_key().as_deref() == Some(desired.as_str()) {
+            return Ok(());
+        }
+        if self.set_model(&desired, rpc, false) {
+            return Ok(());
+        }
+        Err(tr_fmt(
+            "pi could not switch to the selected model {}",
+            &[&desired],
+        ))
+    }
+
+    fn resolve_model(&self, model: &str) -> Option<(String, String)> {
+        self.models.iter().find_map(|candidate| {
             let id = candidate.get("id").and_then(Value::as_str)?;
             let provider = candidate.get("provider").and_then(Value::as_str).unwrap_or("");
             let key = Self::model_key(provider, id);
             (key == model || id == model).then(|| (provider.to_string(), id.to_string()))
-        });
-        let Some((provider, model_id)) = selected else {
+        })
+    }
+
+    fn set_model(&mut self, model: &str, rpc: &PiRpc, report_error: bool) -> bool {
+        let Some((provider, model_id)) = self.resolve_model(model) else {
             if report_error {
                 let _ = self.updates.send(Update::CommandFailed {
                     session_id: self.session_id.clone(),
@@ -1169,6 +1197,7 @@ impl WorkerState {
             Ok(_) => {
                 self.provider = Some(provider);
                 self.model_id = Some(model_id);
+                self.desired_model = self.current_model_key();
                 if context_window.is_some() {
                     self.context_window = context_window;
                 }
@@ -1272,6 +1301,14 @@ impl WorkerState {
                 images,
             } => {
                 self.apply_tier_model(rpc);
+                if let Err(reason) = self.ensure_desired_model(rpc) {
+                    let _ = self.updates.send(Update::SendFailed {
+                        session_id: self.session_id.clone(),
+                        client_id,
+                        reason,
+                    });
+                    return false;
+                }
                 let mut prompt = json!({"type": "prompt", "message": &content});
                 if !images.is_empty() {
                     prompt["images"] = Value::Array(
@@ -1322,6 +1359,22 @@ impl WorkerState {
                 trigger,
             } => {
                 self.apply_tier_model(rpc);
+                if let Err(reason) = self.ensure_desired_model(rpc) {
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(reason.clone()));
+                    }
+                    if let Some(binding) = self.subagent.clone() {
+                        binding.set_status("error", Some(reason.clone()));
+                        binding.deliver_report("error", &reason);
+                    } else {
+                        let _ = self.updates.send(Update::SendFailed {
+                            session_id: self.session_id.clone(),
+                            client_id: None,
+                            reason,
+                        });
+                    }
+                    return false;
+                }
                 let mut prompt = json!({"type": "prompt", "message": content});
                 let behavior = match mode {
                     InjectMode::FollowUp => "followUp",
@@ -1374,7 +1427,12 @@ impl WorkerState {
                 false
             }
             PiSessionCommand::SetModel(model) => {
-                self.set_model(&model, rpc, true);
+                if self.set_model(&model, rpc, true) {
+                    // A manual choice wins over an unchanged tier binding, but
+                    // a later tier setting change must still be able to apply.
+                    let role = subagents::resolve_caller(&self.ctx, &self.session_id).role;
+                    self.last_tier_model = subagents::tier_model_for_role(&role);
+                }
                 false
             }
             PiSessionCommand::RefreshRuntime => {
@@ -1394,6 +1452,15 @@ impl WorkerState {
                             self.models = filter_available_models(models);
                             if let Ok(state) = rpc.request_default(json!({"type": "get_state"})) {
                                 self.apply_state(&state);
+                            }
+                            if let Some(desired) = self.desired_model.clone() {
+                                if self.resolve_model(&desired).is_none() {
+                                    // The selected model was removed from the
+                                    // provider catalog; stop forcing it.
+                                    self.desired_model = None;
+                                } else if !self.streaming {
+                                    let _ = self.ensure_desired_model(rpc);
+                                }
                             }
                             self.emit_identity();
                             break;

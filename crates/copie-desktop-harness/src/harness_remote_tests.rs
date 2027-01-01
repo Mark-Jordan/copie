@@ -885,3 +885,78 @@ fn set_model_during_active_turn_defers_until_turn_done_without_blocking_stream()
     assert!(matches!(server.next(), ApiRequest::DetachSession { .. }));
     server.disconnect();
 }
+
+#[test]
+fn send_while_model_switch_pending_waits_for_turn_boundary() {
+    let ui_id = remote::namespace("user@desktop", "same-id");
+    let (commands, rx) = channel();
+    let (tx, updates) = update_channel();
+    let (client, server) = Server::new();
+    let mut client = Some(client);
+    let worker_id = ui_id.clone();
+    let worker = std::thread::spawn(move || {
+        session_worker_with_connector(worker_id, rx, tx, None, |_| Ok(client.take().unwrap()));
+    });
+
+    assert!(matches!(server.next(), ApiRequest::AttachSession { .. }));
+    assert!(matches!(server.next(), ApiRequest::GetHistory { .. }));
+    assert!(matches!(server.next(), ApiRequest::GetRuntimeInfo { .. }));
+    wait_update(&updates, |u| matches!(u, Update::SessionConnected { .. }));
+
+    commands
+        .send(SessionCommand::Send {
+            client_id: None,
+            content: "first".into(),
+            images: vec![],
+        })
+        .unwrap();
+    assert!(matches!(server.next(), ApiRequest::SendMessage { .. }));
+    wait_update(&updates, |u| matches!(u, Update::MessageSubmitted { .. }));
+    server.event(ApiEvent::MessageAccepted {
+        session_id: "same-id".into(),
+    });
+    server.event(ApiEvent::TextDelta {
+        message_id: None,
+        session_id: "same-id".into(),
+        text: "working".into(),
+    });
+    wait_update(&updates, |u| {
+        matches!(
+            u,
+            Update::Event {
+                event: ApiEvent::TextDelta { text, .. },
+                ..,
+            } if text == "working"
+        )
+    });
+
+    // Switch models, then submit the next prompt while the turn is still
+    // active. The prompt must not steer the running turn on the old model.
+    commands
+        .send(SessionCommand::SetModel("openai-api:gpt-6-astra".into()))
+        .unwrap();
+    commands
+        .send(SessionCommand::Send {
+            client_id: None,
+            content: "second".into(),
+            images: vec![],
+        })
+        .unwrap();
+
+    server.event(crate::synthetic_turn_done("same-id"));
+    assert!(matches!(
+        server.next(),
+        ApiRequest::SetModel { session_id, model }
+        if session_id == "same-id" && model == "openai-api:gpt-6-astra"
+    ));
+    assert!(matches!(
+        server.next(),
+        ApiRequest::SendMessage { session_id, content, .. }
+        if session_id == "same-id" && content == "second"
+    ));
+
+    commands.send(SessionCommand::Stop).unwrap();
+    worker.join().unwrap();
+    assert!(matches!(server.next(), ApiRequest::DetachSession { .. }));
+    server.disconnect();
+}

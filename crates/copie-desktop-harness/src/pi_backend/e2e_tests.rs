@@ -3222,3 +3222,205 @@ fn live_subagent_safety_e2e() {
         panic!("end-to-end failures: {failures:#?}");
     }
 }
+
+fn scenario_model_switch_during_turn() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let role = request.last_role();
+        let text = request.last_text();
+        if role == "user" && text.contains("E2E_SWITCH_FIRST") {
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "bash".into(),
+                    arguments: json!({"command": "sleep 2"}),
+                }],
+                text: None,
+            };
+        }
+        if role == "tool" {
+            return MockReply::Text("TOOL_CONTINUATION_DONE".into());
+        }
+        if role == "user" && text.contains("E2E_SWITCH_NEXT") {
+            return MockReply::Text("NEXT_TURN_DONE".into());
+        }
+        MockReply::Text("FALLBACK_SWITCH".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let models = json!({
+        "providers": {
+            "mock": {
+                "name": "mock",
+                "baseUrl": format!("http://127.0.0.1:{}/v1", server.port()),
+                "api": "openai-completions",
+                "apiKey": "mock",
+                "models": [
+                    {"id": "mock-1", "name": "mock-1", "contextWindow": 128000, "maxTokens": 8192, "input": ["text"]},
+                    {"id": "mock-2", "name": "mock-2", "contextWindow": 128000, "maxTokens": 8192, "input": ["text"]}
+                ]
+            }
+        }
+    });
+    std::fs::write(env.agent_dir.join("models.json"), models.to_string()).unwrap();
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        latest_runtime_routes(updates, &session).is_some()
+    }) {
+        return Err("initial RuntimeInfo did not arrive".into());
+    }
+    let settled = updates
+        .iter()
+        .filter(|update| matches!(update, Update::Event { event: ApiEvent::TurnDone { .. }, .. }))
+        .count();
+    send_prompt(&bridge, &session, "E2E_SWITCH_FIRST");
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(10), |_| {
+        server.requests().iter().any(|r| r.last_text().contains("E2E_SWITCH_FIRST"))
+    }) {
+        return Err("first request never reached mock provider".into());
+    }
+    eprintln!("first request model: {:?}", server.requests()[0].body.get("model"));
+    // Let the tool start, then switch while it is still running.
+    std::thread::sleep(Duration::from_millis(300));
+    bridge.send(Command::SetModel {
+        session_id: session.clone(),
+        model: "mock/mock-2".into(),
+    });
+    let switched = wait_updates(&bridge, &mut updates, Duration::from_secs(10), |updates| {
+        updates.iter().rev().any(|u| matches!(u, Update::Event { event: ApiEvent::RuntimeInfo { model: Some(m), .. }, .. } if m == "mock/mock-2"))
+    });
+    if !switched {
+        return Err(format!("RuntimeInfo never reported mock-2: {}", session_diagnostics(&updates, &session)));
+    }
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |_| {
+        server.requests().iter().any(|r| r.last_role() == "tool")
+    }) {
+        return Err("tool continuation request never reached mock provider".into());
+    }
+    let second = server.requests().into_iter().find(|r| r.last_role() == "tool").unwrap();
+    let model = second.body.get("model").and_then(Value::as_str).unwrap_or("");
+    eprintln!("tool continuation request model: {model}");
+    if model != "mock-2" {
+        return Err(format!("tool continuation used {model}, expected mock-2"));
+    }
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        updates
+            .iter()
+            .filter(|update| matches!(update, Update::Event { event: ApiEvent::TurnDone { .. }, .. }))
+            .count()
+            > settled
+    }) {
+        return Err("switched turn did not settle".into());
+    }
+    // The user's next prompt after the switch must also reach the new model,
+    // not just the continuation of the turn that was running during the switch.
+    send_prompt(&bridge, &session, "E2E_SWITCH_NEXT");
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |_| {
+        server.requests().iter().any(|r| r.last_text().contains("E2E_SWITCH_NEXT"))
+    }) {
+        return Err("next prompt never reached mock provider".into());
+    }
+    let next = server
+        .requests()
+        .into_iter()
+        .find(|r| r.last_text().contains("E2E_SWITCH_NEXT"))
+        .unwrap();
+    let model = next.body.get("model").and_then(Value::as_str).unwrap_or("");
+    eprintln!("next prompt request model: {model}");
+    if model != "mock-2" {
+        return Err(format!("next prompt used {model}, expected mock-2"));
+    }
+    Ok(())
+}
+
+fn scenario_model_switch_steer_during_turn() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let text = request.last_text();
+        if request.last_role() == "user" && text.contains("E2E_STEER_FIRST") {
+            return MockReply::SlowText {
+                chunks: vec![
+                    "part-one ".into(),
+                    "part-two ".into(),
+                    "part-three ".into(),
+                    "part-four ".into(),
+                ],
+                delay: Duration::from_millis(400),
+            };
+        }
+        if request.last_role() == "user" && text.contains("E2E_STEER_SECOND") {
+            return MockReply::Text("STEER_SECOND_DONE".into());
+        }
+        MockReply::Text("FALLBACK_STEER".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let models = json!({
+        "providers": {
+            "mock": {
+                "name": "mock",
+                "baseUrl": format!("http://127.0.0.1:{}/v1", server.port()),
+                "api": "openai-completions",
+                "apiKey": "mock",
+                "models": [
+                    {"id": "mock-1", "name": "mock-1", "contextWindow": 128000, "maxTokens": 8192, "input": ["text"]},
+                    {"id": "mock-2", "name": "mock-2", "contextWindow": 128000, "maxTokens": 8192, "input": ["text"]}
+                ]
+            }
+        }
+    });
+    std::fs::write(env.agent_dir.join("models.json"), models.to_string()).unwrap();
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |updates| {
+        latest_runtime_routes(updates, &session).is_some()
+    }) {
+        return Err("initial RuntimeInfo did not arrive".into());
+    }
+    send_prompt(&bridge, &session, "E2E_STEER_FIRST");
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(10), |_| {
+        server.requests().iter().any(|r| r.last_text().contains("E2E_STEER_FIRST"))
+    }) {
+        return Err("first slow request never reached mock provider".into());
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    bridge.send(Command::SetModel {
+        session_id: session.clone(),
+        model: "mock/mock-2".into(),
+    });
+    let switched = wait_updates(&bridge, &mut updates, Duration::from_secs(10), |updates| {
+        updates.iter().rev().any(|u| matches!(u, Update::Event { event: ApiEvent::RuntimeInfo { model: Some(m), .. }, .. } if m == "mock/mock-2"))
+    });
+    if !switched {
+        return Err(format!("RuntimeInfo never reported mock-2: {}", session_diagnostics(&updates, &session)));
+    }
+    send_prompt(&bridge, &session, "E2E_STEER_SECOND");
+    if !wait_updates(&bridge, &mut updates, E2E_TIMEOUT, |_| {
+        server.requests().iter().any(|r| r.last_text().contains("E2E_STEER_SECOND"))
+    }) {
+        return Err("steer prompt never reached mock provider".into());
+    }
+    let steer = server
+        .requests()
+        .into_iter()
+        .find(|r| r.last_text().contains("E2E_STEER_SECOND"))
+        .unwrap();
+    let model = steer.body.get("model").and_then(Value::as_str).unwrap_or("");
+    eprintln!("steer request model: {model}");
+    if model != "mock-2" {
+        return Err(format!("steer prompt used {model}, expected mock-2"));
+    }
+    Ok(())
+}
+
+
+#[test]
+#[ignore = "requires a local pi install; spawns real pi against a local mock provider"]
+fn live_model_switch_during_turn_e2e() {
+    if let Err(error) = scenario_model_switch_during_turn() {
+        panic!("model switch e2e failed: {error}");
+    }
+    if let Err(error) = scenario_model_switch_steer_during_turn() {
+        panic!("model switch steer e2e failed: {error}");
+    }
+}

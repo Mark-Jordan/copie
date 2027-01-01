@@ -700,6 +700,103 @@ fn send_now_arrow_sends_one_queued_prompt_immediately(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn model_switch_during_turn_precedes_next_queued_prompt(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::input::bind_keys);
+    let (bridge, commands) = crate::harness::spawn_recording();
+    let (panel, vcx) = cx.add_window_view(|_, cx| {
+        let mut panel = Panel::new("queue-test".into(), None, None, bridge, cx);
+        panel.history_loaded = true;
+        panel.status = "running".into();
+        panel
+    });
+    vcx.update(|window, cx| {
+        Panel::connect_input(&panel, cx);
+        let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+        window.focus(&handle, cx);
+    });
+    panel.update(vcx, |panel, cx| {
+        panel.apply(
+            &ApiEvent::RuntimeInfo {
+                session_id: "queue-test".into(),
+                provider: Some("openai".into()),
+                model: Some("openai:atlas-12".into()),
+                reasoning_effort: None,
+                auth_method: None,
+                account_label: None,
+                routes: vec![
+                    jcode_sdk::ModelRouteInfo {
+                        api_method: "openai-api-key".into(),
+                        model: "atlas-12".into(),
+                        provider: "openai".into(),
+                        available: true,
+                        detail: "Atlas 12".into(),
+                        usage: None,
+                    },
+                    jcode_sdk::ModelRouteInfo {
+                        api_method: "claude-api-key".into(),
+                        model: "sonnet-review".into(),
+                        provider: "anthropic".into(),
+                        available: true,
+                        detail: "Sonnet Review".into(),
+                        usage: None,
+                    },
+                ],
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("/model sonnet");
+    vcx.run_until_parked();
+    let expected = panel.read_with(vcx, |panel, cx| {
+        let input = panel.input.read(cx);
+        input
+            .command_models()
+            .iter()
+            .find(|model| model.contains("sonnet"))
+            .cloned()
+            .unwrap_or_else(|| panic!("sonnet route missing: {:?}", input.model_picker_rows()))
+    });
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(
+        matches!(
+            commands.try_recv(),
+            Ok(Command::SetModel { session_id, model })
+                if session_id == "queue-test" && model == expected
+        ),
+        "selecting a model during a turn must send SetModel immediately"
+    );
+    vcx.simulate_input("next prompt");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(
+        commands.try_recv().is_err(),
+        "the next prompt must wait for the running turn"
+    );
+    panel.update(vcx, |panel, cx| {
+        panel.apply(
+            &event(json!({"ev":"turn_done", "session_id":"queue-test"})),
+            cx,
+        );
+        panel.apply(
+            &event(json!({"ev":"session_status", "session_id":"queue-test", "status":"idle"})),
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert!(
+        matches!(
+            commands.try_recv(),
+            Ok(Command::Send { session_id, content, .. })
+                if session_id == "queue-test" && content == "next prompt"
+        ),
+        "the queued prompt must be sent after the model switch"
+    );
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
 fn enter_queues_while_busy_and_insert_now_steers(cx: &mut gpui::TestAppContext) {
     cx.update(crate::input::bind_keys);
     let (bridge, commands) = crate::harness::spawn_recording();
