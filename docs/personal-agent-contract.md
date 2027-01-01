@@ -151,7 +151,7 @@ project_id: Option<String>,
 worker_function: Option<String>,  // dev|verify|review|research|docs|general；默认 general
 needs_user: Option<bool>,
 question_id: Option<String>,
-prompt_version: Option<String>,   // 如 "common:v2,personal:v7"
+prompt_version: Option<String>,   // 如 "common:v2,personal:v11"
 prompt_hash: Option<String>,
 task_brief: Option<String>,       // 渲染后的任务段（IntentBrief/TaskBrief 产物）
 ```
@@ -209,7 +209,7 @@ struct TaskBrief {
 |---|---|---|
 | `project_list` | `{}` | `{projects:[{project_id,name,root,status,last_summary,agent_session_id,updated_at_ms}]}` |
 | `project_create` | `{name, root?, goal?}` | `{project_id, agent_session_id, status, created_dir}`；同 canonical root 幂等；缺省 root = `<personal cwd>/<slug>`（允许自动建目录，拒绝 `..`/符号链接穿越，已存在非空目录直接登记，失败回滚条目） |
-| `project_send` | `{project_id, kind:"dispatch"\|"answer", task?, intent?, mode?:"auto"\|"steer"\|"follow_up", answer?, question_id?, basis?, involved_projects?, allowed_roots?, ops?, memory_topics?, expiry_mode?, stale_ttl?, max_lifetime?}` | dispatch: `{accepted, delivery, grant_ids?}`；answer: `{accepted, delivery, question_id?}`（`project_dispatch`/`project_answer` 工具共用此 RPC，按 `kind` 区分） |
+| `project_send` | `{project_id, kind:"dispatch"\|"answer", task?, intent, mode?:"auto"\|"steer"\|"follow_up", answer?, question_id?, basis?, involved_projects?, allowed_roots?, ops?, memory_topics?, expiry_mode?, stale_ttl?, max_lifetime?}` | dispatch: `{accepted, delivery, grant_ids?}`；answer: `{accepted, delivery, question_id?}`（`project_dispatch`/`project_answer` 工具共用此 RPC，按 `kind` 区分）；dispatch 必须带结构化 `intent`（IntentBrief），Bridge 自动补 `task_id` 并渲染任务段，缺必填字段（`goal`/`scope_in`/`scope_out`/`acceptance_criteria`/`refs`）返回 `E_INVALID` |
 | `project_clarify` | `{project_id, question_id, questions:[{q,why,impact,expected?}]}` | `{accepted, clarify_round}`；≤4 问、≤3 轮、≤400 字，超限拒绝 |
 | `project_status` | `{project_id?, detail?:"summary"\|"full"\|"grants"}` | `{projects:[...]}`；默认不含 worker |
 | `ask_user` | `{background, question, options?, recommendation?, project_id?, question_id?, urgency?}` | `{question_id, state}`；写 QuestionRecord、置项目 `waiting_user`；卡片 ≤600 字/≤3 问 |
@@ -220,6 +220,8 @@ struct TaskBrief {
 | `personal_relocate` | `{working_dir}` | 与 `Command::RelocatePersonal` 同处理：fork 新 Personal 会话、更新 `personal.json`、`reparent_children`/`move_pending`，发 `Update::PersonalRelocated { session, previous_session_id }` |
 
 扩展工具名（`copie-subagents.js`，B 实现）：`project_list`、`project_create`、`project_dispatch`、`project_answer`、`project_clarify`、`project_status`、`ask_user`（仅 `role=personal`）；`request_cross_project_access`、`cross_project_grants`、`memory_search/memory_save/memory_update`（`role=project`）；`memory_*` + `memory_candidates/memory_promote/memory_reject/memory_feedback/memory_demote`（仅 `role=personal`）。工具 → RPC 映射固定为：`project_dispatch→project_send(kind=dispatch)`、`project_answer→project_send(kind=answer)`，其余同名。
+
+**角色工具矩阵（v20 修正）**：普通 Agent 工具（`read`/`grep`/`find`/`ls`/`edit`/`write`/`bash`/`powershell`/`bash_task`、`codemode`/`tool_search`/`mcp__*`、skills）对所有角色保留；只有协作协议工具按角色收窄：Personal 用 `project_*`/`ask_user`/`question_answer`，项目总管用 `subagent`/`swarm`/`subagent_send`/`subagent_status`/`subagent_abort`，worker 只保留 `subagent_report`（swarm worker 加 `swarm_post`）。「Personal 默认不亲自实施、项目总管默认不亲自实现」是提示词软约束，不是工具层禁用。
 
 ### 2.2 现有 RPC 的扩展参数
 
@@ -234,7 +236,7 @@ struct TaskBrief {
 
 - `E_SCOPE_DENIED` — 越权访问记忆/项目/会话（如写 global、写对方项目记忆、worker 调记忆工具、跨 scope 读）。
 - `E_SCOPE_AUTH_REQUIRED` — 跨 root/跨项目无有效 grant；载荷含 `required{target_project_id?, target_root, ops, paths}`、`how_to_authorize[]`、`request_tool="request_cross_project_access"`。
-- `E_ROLE_TOOL_DENIED` — 角色工具矩阵禁止（Personal 调写/执行、项目总管调 `edit`/`write`/实现类命令、verify/review 调写）。
+- `E_ROLE_TOOL_DENIED` — 协作协议工具/角色权限禁止（例如 worker 派生或调用 `project_*`、项目总管调用 Personal 专属工具、verify/review 调写）。普通读写/命令/MCP 工具不再因 Personal 或项目总管角色被硬禁。
 - `E_TEST_EVIDENCE_REQUIRED` — dev/改代码 result 缺 `test_evidence` 或 `test_integrity`，或声称 pass 无证据。
 - `E_TEST_INTEGRITY` — `test_changes` 非空但缺 `reason`/`spec_ref`/`assertions_changed`，或跳过/删除测试未声明理由。
 - 其他上限拒绝（clarify 超轮次、卡片超字数、超 worker 上限、消息超限）返回 `E_LIMIT: ...`（A 统一实现；B 只透传，不硬编码别的字符串）。
@@ -265,8 +267,8 @@ independent_verification: Option<{ by_worker_function: "verify"|"review", worker
 
 | profile key | 组成 | 版本 |
 |---|---|---|
-| `personal` | common + `roles/personal.md` | common **v2** / personal **v7** |
-| `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v7** |
+| `personal` | common + `roles/personal.md` | common **v2** / personal **v11** |
+| `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v9** |
 | `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v2** / worker_base **v4** / worker_functions **v2** |
 
 任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
@@ -301,7 +303,7 @@ pub worker_function: Option<String>,  // dev|verify|review|research|docs|general
 侧栏约定（C 消费，不改语义）：
 - 分组：Personal 行按 `role=personal` 单独置顶，不挂任何子行、不进项目组；`role=project` 作为自己项目组（`row.project` 用项目根/名）的 root 行，**不嵌套到 Personal 下**；worker 按 `parent_session_id` 嵌套在项目总管下（缩进/间距，不用左竖线/树轨/装饰状态点）。
 - 配色（语义 token 派生，带文字 pill）：Personal `accent_personal`；用户项目组默认；Agent 创建项目组（`project_origin=agent`）`accent_agent` + pill「Agent 创建」；项目总管 `accent_lead` + pill「项目总管」；worker `dev`=blue / `verify`=green / `research`=amber / `review`=rose / `docs|general`=slate + 对应文字 pill。浅/深主题各自校验对比度（AA）。旧 Personal 会话保留在历史、不置顶、不挂子行。
-- 开关（`[agents]`，C 在 `config.rs` 加，默认值冻结）：`personal = true`（默认开启）、`background_wake = true`、`project_workers = 3`（1..=4）、`compact_percent = 80`（Personal 推荐 75）、可选 `clarify_rounds = 3`、`clarify_timeout_min = 30`。现有 `subagents`/`swarm` 保留。
+- 开关（`[agents]`，C 在 `config.rs` 加，默认值冻结）：`personal = true`（默认开启）、`background_wake = true`、`project_workers = 3`（1..=4）、`compact_percent = 80`（Personal 推荐 75）、可选 `clarify_rounds = 3`、`clarify_timeout_min = 30`。现有 `subagents`/`swarm` 保留。**v21 模型分层**：新增 `personal_model` / `project_model` / `worker_model`（默认空字符串 = 继承当前模型；值格式 `provider/id`）；Bridge 在 `base_options`（新会话/恢复）、`spawn_child_inner`（显式 `model` 参数优先）、`relocate_personal` 与 `apply_tier_model`（运行中会话下一回合）应用；只接受 Providers 中已启用且已配置的模型，失效/禁用时回退当前模型并记录 stderr。
 
 ## 6. 文件 ownership 矩阵（同一文件同一时间只有一个 owner）
 
@@ -348,7 +350,7 @@ pub fn audit_test_integrity(entry: &serde_json::Value);         // 追加 ~/.cop
 A 在 `mod.rs` 的 `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantStore`/策略引擎，并把 `memory_*`/`memory_candidates|promote|reject|feedback|demote` RPC 分支转发给 B 的 `memory.rs`（caller 由 A 从会话/记录绑定后传入）。A 负责 `E_TEST_*` 字段校验与 `test_integrity.jsonl` 调用（调 B 的 `audit_test_integrity`）。
 
 **B 的扩展（`copie-subagents.js`）依赖 A 的契约：**
-- `control("config")` 返回 `{subagents, swarm, personal, background_wake, project_workers}`。
+- `control("config")` 返回 `{subagents, swarm, personal, background_wake, project_workers, compact_percent, clarify_rounds, clarify_timeout_min, personal_model, project_model, worker_model}`。
 - 环境变量 `COPIE_AGENT_ROLE`/`COPIE_PROJECT_ID`/`COPIE_WORKER_FUNCTION`（A 在 spawn/resume 时设置）。
 - 所有新增 control RPC 名与参数见 §2；错误载荷见 §2.3。
 - 静态 system 由 A 在 `base_options` 用 B 的 `static_system()` 拼；B 只负责资产与 `before_agent_start` 动态段、工具矩阵（`syncTools`）、任务段校验/注入、压缩钩子、跨项目路径策略（工具层检查 + `E_SCOPE_AUTH_REQUIRED` 提示）、测试真实性字段透传。
@@ -356,7 +358,7 @@ A 在 `mod.rs` 的 `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantS
 **C 依赖的冻结项（不依赖 A/B 实现细节）：**
 - `SessionInfo` 4 个新字段（§5）、`Command::RelocatePersonal { working_dir, request_id? }`、`Update::PersonalRelocated { session: SessionInfo, previous_session_id: String }`。
 - `[agents]` 配置字段与默认值（§5）。
-- 侧栏配色/分组语义（§5）；`config.rs` 的 `AgentsConfig` 新增字段 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`（全部 `#[serde(default)]`，`personal` 默认 true）。
+- 侧栏配色/分组语义（§5）；`config.rs` 的 `AgentsConfig` 新增字段 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`personal_model`/`project_model`/`worker_model`（全部 `#[serde(default)]`，`personal` 默认 true，三个模型字段默认空字符串）。
 - 截图 fixture：`scripts/screenshot.py` 构造带 `role/project_id/project_origin/worker_function` 的离线会话元数据。
 
 ## 8. 实施时最容易冲突的点

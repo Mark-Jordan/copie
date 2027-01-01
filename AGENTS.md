@@ -83,6 +83,14 @@
 - Prefer headless tests that do not open windows, steal focus, move workspaces, or otherwise interfere with the user's active desktop session.
 - Use non-`niri` test methods, such as unit tests, integration tests, CLI checks, virtual displays, or isolated test harnesses.
 
+## Acceptance testing
+
+- After a complex or uncertain change — especially UI wiring, settings, persistence, cross-module behavior, or runtime integration — run a local simulated functional acceptance test before reporting completion. Unit tests alone are not enough.
+- Exercise the real user flow through the closest real boundary: launch the real desktop app with offline fixtures (or the real runtime/process), then open → edit → save → verify the consuming surface → verify reload/restart persistence. Assert user-visible behavior, not just helper state.
+- Use the repository's existing acceptance tooling first: `scripts/screenshot.py` with `scripts/accept-*.py` / `scripts/*_acceptance.py` on Linux/Xvfb, and `scripts/windows_screenshots.py` / `scripts/windows-runtime-acceptance.py` on Windows. If no fixture covers the flow, add a focused offline fixture or acceptance script rather than skipping acceptance. For Settings > Providers on Windows, rebuild `copie.exe` and run `python scripts/accept-providers.py target/debug/copie.exe target/providers-acceptance`.
+- Isolate the acceptance run: private HOME/config/state directories and sockets, never the user's live session, credentials, or display. Inspect the captured screenshot/artifacts and record the command and evidence.
+- If the local environment genuinely cannot run the acceptance path, say exactly what remains unverified and give the command to run; do not silently substitute unit tests for acceptance.
+
 ## Rebuild and Reload
 
 - After every significant edit, verify the change, then rebuild and reload the running desktop application so the user immediately receives the updated behavior. Do this throughout the task, not only at the end.

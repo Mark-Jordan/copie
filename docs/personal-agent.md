@@ -1,6 +1,6 @@
 # Personal Agent（默认会话窗口）— 用户可见行为
 
-> 设计定稿：`docs/personal-agent-design.md`（v19）。接口/数据契约：`docs/personal-agent-contract.md`。
+> 设计定稿：`docs/personal-agent-design.md`（v21）。接口/数据契约：`docs/personal-agent-contract.md`。
 > 记忆系统：`docs/personal-agent-memory.md`。本文只写桌面端用户能看到、能操作的部分。
 
 ## 1. 启动与固定会话
@@ -56,10 +56,14 @@
 | Clarify rounds | `clarify_rounds` | `3` | 每个问题的澄清轮数上限，范围 1..=3（Bridge 硬上限仍是 3） |
 | Clarify timeout (minutes) | `clarify_timeout_min` | `30` | 等待问题超时时间，范围 5..=240 分钟 |
 | Compact at (%) | `compact_percent` | `80` | 扩展触发上下文压缩的阈值，范围 50..=95（Personal 推荐 75） |
+| Personal model | `personal_model` | 空（跟随当前模型） | 个人助理绑定的模型路由 `provider/id`；点开从已启用且已配置的模型中选择 |
+| Project Lead model | `project_model` | 空（跟随当前模型） | 项目总管绑定的模型路由；留空继承当前模型 |
+| Worker model | `worker_model` | 空（跟随当前模型） | 所有 worker 绑定的模型路由；留空继承当前模型 |
 
 - 所有开关与数值改动立即写入 `[agents]` 并生效（Bridge 每回合读同一份 `config.toml`），
   重启后保持；越界数值在读取和保存时都会被夹到上述范围。
 - 开关是 pill 行：左边是名称，右边显示 `On` / `Off` 或当前数值；点一下切换（数值按档循环）。
+- 模型行点开后列出已启用且已配置的模型路由（加 Default）：选择后只绑定该层级，新绑定在下一回合/新会话生效；清空绑定在会话下次启动或恢复时回到默认模型。默认空值表示所有层级继承同一个当前模型，单模型用户无需改动。只有启用的层级模型会通过 `--model` 或运行中 `set_model` 应用；已失效/禁用的配置会回退到当前模型而不是让会话起不来。
 
 ## 5. 事件与命令（桌面 UI ↔ Bridge）
 
@@ -77,7 +81,23 @@
 置顶的 Personal 行（无子行）、Agent 创建的项目组（Project Lead + 6 种 worker 功能各自的
 颜色与 pill）、以及用户自己的项目组。用于检查 v16 侧栏的配色、底纹与分组。
 
-## 7. MVP 未包含（阶段 2/3）
+## 7. 工具与职责边界（v20）
+
+- **Personal 是完整 Agent**：保留普通 Agent 的全部工具能力（读/搜/写/改文件、shell、
+  后台命令、MCP、skills 等），不再在工具层禁用 `bash`/`edit`/`write`/MCP/skills。
+  它可以用这些工具查证仓库/项目事实、补全用户省略的需求、回答问题和完成必要的小事。
+- **默认分工是软约束**：Personal 默认优先理解、转译、补全真实意图，再拆分/派发给最合适的
+  项目总管，但极小/明确的自包含任务可以直接做完，避免为小事走三层链路；是否亲自做由提示词中的
+  效率×成本判断，而不是工具硬限制。项目总管同理：默认把实现交给 worker，但极小且低风险任务可
+  自做并给证据；默认只派 1 个 worker，只有独立文件集且并行收益大于启动成本才多开。
+- **仅协作协议工具按角色收窄**：Personal 用 `project_*`/`ask_user`/`question_answer` 管理
+  项目总管与问题；项目总管用 `subagent`/`swarm` 管理 worker；worker 不可派生、只通过
+  `subagent_report` 回报。这些是协作角色定义，不是普通能力阉割。
+- **派发必须补全需求**：`project_dispatch` 必须带结构化 `intent`（IntentBrief），至少包含
+  `goal`、`scope_in`、`scope_out`、`acceptance_criteria`、`refs`；缺项会被 Bridge 拒绝并
+  返回缺项，Personal 应先查证/补全（必要时问用户）再派发，不能把模糊原话直接甩给项目总管。
+
+## 8. MVP 未包含（阶段 2/3）
 
 - Personal transcript 里的项目总览/回报卡片、交互式问题卡片、问题中心、代答记录查看。
 - 面板头部的目录徽标点击切换（当前入口在侧栏 Personal 行的悬停动作）。

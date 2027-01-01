@@ -152,7 +152,16 @@ repository root, and explicit project settings paths.
 
 ## Build and run
 
-Rust 1.101, MSVC toolchain:
+From a fresh clone, one bootstrap command downloads everything declared in
+`Cargo.lock` and verifies the Windows build prerequisites:
+
+```powershell
+.\scripts\bootstrap.ps1
+cargo run --bin copie
+```
+
+Or manually (Rust 1.101 is installed automatically via `rust-toolchain.toml`;
+MSVC Build Tools + Windows SDK must be present):
 
 ```powershell
 cargo build -p copie -p copie-desktop-ui
@@ -160,6 +169,11 @@ cargo build -p copie -p copie-desktop-ui
 # open a specific pi session directly:
 .\target\debug\copie.exe --session=<pi session id>
 ```
+
+No sibling repository checkout is required: the `jcode-*` crates copie links
+against are embedded under `third_party/jcode/`. See
+[`docs/BUILDING.md`](docs/BUILDING.md) for the dependency map, proxy, and
+optional offline vendoring.
 
 The `.cargo/config.toml` disables the POSIX `rustc-parallel-frontend` wrapper so
 plain `cargo` works on Windows.

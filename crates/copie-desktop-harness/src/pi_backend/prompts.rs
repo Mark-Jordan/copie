@@ -487,7 +487,7 @@ pub fn static_system_text_lossy(profile: &PromptProfile) -> String {
 }
 
 /// Version string recorded on session/subagent records, e.g.
-/// `common@v2+personal@v9` or `common@v2+worker_base@v4+worker.dev@v2`.
+/// `common@v2+personal@v11` or `common@v2+worker_base@v4+worker.dev@v2`.
 pub fn prompt_version(profile: &PromptProfile) -> String {
     let manifest = manifest();
     let common = &manifest.common.version;
@@ -901,8 +901,8 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v2+personal@v9", "33380aca0da25863"),
-            (PromptProfile::project_lead(), "common@v2+project_lead@v7", "09b533c823cadb41"),
+            (PromptProfile::personal(), "common@v2+personal@v11", "36cdb6cdb0d269d3"),
+            (PromptProfile::project_lead(), "common@v2+project_lead@v9", "28f78c59787b25dd"),
             (PromptProfile::worker(WorkerFunction::Dev), "common@v2+worker_base@v4+worker.dev@v2", "a6b9c0168e14ce9c"),
         ];
         for (profile, version, expected_hash) in golden {
@@ -1011,8 +1011,8 @@ mod tests {
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v2");
-        assert_eq!(manifest.roles["personal"].version, "v9");
-        assert_eq!(manifest.roles["project_lead"].version, "v7");
+        assert_eq!(manifest.roles["personal"].version, "v11");
+        assert_eq!(manifest.roles["project_lead"].version, "v9");
         assert_eq!(manifest.roles["worker_base"].version, "v4");
         for spec in manifest.worker_functions.values() {
             assert_eq!(spec.version, "v2");
@@ -1153,16 +1153,19 @@ mod tests {
         ] {
             assert!(common.contains(needle), "common is missing {needle}");
         }
-        // Personal: translates intent, never edits or runs commands, escalates hard rules.
+        // Personal: a full agent with normal tools whose default (soft) role is
+        // to complete intent and route work to project leads.
         let personal = profile_text(&PromptProfile::personal());
         for needle in [
-            "不直接改文件/跑命令/写代码",
+            "完整 Agent",
+            "软约束",
+            "小任务可直接完成",
             "IntentBrief",
             "project_dispatch",
             "ask_user",
             "project_answer",
             "memory_promote",
-            "真实行为验证方式",
+            "真实行为验证",
         ] {
             assert!(personal.contains(needle), "personal prompt is missing {needle}");
         }
@@ -1171,6 +1174,8 @@ mod tests {
         for needle in [
             "管理角色",
             "不直接写代码",
+            "弹性路径",
+            "极小且低风险",
             "不自己改代码/测试",
             "真实行为证据",
             "test_changes",

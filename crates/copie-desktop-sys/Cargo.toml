@@ -7,7 +7,7 @@ publish = false
 description = "The one place Jcode Desktop calls the OS through unsafe FFI. Exposes safe wrappers."
 
 [dependencies]
-jcode-sys = { path = "../../../jcode/crates/jcode-sys" }
+jcode-sys = { path = "../../third_party/jcode/crates/jcode-sys" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

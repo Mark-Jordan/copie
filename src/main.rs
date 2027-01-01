@@ -644,7 +644,7 @@ fn main() {
     host::startup_policy::configure();
     attach_parent_console();
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--form-mermaid-license")) {
-        print!("{}", include_str!("../../jcode/docs/FORM_MERMAID_LICENSE.md"));
+        print!("{}", include_str!("../third_party/jcode/docs/FORM_MERMAID_LICENSE.md"));
         return;
     }
     let startup = std::time::Instant::now();

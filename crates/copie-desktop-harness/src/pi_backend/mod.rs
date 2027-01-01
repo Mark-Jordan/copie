@@ -32,7 +32,7 @@ use jcode_sdk::{
 use serde_json::{Value, json};
 
 use crate::harness::{Bridge, Command, SessionOperation, Update, UpdateSender};
-use launch::PiLaunch;
+pub(crate) use launch::PiLaunch;
 use rpc::PiRpc;
 use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
@@ -911,6 +911,9 @@ struct WorkerState {
     /// Desktop session override that caps display and auto-compaction.
     context_window_override: Option<u64>,
     thinking_level: Option<String>,
+    /// Last tier model this worker applied from `[agents]`; a manual composer
+    /// model choice is respected until the configured tier model changes.
+    last_tier_model: Option<String>,
     run_trigger: RunTrigger,
 }
 
@@ -972,6 +975,7 @@ impl WorkerState {
             context_window: None,
             context_window_override: override_window,
             thinking_level: None,
+            last_tier_model: None,
             run_trigger: RunTrigger::Resume,
         }
     }
@@ -1024,6 +1028,88 @@ impl WorkerState {
         match self.provider.as_deref() {
             Some(provider) if !provider.is_empty() => Some(Self::model_key(provider, id)),
             _ => Some(id.to_string()),
+        }
+    }
+
+    /// Apply the model bound to this session's agent tier when the user has
+    /// configured one. An unset tier keeps the session's current model.
+    fn apply_tier_model(&mut self, rpc: &PiRpc) {
+        if self.streaming {
+            return;
+        }
+        let role = subagents::resolve_caller(&self.ctx, &self.session_id).role;
+        let configured = subagents::tier_model_for_role(&role);
+        match (configured.as_deref(), self.last_tier_model.as_deref()) {
+            (None, _) => {
+                self.last_tier_model = None;
+                return;
+            }
+            // The configured model has not changed since it was applied; keep
+            // a manual per-session model choice from the composer.
+            (Some(model), Some(applied)) if model == applied => return,
+            (Some(model), _) => {
+                if self.current_model_key().as_deref() != Some(model)
+                    && !self.set_model(model, rpc, false)
+                {
+                    return;
+                }
+                self.last_tier_model = Some(model.to_string());
+            }
+        }
+    }
+
+    fn set_model(&mut self, model: &str, rpc: &PiRpc, report_error: bool) -> bool {
+        let selected = self.models.iter().find_map(|candidate| {
+            let id = candidate.get("id").and_then(Value::as_str)?;
+            let provider = candidate.get("provider").and_then(Value::as_str).unwrap_or("");
+            let key = Self::model_key(provider, id);
+            (key == model || id == model).then(|| (provider.to_string(), id.to_string()))
+        });
+        let Some((provider, model_id)) = selected else {
+            if report_error {
+                let _ = self.updates.send(Update::CommandFailed {
+                    session_id: self.session_id.clone(),
+                    reason: tr_fmt("pi has no model named {}", &[model]),
+                });
+            }
+            return false;
+        };
+        let context_window = self
+            .models
+            .iter()
+            .find(|candidate| {
+                candidate.get("id").and_then(Value::as_str) == Some(model_id.as_str())
+                    && candidate
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .is_none_or(|value| value == provider)
+            })
+            .and_then(|candidate| candidate.get("contextWindow"))
+            .and_then(Value::as_u64)
+            .filter(|window| *window > 0);
+        match rpc.request_default(json!({
+            "type": "set_model",
+            "provider": provider,
+            "modelId": model_id,
+        })) {
+            Ok(_) => {
+                self.provider = Some(provider);
+                self.model_id = Some(model_id);
+                if context_window.is_some() {
+                    self.context_window = context_window;
+                }
+                self.emit_identity();
+                true
+            }
+            Err(error) => {
+                if report_error {
+                    let _ = self.updates.send(Update::CommandFailed {
+                        session_id: self.session_id.clone(),
+                        reason: error,
+                    });
+                }
+                false
+            }
         }
     }
 
@@ -1111,6 +1197,7 @@ impl WorkerState {
                 content,
                 images,
             } => {
+                self.apply_tier_model(rpc);
                 let mut prompt = json!({"type": "prompt", "message": content});
                 if !images.is_empty() {
                     prompt["images"] = Value::Array(
@@ -1150,6 +1237,7 @@ impl WorkerState {
                 reply,
                 trigger,
             } => {
+                self.apply_tier_model(rpc);
                 let mut prompt = json!({"type": "prompt", "message": content});
                 let behavior = match mode {
                     InjectMode::FollowUp => "followUp",
@@ -1200,52 +1288,7 @@ impl WorkerState {
                 false
             }
             PiSessionCommand::SetModel(model) => {
-                let selected = self.models.iter().find_map(|candidate| {
-                    let id = candidate.get("id").and_then(Value::as_str)?;
-                    let provider = candidate.get("provider").and_then(Value::as_str).unwrap_or("");
-                    let key = Self::model_key(provider, id);
-                    (key == model || id == model).then(|| (provider.to_string(), id.to_string()))
-                });
-                let Some((provider, model_id)) = selected else {
-                    let _ = self.updates.send(Update::CommandFailed {
-                        session_id: self.session_id.clone(),
-                        reason: tr_fmt("pi has no model named {}", &[&model]),
-                    });
-                    return false;
-                };
-                let context_window = self
-                    .models
-                    .iter()
-                    .find(|candidate| {
-                        candidate.get("id").and_then(Value::as_str) == Some(model_id.as_str())
-                            && candidate
-                                .get("provider")
-                                .and_then(Value::as_str)
-                                .is_none_or(|value| value == provider)
-                    })
-                    .and_then(|candidate| candidate.get("contextWindow"))
-                    .and_then(Value::as_u64)
-                    .filter(|window| *window > 0);
-                match rpc.request_default(json!({
-                    "type": "set_model",
-                    "provider": provider,
-                    "modelId": model_id,
-                })) {
-                    Ok(_) => {
-                        self.provider = Some(provider);
-                        self.model_id = Some(model_id);
-                        if context_window.is_some() {
-                            self.context_window = context_window;
-                        }
-                        self.emit_identity();
-                    }
-                    Err(error) => {
-                        let _ = self.updates.send(Update::CommandFailed {
-                            session_id: self.session_id.clone(),
-                            reason: error,
-                        });
-                    }
-                }
+                self.set_model(&model, rpc, true);
                 false
             }
             PiSessionCommand::RefreshRuntime => {

@@ -34,13 +34,27 @@ const LEGACY_TOOLS = [
   "swarm_post",
 ];
 
-// Role tool matrix. Built-ins listed in denyBuiltins are removed through
-// pi.setActiveTools; allowed custom tools are re-added. This mirrors the
-// prompt rules; the Bridge still hard-checks every call.
+// Role tool matrix. Role boundaries (who implements vs. who routes) are a
+// soft constraint carried by the role prompts; only coordination tools that
+// define the collaboration protocol are role-scoped here. Every agent keeps
+// the ordinary agent toolset (read/search/edit/write/shell/MCP/skills) so it
+// can inspect facts and act when it genuinely should.
+const STANDARD_TOOLS = [
+  "read",
+  "bash",
+  "powershell",
+  "edit",
+  "write",
+  "grep",
+  "find",
+  "ls",
+  "bash_task",
+];
+
 const ROLE_TOOL_MATRIX = {
   personal: {
-    denyBuiltins: ["bash", "edit", "write"],
     allow: [
+      ...STANDARD_TOOLS,
       "project_list",
       "project_create",
       "project_dispatch",
@@ -65,8 +79,8 @@ const ROLE_TOOL_MATRIX = {
     ],
   },
   project: {
-    denyBuiltins: ["edit", "write"],
     allow: [
+      ...STANDARD_TOOLS,
       "subagent",
       "swarm",
       "subagent_send",
@@ -366,18 +380,6 @@ export default function copieSubagents(pi) {
     }
     const active = new Set(pi.getActiveTools());
     for (const name of MANAGED_TOOLS) active.delete(name);
-    // Personal/project sessions never run code or shell jobs: drop scripted
-    // tool-calling and MCP code-navigation tools to keep their prompt small.
-    // (MCP may re-add codemode/tool_search when a server uses codemode
-    // exposure; the Bridge can pass --no-mcp for those roles to avoid it.)
-    if (ROOT_ROLE === "personal" || ROOT_ROLE === "project") {
-      for (const name of Array.from(active)) {
-        if (name === "codemode" || name === "tool_search" || name.startsWith("mcp__")) {
-          active.delete(name);
-        }
-      }
-    }
-    if (ROOT_ROLE === "personal") active.delete("bash_task");
     // Legacy root sessions (no COPIE_AGENT_ROLE): keep the original matrix.
     if (ROOT_ROLE === "root") {
       const management = ["subagent_send", "subagent_status", "subagent_abort"];
@@ -401,6 +403,17 @@ export default function copieSubagents(pi) {
     for (const name of denied) active.delete(name);
     for (const name of spec.allow || []) active.add(name);
     if (ROOT_ROLE === "worker" && SWARM_TASK_ID) active.add("swarm_post");
+    // Keep only the selected shell tool when this role allows shell access.
+    if (active.has("bash") || active.has("powershell")) {
+      const shellKind = (process.env.COPIE_AGENT_SHELL_KIND || "").trim().toLowerCase();
+      if (shellKind === "powershell" && process.platform === "win32") {
+        active.delete("bash");
+        active.add("powershell");
+      } else {
+        active.delete("powershell");
+        active.add("bash");
+      }
+    }
     pi.setActiveTools(Array.from(active));
   }
 
@@ -455,12 +468,6 @@ export default function copieSubagents(pi) {
     const sections = event?.systemPromptOptions?.sections;
     if (!sections) return;
     if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
-    // The installed coding skills list costs ~14.6k tokens in every prompt.
-    // Personal and project-lead sessions do not run coding skills, so they
-    // skip it; workers keep the full list.
-    if (event.systemPromptOptions && Array.isArray(event.systemPromptOptions.skills)) {
-      event.systemPromptOptions.skills = [];
-    }
     let payload = null;
     try {
       payload = await control("prompt_dynamic", {
@@ -637,21 +644,38 @@ export default function copieSubagents(pi) {
       name: "project_dispatch",
       label: "Dispatch To Project Lead",
       description:
-        "Dispatch an IntentBrief task to a project lead. Include goal, scope_in, scope_out, acceptance_criteria and refs; declare involved_projects/allowed_roots/ops for cross-project work.",
+        "Dispatch a completed IntentBrief task to a project lead. Required intent fields: goal, scope_in, scope_out, acceptance_criteria and refs; fill user scenario/expected outcome/assumptions/risks when they matter, and declare involved_projects/allowed_roots/ops for cross-project work.",
       promptSnippet: "Dispatch a structured IntentBrief task to a project lead",
       promptGuidelines: [
-        "Use project_dispatch with a structured IntentBrief (goal, scope_in, scope_out, assumptions, acceptance_criteria, refs) instead of forwarding raw user text.",
+        "Always call project_dispatch with a structured intent (IntentBrief): goal, scope_in, scope_out, acceptance_criteria, refs; add user_scenario, expected_outcome, assumptions, risks and dod so the project lead receives a self-contained requirement.",
+        "Before dispatching, use your normal agent tools (read/grep/bash/memory_search/etc.) to fill in missing repo, project and user context; never forward raw user text unchanged.",
         "Declare involved_projects/allowed_roots/ops on project_dispatch when the task legitimately crosses project boundaries.",
       ],
       parameters: {
         type: "object",
         properties: {
           project_id: { type: "string", description: "Target project id." },
-          task: { type: "string", description: "Task text for the project lead." },
+          task: { type: "string", description: "Optional short task label or summary; the structured intent is authoritative." },
           intent: {
             type: "object",
             description:
               "IntentBrief fields: goal, user_quote, intent_level, user_scenario, expected_outcome, scope_in, scope_out, assumptions, acceptance_criteria, dod, risks, refs, budget.",
+            properties: {
+              goal: { type: "string", description: "One-sentence concrete outcome (<=120 chars)." },
+              user_quote: { type: "string", description: "The user's original wording (<=300 chars)." },
+              intent_level: { type: "string", enum: ["L0", "L1", "L2", "L3"] },
+              user_scenario: { type: "string" },
+              expected_outcome: { type: "string" },
+              scope_in: { type: "array", items: { type: "string" } },
+              scope_out: { type: "array", items: { type: "string" } },
+              assumptions: { type: "array", items: {} },
+              acceptance_criteria: { type: "array", items: { type: "string" } },
+              dod: { type: "string" },
+              risks: { type: "array", items: { type: "string" } },
+              refs: { type: "array", items: { type: "string" } },
+              budget: { type: "string" },
+            },
+            required: ["goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
           },
           involved_projects: idList,
           allowed_roots: idList,
@@ -662,7 +686,7 @@ export default function copieSubagents(pi) {
           max_lifetime: { type: "number" },
           mode: { type: "string", enum: ["auto", "steer", "follow_up"] },
         },
-        required: ["project_id", "task"],
+        required: ["project_id", "intent"],
         additionalProperties: false,
       },
       method: "project_send",
@@ -1116,8 +1140,6 @@ export default function copieSubagents(pi) {
           parent_session_id: session.id,
           parent_session_file: session.file,
           cwd: session.cwd,
-          model: session.model,
-          thinking: session.thinking,
           task: params.task,
           label: params.label,
         },
@@ -1247,8 +1269,6 @@ export default function copieSubagents(pi) {
           parent_session_id: session.id,
           parent_session_file: session.file,
           cwd: session.cwd,
-          model: session.model,
-          thinking: session.thinking,
           tasks,
         },
         signal,

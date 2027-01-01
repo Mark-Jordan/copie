@@ -18,6 +18,7 @@ import {
   closeSync,
   existsSync,
   openSync,
+  readFileSync,
   readSync,
   rmSync,
   statSync,
@@ -41,6 +42,12 @@ const MAX_PROGRESS_CHARS = 2000;
 const MAX_REPORT_CHARS = 6000;
 const POLL_MS = 100;
 
+const AGENT_ROLE = (process.env.COPIE_AGENT_ROLE || "").trim().toLowerCase();
+const ROOT_ROLE = AGENT_ROLE || (process.env.COPIE_PARENT_SESSION_ID ? "worker" : "root");
+const AGENT_SHELL_STATE = process.env.PI_CODING_AGENT_DIR
+  ? join(process.env.PI_CODING_AGENT_DIR, "agent-shell.json")
+  : "";
+
 function truncateTail(text, limit) {
   if (text.length <= limit) return text;
   return `… (${text.length - limit} earlier characters omitted)\n${text.slice(-limit)}`;
@@ -63,7 +70,8 @@ function withKeepRunning(parameters) {
   };
 }
 
-function bashShell() {
+function bashShell(shellPath) {
+  if (shellPath && existsSync(shellPath)) return shellPath;
   if (process.platform !== "win32") {
     for (const candidate of [process.env.SHELL, "/bin/bash", "/usr/local/bin/bash", "/usr/bin/bash"]) {
       if (candidate && candidate.includes("bash") && existsSync(candidate)) return candidate;
@@ -78,13 +86,38 @@ function bashShell() {
   return "bash";
 }
 
-function powershellShell() {
+function powershellShell(shellPath) {
+  if (shellPath && existsSync(shellPath)) return shellPath;
   const root = process.env.ProgramFiles;
   if (root) {
     const pwsh = join(root, "PowerShell", "7", "pwsh.exe");
     if (existsSync(pwsh)) return pwsh;
   }
   return "powershell.exe";
+}
+
+function readAgentShellState() {
+  if (AGENT_SHELL_STATE) {
+    try {
+      const data = JSON.parse(readFileSync(AGENT_SHELL_STATE, "utf8"));
+      if (data && typeof data.kind === "string" && data.kind.trim()) {
+        return {
+          kind: data.kind.trim().toLowerCase(),
+          program: typeof data.program === "string" ? data.program.trim() : "",
+        };
+      }
+    } catch {
+      // Missing or partial state file: fall back to the spawn environment.
+    }
+  }
+  const kind = (process.env.COPIE_AGENT_SHELL_KIND || "").trim().toLowerCase();
+  if (kind) {
+    return {
+      kind,
+      program: (process.env.COPIE_AGENT_SHELL_PROGRAM || "").trim(),
+    };
+  }
+  return { kind: "", program: "" };
 }
 
 function killTree(pid) {
@@ -119,7 +152,7 @@ function killTree(pid) {
  * with its output in a temp file, so it survives the pi process exiting. The
  * file is polled for live progress while the session is alive.
  */
-function detachedOperations(kind) {
+function detachedOperations(kind, shellPath) {
   return {
     exec(command, cwd, { onData, signal, timeout, env }) {
       return new Promise((resolve, reject) => {
@@ -131,10 +164,10 @@ function detachedOperations(kind) {
         const { shell, args } =
           kind === "powershell"
             ? {
-                shell: powershellShell(),
+                shell: powershellShell(shellPath),
                 args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
               }
-            : { shell: bashShell(), args: [scriptPath] };
+            : { shell: bashShell(shellPath), args: [scriptPath] };
         let fd = "ignore";
         try {
           fd = openSync(log, "a");
@@ -214,6 +247,59 @@ function detachedOperations(kind) {
 export default function copieBash(pi) {
   const tasks = new Map();
   let nextId = 1;
+  let currentAgentShell = { kind: "", program: "" };
+  let installed = false;
+
+  function settingsShellPath() {
+    try {
+      const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+      return typeof settings?.shellPath === "string" ? settings.shellPath.trim() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function bashPathForTools() {
+    const kind = currentAgentShell.kind;
+    if (kind === "powershell" || kind === "cmd") return "";
+    if (currentAgentShell.program) return currentAgentShell.program;
+    if (kind === "" || kind === "git_bash" || kind === "unix" || kind === "bash" || kind === "custom") {
+      const configured = settingsShellPath();
+      if (configured && existsSync(configured)) return configured;
+      // A stale settings.json shellPath must not make the bash tool fail to
+      // construct. Discover a real shell and pass it explicitly instead.
+      const discovered = bashShell("");
+      return discovered && discovered !== "bash" && existsSync(discovered) ? discovered : "";
+    }
+    return "";
+  }
+
+  function powershellPathForTools() {
+    return currentAgentShell.kind === "powershell" ? currentAgentShell.program : "";
+  }
+
+  function syncAgentShell() {
+    const next = readAgentShellState();
+    const changed =
+      next.kind !== currentAgentShell.kind || next.program !== currentAgentShell.program;
+    if (changed) currentAgentShell = next;
+    return changed;
+  }
+
+  function applyShellToolPolicy() {
+    if (typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") return;
+    const active = new Set(pi.getActiveTools());
+    const wantsPowerShell =
+      currentAgentShell.kind === "powershell" && process.platform === "win32";
+    if (wantsPowerShell) {
+      active.delete("bash");
+      active.add("powershell");
+    } else {
+      active.delete("powershell");
+      active.add("bash");
+    }
+    pi.setActiveTools(Array.from(active));
+  }
 
   function startTask(kind, params) {
     const task = {
@@ -283,12 +369,24 @@ export default function copieBash(pi) {
   }
 
   function registerShellTool(name, createDefinition) {
+    // Do not construct the shell tool that is not selected: on Windows,
+    // creating the bash definition validates shellPath, so a stale
+    // settings.json path must not break a PowerShell session (and vice versa).
+    if (name === "bash" && currentAgentShell.kind === "powershell") return;
+    if (name === "powershell" && currentAgentShell.kind && currentAgentShell.kind !== "powershell") return;
     const available = typeof pi.getAllTools === "function"
       ? pi.getAllTools().some((tool) => tool?.name === name)
       : name === "bash";
     if (!available) return;
-    const normal = createDefinition(process.cwd());
-    const keep = createDefinition(process.cwd(), { operations: detachedOperations(name) });
+    const shellPath = name === "bash" ? bashPathForTools() : powershellPathForTools();
+    const bashOptions = name === "bash" && shellPath ? { shellPath } : undefined;
+    const normal = bashOptions
+      ? createDefinition(process.cwd(), bashOptions)
+      : createDefinition(process.cwd());
+    const keep = createDefinition(process.cwd(), {
+      ...(bashOptions ?? {}),
+      operations: detachedOperations(name, shellPath),
+    });
     // Registering activates a tool. Keep the session's active list as it was,
     // so a setup that leaves a shell tool out does not get it back.
     const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : null;
@@ -385,13 +483,27 @@ export default function copieBash(pi) {
     },
   });
 
-  let installed = false;
-  pi.on("session_start", () => {
-    if (installed) return;
-    installed = true;
+  function refreshShellTools() {
     registerShellTool("bash", createBashToolDefinition);
     if (process.platform === "win32") {
       registerShellTool("powershell", createPowerShellToolDefinition);
     }
+  }
+
+  pi.on("session_start", () => {
+    const changed = syncAgentShell();
+    if (!installed) {
+      installed = true;
+      refreshShellTools();
+    } else if (changed) {
+      refreshShellTools();
+    }
+    applyShellToolPolicy();
+  });
+
+  pi.on("before_agent_start", () => {
+    const changed = syncAgentShell();
+    if (changed && installed) refreshShellTools();
+    applyShellToolPolicy();
   });
 }

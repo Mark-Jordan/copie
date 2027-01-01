@@ -27,6 +27,30 @@ fn routes(count: usize) -> Vec<jcode_sdk::ModelRouteInfo> {
 }
 
 #[gpui::test]
+fn configured_names_reach_picker_group_headers(cx: &mut gpui::TestAppContext) {
+    let input = cx.new(|cx| PromptInput::new(cx, "test", |_, _, _, _| {}));
+    input.update(cx, |input, cx| {
+        let routes = vec![jcode_sdk::ModelRouteInfo {
+            model: "magpie/m1".into(),
+            provider: "magpie".into(),
+            api_method: "openai-completions".into(),
+            available: true,
+            detail: "m1".into(),
+            usage: None,
+        }];
+        let providers = HashMap::from([("magpie".to_string(), "Local Gateway".to_string())]);
+        let models = HashMap::from([("magpie/m1".to_string(), "My Model".to_string())]);
+        input.set_provider_display_names(&providers, cx);
+        input.set_configured_model_names(&models, cx);
+        input.set_model_routes(Vec::new(), &routes, None, cx);
+        input.set_content("/model ".into(), cx);
+        let rows = input.command_suggestions();
+        assert_eq!(rows[0].value, "/model magpie/m1");
+        assert_eq!(rows[0].header.as_deref(), Some("Local Gateway · Connected"));
+    });
+}
+
+#[gpui::test]
 fn model_suggestions_cache_invalidates_for_query_routes_current_and_groups(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -43,16 +43,25 @@ impl Panel {
         let _ = window;
         let theme = Theme::global();
         let screenshot_mode = crate::config::display().screenshot_mode;
+        let provider_display = self
+            .provider
+            .as_deref()
+            .map(|provider| self.provider_display_name(provider));
         let account_label = if screenshot_mode {
             crate::i18n::tr("Account hidden").to_string()
         } else {
-            serving_account_label(
-                self.provider.as_deref(),
+            serving_account_label_resolved(
+                provider_display.as_deref(),
                 self.auth_method.as_deref(),
                 self.account_label.as_deref(),
             )
         };
-        let model_label = pretty_model_label(self.model.as_deref());
+        let model_label = model_display_label(
+            self.model.as_deref(),
+            self.model
+                .as_deref()
+                .and_then(|model| self.model_display_name(model)),
+        );
         let limits = (!screenshot_mode)
             .then(|| self.limits_summary(cx))
             .flatten();
@@ -656,7 +665,27 @@ pub(super) fn pretty_model_label(model: Option<&str>) -> String {
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
         return crate::i18n::tr("Choose model").into();
     };
-    let pretty = jcode_provider_core::model_names::pretty_model_display_name(model);
+    // Pi reports the active model as `provider/model-id`; the provider already
+    // appears in its own pill, so the model pill names only the model.
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    let pretty = jcode_provider_core::model_names::pretty_model_display_name(bare);
+    compact_model_label(pretty)
+}
+
+/// Prefer the runtime's display name (which carries models.json renames) when
+/// it is more than the raw model id, falling back to the pretty id.
+fn model_display_label(model: Option<&str>, display_name: Option<&str>) -> String {
+    let route = model.map(str::trim).filter(|model| !model.is_empty());
+    if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
+        let bare = route.map(|route| route.rsplit('/').next().unwrap_or(route));
+        if Some(name) != bare && Some(name) != route {
+            return compact_model_label(name.to_owned());
+        }
+    }
+    pretty_model_label(model)
+}
+
+fn compact_model_label(pretty: String) -> String {
     match pretty.strip_prefix("Claude ") {
         Some(rest) if !rest.trim().is_empty() => rest.to_string(),
         _ => pretty,
@@ -740,6 +769,28 @@ mod tests {
         assert_eq!(
             model_tab_label(Some("gpt-5.1-codex-max"), Some("")),
             "GPT-5.1 Codex Max"
+        );
+    }
+
+    #[test]
+    fn model_label_prefers_runtime_display_names_over_raw_ids() {
+        assert_eq!(
+            model_display_label(Some("magpie/fast-model"), Some("My Fast Model")),
+            "My Fast Model"
+        );
+        // The runtime echoes the bare id when no name is configured; fall back
+        // to the friendly title instead of showing the slug.
+        assert_eq!(
+            model_display_label(Some("magpie/fast-model"), Some("fast-model")),
+            "Fast Model"
+        );
+        assert_eq!(
+            model_display_label(Some("openai/gpt-5.5"), Some("GPT-5.5")),
+            "GPT-5.5"
+        );
+        assert_eq!(
+            model_display_label(Some("anthropic/claude-opus-4-8"), Some("Claude Opus 4.8")),
+            "Opus 4.8"
         );
     }
 

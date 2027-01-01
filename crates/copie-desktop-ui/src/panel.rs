@@ -700,6 +700,12 @@ pub struct Panel {
     pub(crate) transcript_only: bool,
     login: Option<login::LoginState>,
     available_models: Vec<String>,
+    /// Provider id -> configured display name from Settings > Providers.
+    provider_display_names: HashMap<String, String>,
+    /// Route spec -> model display name reported by the runtime.
+    model_display_names: HashMap<String, String>,
+    /// Route spec -> model display name configured in models.json.
+    configured_model_names: HashMap<String, String>,
 }
 
 /// Panel/chrome notifications do not imply that settled message heights changed.
@@ -839,6 +845,50 @@ impl Panel {
 
     pub(crate) fn is_changelog(&self) -> bool {
         self.session_id == Self::CHANGELOG_SESSION_ID
+    }
+
+    /// Apply provider display names from Settings > Providers to the composer
+    /// identity pill and the shared model picker headers.
+    pub(crate) fn set_provider_display_names(
+        &mut self,
+        names: &HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if &self.provider_display_names == names {
+            return;
+        }
+        self.provider_display_names = names.clone();
+        self.input
+            .update(cx, |input, cx| input.set_provider_display_names(names, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn provider_display_name(&self, provider: &str) -> String {
+        self.provider_display_names
+            .get(provider)
+            .cloned()
+            .unwrap_or_else(|| crate::accounts::pretty_provider_name(provider))
+    }
+
+    pub(crate) fn set_configured_model_names(
+        &mut self,
+        names: &HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if &self.configured_model_names == names {
+            return;
+        }
+        self.configured_model_names = names.clone();
+        self.input
+            .update(cx, |input, cx| input.set_configured_model_names(names, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn model_display_name(&self, model: &str) -> Option<&str> {
+        self.configured_model_names
+            .get(model)
+            .or_else(|| self.model_display_names.get(model))
+            .map(String::as_str)
     }
 
     /// Activity painted over the tab. The session emoji stays still.
@@ -1241,6 +1291,9 @@ impl Panel {
             transcript_only: false,
             login: None,
             available_models: Vec::new(),
+            provider_display_names: HashMap::new(),
+            model_display_names: HashMap::new(),
+            configured_model_names: HashMap::new(),
         }
     }
 
@@ -3276,6 +3329,13 @@ impl Panel {
                 if provider.is_some() {
                     self.provider = provider.clone();
                 }
+                self.model_display_names = routes
+                    .iter()
+                    .filter_map(|route| {
+                        let name = route.detail.trim();
+                        (!name.is_empty()).then(|| (route.model.clone(), name.to_owned()))
+                    })
+                    .collect();
                 self.identity_effort(reasoning_effort.clone());
                 if model.is_some() {
                     self.model = model.clone();
@@ -6214,6 +6274,32 @@ fn serving_account_label(
     }
 }
 
+/// Like [`serving_account_label`], but the provider half is already a resolved
+/// display name from Settings > Providers instead of a raw provider id.
+fn serving_account_label_resolved(
+    provider_display: Option<&str>,
+    auth_method: Option<&str>,
+    account: Option<&str>,
+) -> String {
+    let provider = provider_display
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty());
+    let method = auth_method
+        .map(str::trim)
+        .filter(|method| !method.is_empty())
+        .map(pretty_auth_method);
+    let label = match (provider, method) {
+        (Some(provider), Some(method)) => format!("{provider} · {method}"),
+        (Some(provider), None) => provider.to_owned(),
+        (None, Some(method)) => method,
+        (None, None) => crate::i18n::tr("Accounts").into(),
+    };
+    match account.map(str::trim).filter(|account| !account.is_empty()) {
+        Some(account) => format!("{label} · {account}"),
+        None => label,
+    }
+}
+
 fn account_method_label(provider: Option<&str>, auth_method: Option<&str>) -> String {
     let provider = provider
         .map(str::trim)
@@ -8300,6 +8386,19 @@ mod tests {
             serving_account_label(Some("openai"), Some("api_key"), None),
             "OpenAI · API key"
         );
+    }
+
+    #[test]
+    fn resolved_provider_display_names_reach_the_account_pill() {
+        assert_eq!(
+            serving_account_label_resolved(Some("Local Gateway"), Some("api key"), None),
+            "Local Gateway · API key"
+        );
+        assert_eq!(
+            serving_account_label_resolved(Some("My API"), Some("oauth"), Some("work")),
+            "My API · OAuth · work"
+        );
+        assert_eq!(serving_account_label_resolved(None, None, None), "Accounts");
     }
 
     #[test]

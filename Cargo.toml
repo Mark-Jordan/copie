@@ -1,4 +1,5 @@
 [workspace]
+default-members = ["."]
 members = [
     ".",
     "crates/copie-desktop-accounts-ui",
@@ -24,6 +25,7 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "warn"
 
 [workspace.dependencies]
 # GPUI comes from Jcode's fork of gpui-fast, which adds retained-mode drawing to

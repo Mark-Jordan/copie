@@ -14,8 +14,35 @@ use crate::providers::{
 };
 use gpui::{AnyElement, Entity, Task};
 
-const PROVIDER_LIST_WIDTH: f32 = 238.0;
+const PROVIDER_LIST_WIDTH: f32 = 236.0;
 const FIELD_HEIGHT: f32 = 38.0;
+const MODEL_LIST_LIMIT: usize = 50;
+const CUSTOM_MODEL_LIST_LIMIT: usize = 80;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProviderListFilter {
+    All,
+    Configured,
+    Custom,
+}
+
+impl ProviderListFilter {
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Configured => "configured",
+            Self::Custom => "custom",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Configured => "Configured",
+            Self::Custom => "Custom",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Field {
@@ -150,6 +177,9 @@ pub(super) struct ProviderState {
     pub custom: CustomForm,
     pub add_model_open: bool,
     pub add_model: AddModelForm,
+    pub filter: ProviderListFilter,
+    pub delete_confirm: bool,
+    pub show_all_models: bool,
     pub fetching: bool,
     pub fetch_task: Option<Task<()>>,
     pub testing: bool,
@@ -179,6 +209,17 @@ impl ProviderState {
     fn new_at(cx: &mut Context<Workspace>, dir: &Path) -> Self {
         let settings = providers::load_at(dir);
         let selected = settings.providers.first().map(|provider| provider.id.clone());
+        // Open on the providers the user already configured or added, so the
+        // 60-entry built-in catalog does not swamp the list on first visit.
+        let filter = if settings
+            .providers
+            .iter()
+            .any(|provider| provider.configured || provider.custom)
+        {
+            ProviderListFilter::Configured
+        } else {
+            ProviderListFilter::All
+        };
         let inputs = ProviderInputs::new(cx);
         let mut state = Self {
             dir: dir.to_path_buf(),
@@ -198,6 +239,9 @@ impl ProviderState {
             },
             add_model_open: false,
             add_model: AddModelForm::default(),
+            filter,
+            delete_confirm: false,
+            show_all_models: false,
             fetching: false,
             fetch_task: None,
             testing: false,
@@ -229,9 +273,51 @@ impl ProviderState {
             .is_none_or(|id| !self.settings.providers.iter().any(|provider| provider.id == id))
         {
             self.selected = self.settings.providers.first().map(|provider| provider.id.clone());
+            self.show_all_models = false;
         }
+        self.delete_confirm = false;
         self.sync_selected_fields(cx);
         cx.notify();
+    }
+
+    /// Refresh derived provider data after an action that does not edit the
+    /// name/endpoint form, so unsaved drafts in that form survive a toggle,
+    /// key save, or model fetch.
+    fn reload_keep_fields(&mut self, cx: &mut Context<Workspace>) {
+        let previous = self.selected.clone();
+        self.settings = providers::load_at(&self.dir);
+        if previous
+            .as_deref()
+            .is_none_or(|id| !self.settings.providers.iter().any(|provider| provider.id == id))
+        {
+            self.selected = self.settings.providers.first().map(|provider| provider.id.clone());
+            self.show_all_models = false;
+            self.sync_selected_fields(cx);
+        }
+        self.delete_confirm = false;
+        cx.notify();
+    }
+
+    pub(super) fn display_names(&self) -> HashMap<String, String> {
+        self.settings
+            .providers
+            .iter()
+            .map(|provider| (provider.id.clone(), provider.name.clone()))
+            .collect()
+    }
+
+    /// Route spec (`provider/model`) -> configured model display name.
+    pub(super) fn model_display_names(&self) -> HashMap<String, String> {
+        let mut names = HashMap::new();
+        for provider in &self.settings.providers {
+            for model in &provider.models {
+                names.insert(
+                    format!("{}/{}", provider.id, model.id),
+                    model.name.clone(),
+                );
+            }
+        }
+        names
     }
 
     fn sync_selected_fields(&mut self, cx: &mut Context<Workspace>) {
@@ -330,7 +416,7 @@ impl ProviderState {
                                     "Added {} models.",
                                     &[&count.to_string()],
                                 ));
-                                this.providers_ui.reload(cx);
+                                this.reload_provider_settings_keep_drafts(cx);
                                 this.request_pi_reload(cx);
                             }
                             Err(error) => this.providers_ui.error = Some(error),
@@ -534,6 +620,42 @@ impl Workspace {
         self.providers_ui.dir.clone()
     }
 
+    /// Push configured provider display names to every panel so the composer
+    /// identity pill and model picker headers follow Settings > Providers.
+    pub(super) fn sync_provider_display_names(&mut self, cx: &mut Context<Self>) {
+        let names = self.providers_ui.display_names();
+        let model_names = self.providers_ui.model_display_names();
+        for slot in &self.slots {
+            slot.panel.update(cx, |panel, cx| {
+                panel.set_provider_display_names(&names, cx);
+                panel.set_configured_model_names(&model_names, cx);
+            });
+        }
+    }
+
+    /// Reload provider settings from disk after a mutation and propagate names.
+    pub(super) fn reload_provider_settings(&mut self, cx: &mut Context<Self>) {
+        self.providers_ui.reload(cx);
+        self.sync_provider_display_names(cx);
+    }
+
+    /// Reload derived provider data without discarding drafts in the open
+    /// name/endpoint form.
+    fn reload_provider_settings_keep_drafts(&mut self, cx: &mut Context<Self>) {
+        self.providers_ui.reload_keep_fields(cx);
+        self.sync_provider_display_names(cx);
+    }
+
+    /// Reload from disk on demand (external edits or OAuth login) and refresh
+    /// the running Pi runtimes so their model catalogs match.
+    pub(super) fn refresh_provider_settings(&mut self, cx: &mut Context<Self>) {
+        self.reload_provider_settings(cx);
+        self.providers_ui.error = None;
+        self.providers_ui.notice = Some(tr("Provider settings reloaded.").to_owned());
+        self.request_pi_reload(cx);
+        cx.notify();
+    }
+
     fn provider_field_changed(&mut self, field: Field, text: String, cx: &mut Context<Self>) {
         match field {
             Field::Search => self.providers_ui.search = text,
@@ -573,6 +695,8 @@ impl Workspace {
         self.providers_ui.notice = None;
         self.providers_ui.add_model_open = false;
         self.providers_ui.custom_open = false;
+        self.providers_ui.delete_confirm = false;
+        self.providers_ui.show_all_models = false;
         self.providers_ui.reset_custom_fetched(cx);
         self.providers_ui.clear_key_inputs(cx);
         self.providers_ui.sync_selected_fields(cx);
@@ -631,7 +755,7 @@ impl Workspace {
                 self.providers_ui.reveal_key = false;
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("API key saved.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -659,7 +783,7 @@ impl Workspace {
                 self.providers_ui.reveal_key = false;
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("Credentials cleared.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -686,7 +810,7 @@ impl Workspace {
                 } else {
                     tr("Provider enabled.").to_owned()
                 });
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -723,7 +847,7 @@ impl Workspace {
             Ok(()) => {
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("Provider settings saved.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -735,6 +859,10 @@ impl Workspace {
     }
 
     fn reset_provider_advanced(&mut self, cx: &mut Context<Self>) {
+        self.providers_ui
+            .inputs
+            .provider_name
+            .update(cx, |input, cx| input.set_content(String::new(), cx));
         self.providers_ui
             .inputs
             .base_url
@@ -750,6 +878,7 @@ impl Workspace {
         self.providers_ui.custom_open = true;
         self.providers_ui.add_model_open = false;
         self.providers_ui.advanced_open = false;
+        self.providers_ui.delete_confirm = false;
         self.providers_ui.error = None;
         self.providers_ui.notice = None;
         self.providers_ui.reset_custom_fetched(cx);
@@ -845,7 +974,7 @@ impl Workspace {
                     .inputs
                     .custom_api_key
                     .update(cx, |input, cx| input.clear(cx));
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -854,6 +983,18 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    fn request_delete_custom_provider(&mut self, cx: &mut Context<Self>) {
+        self.providers_ui.delete_confirm = true;
+        self.providers_ui.error = None;
+        self.providers_ui.notice = None;
+        cx.notify();
+    }
+
+    fn cancel_delete_custom_provider(&mut self, cx: &mut Context<Self>) {
+        self.providers_ui.delete_confirm = false;
+        cx.notify();
     }
 
     fn delete_custom_provider(&mut self, cx: &mut Context<Self>) {
@@ -866,9 +1007,10 @@ impl Workspace {
         match providers::delete_custom_provider_at(&self.provider_dir(), &provider.id) {
             Ok(()) => {
                 self.providers_ui.selected = None;
+                self.providers_ui.delete_confirm = false;
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("Custom provider deleted.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -928,12 +1070,58 @@ impl Workspace {
             return;
         };
         let form = self.providers_ui.add_model.clone();
-        let id = form
-            .editing_id
-            .clone()
-            .unwrap_or_else(|| self.providers_ui.inputs.add_model_id.read(cx).content.trim().to_owned());
-        let context_window = parse_optional_u64(&self.providers_ui.add_model.context_window);
-        let max_tokens = parse_optional_u64(&self.providers_ui.add_model.max_tokens);
+        let id = form.editing_id.clone().unwrap_or_else(|| {
+            self.providers_ui
+                .inputs
+                .add_model_id
+                .read(cx)
+                .content
+                .trim()
+                .to_owned()
+        });
+        let name = self
+            .providers_ui
+            .inputs
+            .add_model_name
+            .read(cx)
+            .content
+            .trim()
+            .to_owned();
+        let context_text = self
+            .providers_ui
+            .inputs
+            .add_model_context
+            .read(cx)
+            .content
+            .to_string();
+        let max_text = self
+            .providers_ui
+            .inputs
+            .add_model_max
+            .read(cx)
+            .content
+            .to_string();
+        let context_window = match parse_optional_u64_checked(&context_text) {
+            Ok(value) => value,
+            Err(()) => {
+                self.providers_ui.error = Some(
+                    tr("Context window must be a positive number.").to_owned(),
+                );
+                self.providers_ui.notice = None;
+                cx.notify();
+                return;
+            }
+        };
+        let max_tokens = match parse_optional_u64_checked(&max_text) {
+            Ok(value) => value,
+            Err(()) => {
+                self.providers_ui.error =
+                    Some(tr("Max tokens must be a positive number.").to_owned());
+                self.providers_ui.notice = None;
+                cx.notify();
+                return;
+            }
+        };
         let api = self
             .providers_ui
             .inputs
@@ -947,11 +1135,11 @@ impl Workspace {
             &provider.id,
             NewModel {
                 id,
-                name: self.providers_ui.add_model.name.clone(),
+                name,
                 context_window,
                 max_tokens,
-                reasoning: self.providers_ui.add_model.reasoning,
-                vision: self.providers_ui.add_model.vision,
+                reasoning: form.reasoning,
+                vision: form.vision,
                 api: (!api.is_empty()).then_some(api),
             },
         ) {
@@ -960,7 +1148,7 @@ impl Workspace {
                 self.providers_ui.add_model = AddModelForm::default();
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("Model saved.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -979,7 +1167,7 @@ impl Workspace {
             Ok(()) => {
                 self.providers_ui.error = None;
                 self.providers_ui.notice = Some(tr("Model removed.").to_owned());
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -1001,7 +1189,7 @@ impl Workspace {
         ) {
             Ok(()) => {
                 self.providers_ui.error = None;
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -1028,7 +1216,7 @@ impl Workspace {
         ) {
             Ok(()) => {
                 self.providers_ui.error = None;
-                self.providers_ui.reload(cx);
+                self.reload_provider_settings_keep_drafts(cx);
                 self.request_pi_reload(cx);
             }
             Err(error) => {
@@ -1052,6 +1240,58 @@ impl Workspace {
             .collect()
     }
 
+    /// Whether the open name/endpoint form differs from the saved provider.
+    fn provider_advanced_dirty(&self, provider: &ProviderView, cx: &App) -> bool {
+        let name_draft = self
+            .providers_ui
+            .inputs
+            .provider_name
+            .read(cx)
+            .content
+            .trim()
+            .to_owned();
+        let base_draft = self
+            .providers_ui
+            .inputs
+            .base_url
+            .read(cx)
+            .content
+            .trim()
+            .to_owned();
+        let api_draft = self
+            .providers_ui
+            .inputs
+            .api_type
+            .read(cx)
+            .content
+            .trim()
+            .to_owned();
+        let effective_name = if name_draft.is_empty() {
+            if provider.builtin {
+                providers::catalog_provider(&provider.id)
+                    .map(|catalog| catalog.name.clone())
+                    .unwrap_or_default()
+            } else {
+                provider.id.clone()
+            }
+        } else {
+            name_draft
+        };
+        let effective_base = if base_draft.is_empty() && provider.builtin {
+            provider.default_base_url.clone()
+        } else {
+            base_draft
+        };
+        let effective_api = if api_draft.is_empty() && provider.builtin {
+            provider.default_api.clone()
+        } else {
+            api_draft
+        };
+        effective_name != provider.name
+            || effective_base.trim_end_matches('/') != provider.base_url.trim_end_matches('/')
+            || effective_api != provider.api
+    }
+
     pub(super) fn request_pi_reload(&mut self, cx: &mut Context<Self>) {
         let sessions = self
             .slots
@@ -1073,9 +1313,16 @@ impl Workspace {
             .providers
             .iter()
             .filter(|provider| {
-                query.is_empty()
-                    || provider.id.to_ascii_lowercase().contains(&query)
-                    || provider.name.to_ascii_lowercase().contains(&query)
+                if !query.is_empty() {
+                    // Search reaches every provider regardless of the browse tab.
+                    return provider.id.to_ascii_lowercase().contains(&query)
+                        || provider.name.to_ascii_lowercase().contains(&query);
+                }
+                match state.filter {
+                    ProviderListFilter::All => true,
+                    ProviderListFilter::Configured => provider.configured || provider.custom,
+                    ProviderListFilter::Custom => provider.custom,
+                }
             })
             .collect::<Vec<_>>();
 
@@ -1116,23 +1363,48 @@ impl Workspace {
                 )
                 .child(
                     div()
-                        .id("provider-add-custom")
-                        .debug_selector(|| "provider-add-custom".into())
-                        .flex_none()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(theme.ACCENT)
-                        .text_size(px(11.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.canvas_ink())
-                        .hover(|el| el.opacity(0.9))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_custom_provider(cx);
-                        }))
-                        .child(tr("Add custom provider")),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("provider-refresh")
+                                .debug_selector(|| "provider-refresh".into())
+                                .flex_none()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.TOOL_BG)
+                                .text_size(px(10.0))
+                                .text_color(theme.TEXT)
+                                .hover(|el| el.bg(theme.HEADER_BG))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.refresh_provider_settings(cx);
+                                }))
+                                .child(tr("Refresh")),
+                        )
+                        .child(
+                            div()
+                                .id("provider-add-custom")
+                                .debug_selector(|| "provider-add-custom".into())
+                                .flex_none()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.ACCENT)
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.canvas_ink())
+                                .hover(|el| el.opacity(0.9))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_custom_provider(cx);
+                                }))
+                                .child(tr("Add custom provider")),
+                        ),
                 ),
         );
 
@@ -1199,6 +1471,20 @@ impl Workspace {
     ) -> AnyElement {
         let theme = Theme::global();
         let state = &self.providers_ui;
+        let query = state.search.trim();
+        let all_count = state.settings.providers.len();
+        let configured_count = state
+            .settings
+            .providers
+            .iter()
+            .filter(|provider| provider.configured || provider.custom)
+            .count();
+        let custom_count = state
+            .settings
+            .providers
+            .iter()
+            .filter(|provider| provider.custom)
+            .count();
         let mut list = div()
             .id("provider-list")
             .debug_selector(|| "provider-list".into())
@@ -1209,12 +1495,23 @@ impl Workspace {
             .flex_col()
             .gap_1();
         if providers.is_empty() {
+            let message = if !query.is_empty() {
+                tr("No providers match this search.").to_owned()
+            } else {
+                match state.filter {
+                    ProviderListFilter::Configured => {
+                        tr("No providers are configured yet.").to_owned()
+                    }
+                    ProviderListFilter::Custom => tr("No custom providers yet.").to_owned(),
+                    ProviderListFilter::All => tr("No providers match this search.").to_owned(),
+                }
+            };
             list = list.child(
                 div()
                     .p_3()
                     .text_size(px(10.0))
                     .text_color(theme.TEXT_DIM)
-                    .child(tr("No providers match this search.")),
+                    .child(message),
             );
         }
         for (index, provider) in providers.iter().enumerate() {
@@ -1291,6 +1588,46 @@ impl Workspace {
                     ),
             );
         }
+        let filter_row = div()
+            .id("provider-filter-row")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children([
+                (ProviderListFilter::All, all_count),
+                (ProviderListFilter::Configured, configured_count),
+                (ProviderListFilter::Custom, custom_count),
+            ]
+            .map(|(filter, count)| {
+                let selected = state.filter == filter && query.is_empty();
+                div()
+                    .id(format!("provider-filter-{}", filter.id()))
+                    .debug_selector(move || format!("provider-filter-{}", filter.id()))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_1()
+                    .py_1()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(if selected {
+                        theme.ACCENT_DIM
+                    } else {
+                        theme.TOOL_BG
+                    })
+                    .text_size(px(9.0))
+                    .text_color(if selected { theme.ACCENT } else { theme.TEXT_DIM })
+                    .hover(|el| el.bg(theme.HEADER_BG))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.providers_ui.filter = filter;
+                        cx.notify();
+                    }))
+                    .child(format!("{} {}", tr(filter.label()), count))
+            }));
         div()
             .id("provider-list-column")
             .debug_selector(|| "provider-list-column".into())
@@ -1305,6 +1642,7 @@ impl Workspace {
                 state.inputs.search.clone(),
                 cx,
             ))
+            .child(filter_row)
             .child(
                 div()
                     .flex_1()
@@ -1354,21 +1692,100 @@ impl Workspace {
             .bg(theme.PANEL_BG)
             .p_3();
 
+        let editable = provider.builtin || provider.custom;
         detail = detail.child(self.render_provider_header(provider, cx));
-        detail = detail.child(self.render_provider_advanced_toggle(provider, cx));
-        if state.advanced_open {
-            detail = detail.child(self.render_provider_advanced_fields(provider, cx));
+        if editable {
+            detail = detail.child(self.render_provider_advanced_toggle(provider, cx));
+            if state.advanced_open {
+                detail = detail.child(self.render_provider_advanced_fields(provider, cx));
+            }
+        } else {
+            detail = detail.child(
+                div()
+                    .flex_none()
+                    .p_3()
+                    .rounded_xl()
+                    .bg(theme.TEXT.opacity(0.02))
+                    .text_size(px(10.0))
+                    .text_color(theme.TEXT_DIM)
+                    .child(tr(
+                        "This provider comes from a Pi extension. Its endpoint and model list are managed there.",
+                    )),
+            );
         }
         detail = detail.child(self.render_provider_api_key(provider, cx));
         if provider.oauth_available {
             detail = detail.child(self.render_provider_oauth(provider, cx));
         }
-        detail = detail.child(self.render_provider_models(provider, cx));
-        if state.add_model_open {
-            detail = detail.child(self.render_add_model_form(provider, cx));
+        if editable {
+            detail = detail.child(self.render_provider_models(provider, cx));
+            if state.add_model_open {
+                detail = detail.child(self.render_add_model_form(provider, cx));
+            }
         }
         if provider.custom {
-            detail = detail.child(
+            detail = detail.child(if state.delete_confirm {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_xl()
+                    .bg(theme.ACCENT_DIM)
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(theme.TEXT)
+                            .child(tr(
+                                "Delete this provider? Its saved API key and model overrides will be removed.",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("provider-delete-cancel")
+                                    .debug_selector(|| "provider-delete-cancel".into())
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.TOOL_BG)
+                                    .text_size(px(10.0))
+                                    .text_color(theme.TEXT)
+                                    .hover(|el| el.bg(theme.HEADER_BG))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.cancel_delete_custom_provider(cx);
+                                    }))
+                                    .child(tr("Cancel")),
+                            )
+                            .child(
+                                div()
+                                    .id("provider-delete-confirm")
+                                    .debug_selector(|| "provider-delete-confirm".into())
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(theme.ACCENT)
+                                    .text_size(px(10.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.canvas_ink())
+                                    .hover(|el| el.opacity(0.9))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.delete_custom_provider(cx);
+                                    }))
+                                    .child(tr("Delete provider")),
+                            ),
+                    )
+            } else {
                 div()
                     .flex_none()
                     .flex()
@@ -1388,11 +1805,11 @@ impl Workspace {
                             .hover(|el| el.bg(theme.TOOL_BG))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.delete_custom_provider(cx);
+                                this.request_delete_custom_provider(cx);
                             }))
                             .child(tr("Delete provider")),
-                    ),
-            );
+                    )
+            });
         }
         detail.into_any_element()
     }
@@ -1407,10 +1824,14 @@ impl Workspace {
         let custom = provider.custom;
         let subtitle = if provider.custom {
             provider.base_url.clone()
-        } else if provider.base_url.is_empty() {
-            tr("Built-in Pi provider").to_owned()
+        } else if provider.builtin {
+            if provider.base_url.is_empty() {
+                tr("Built-in Pi provider").to_owned()
+            } else {
+                provider.base_url.clone()
+            }
         } else {
-            provider.base_url.clone()
+            tr("Provided by a Pi extension").to_owned()
         };
         div()
             .flex_none()
@@ -1424,13 +1845,17 @@ impl Workspace {
                     .flex_col()
                     .gap_1()
                     .min_w_0()
+                    .flex_1()
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(16.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.TEXT)
@@ -1483,6 +1908,7 @@ impl Workspace {
     ) -> AnyElement {
         let theme = Theme::global();
         let open = self.providers_ui.advanced_open;
+        let dirty = self.provider_advanced_dirty(provider, cx);
         div()
             .id("provider-advanced-toggle")
             .debug_selector(|| "provider-advanced-toggle".into())
@@ -1519,7 +1945,7 @@ impl Workspace {
                         div()
                             .text_size(px(11.0))
                             .text_color(theme.TEXT)
-                            .child(tr("API endpoint")),
+                            .child(tr("Name & endpoint")),
                     )
                     .child(self.small_pill(tr("Advanced"))),
             )
@@ -1528,6 +1954,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(dirty, |el| el.child(self.status_pill(tr("Unsaved changes"), true)))
                     .when(provider.base_url != provider.default_base_url && provider.builtin, |el| {
                         el.child(self.small_pill(tr("Overridden")))
                     })
@@ -1561,13 +1988,22 @@ impl Workspace {
             .border_1()
             .border_color(theme.PANEL_BORDER)
             .bg(theme.TEXT.opacity(0.02));
-        if provider.custom {
-            fields = fields.child(self.labelled_input(
-                "provider-name-field",
-                tr("Display name"),
-                self.providers_ui.inputs.provider_name.clone(),
-                cx,
-            ));
+        fields = fields.child(self.labelled_input(
+            "provider-name-field",
+            tr("Display name"),
+            self.providers_ui.inputs.provider_name.clone(),
+            cx,
+        ));
+        if provider.builtin
+            && let Some(catalog) = providers::catalog_provider(&provider.id)
+            && provider.name != catalog.name
+        {
+            fields = fields.child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(theme.TEXT_FAINT)
+                    .child(tr_fmt("Default: {}", &[&catalog.name])),
+            );
         }
         fields = fields.child(self.labelled_input(
             "provider-base-url-field",
@@ -1600,7 +2036,10 @@ impl Workspace {
                     .child(tr_fmt("Default: {}", &[&provider.default_api])),
             );
         }
-        let mut actions = div().flex().items_center().gap_2();
+        let mut actions = div().flex().items_center().flex_wrap().gap_2();
+        if self.provider_advanced_dirty(provider, cx) {
+            actions = actions.child(self.status_pill(tr("Unsaved changes"), true));
+        }
         actions = actions.child(
             div()
                 .id("provider-advanced-save")
@@ -1706,12 +2145,13 @@ impl Workspace {
         };
         let mut field_row = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.0))
                     .h(px(FIELD_HEIGHT))
                     .px_2()
                     .rounded_full()
@@ -1798,6 +2238,7 @@ impl Workspace {
         section = section.child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
@@ -1861,7 +2302,7 @@ impl Workspace {
             .clone()
             .unwrap_or_else(|| oauth_name.clone());
         let configured = provider.oauth_configured;
-        let command = format!("pi auth login {} --no-browser", provider.id);
+        let command = crate::harness::pi_auth_login_command(&provider.id);
         let mut section = div()
             .flex_none()
             .flex()
@@ -1953,6 +2394,7 @@ impl Workspace {
                                 .bg(theme.TOOL_BG)
                                 .text_size(px(9.0))
                                 .text_color(theme.TEXT_DIM)
+                                .truncate()
                                 .child(command),
                         )
                         .child(
@@ -1990,7 +2432,14 @@ impl Workspace {
     ) -> AnyElement {
         let theme = Theme::global();
         let state = &self.providers_ui;
-        let models = self.filtered_models(provider);
+        let all_models = self.filtered_models(provider);
+        let total = all_models.len();
+        let capped = !state.show_all_models && total > MODEL_LIST_LIMIT;
+        let models: Vec<ProviderModelView> = if capped {
+            all_models[..MODEL_LIST_LIMIT].to_vec()
+        } else {
+            all_models
+        };
         let mut section = div()
             .flex_none()
             .flex()
@@ -1999,6 +2448,7 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -2027,7 +2477,9 @@ impl Workspace {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_2()
                             .child(
                                 div()
@@ -2125,16 +2577,54 @@ impl Workspace {
                         div()
                             .text_size(px(9.0))
                             .text_color(theme.TEXT_FAINT)
-                            .child(tr_fmt(
-                                "Showing {} models",
-                                &[&models.len().to_string()],
-                            )),
+                            .child(if capped {
+                                tr_fmt(
+                                    "Showing first {} of {} models",
+                                    &[
+                                        &MODEL_LIST_LIMIT.to_string(),
+                                        &total.to_string(),
+                                    ],
+                                )
+                            } else {
+                                tr_fmt("Showing {} models", &[&total.to_string()])
+                            }),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_2()
+                            .when(total > MODEL_LIST_LIMIT, |el| {
+                                el.child(
+                                    div()
+                                        .id("provider-models-toggle-all")
+                                        .debug_selector(|| "provider-models-toggle-all".into())
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .bg(theme.TOOL_BG)
+                                        .text_size(px(9.0))
+                                        .text_color(theme.TEXT)
+                                        .hover(|el| el.bg(theme.HEADER_BG))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.providers_ui.show_all_models =
+                                                !this.providers_ui.show_all_models;
+                                            cx.notify();
+                                        }))
+                                        .child(if state.show_all_models {
+                                            tr("Show fewer").to_owned()
+                                        } else {
+                                            tr_fmt(
+                                                "Show all {} models",
+                                                &[&total.to_string()],
+                                            )
+                                        }),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("provider-models-enable-all")
@@ -2176,6 +2666,18 @@ impl Workspace {
         }
 
         if models.is_empty() {
+            let message = if provider.models.is_empty() {
+                if provider.builtin {
+                    tr(
+                        "No model overrides yet. Pi's built-in catalog models are still available in the composer; fetch or add a model here to customize its metadata.",
+                    )
+                    .to_owned()
+                } else {
+                    tr("No models yet. Fetch them from the provider or add one manually.").to_owned()
+                }
+            } else {
+                tr("No models match this search.").to_owned()
+            };
             section = section.child(
                 div()
                     .p_3()
@@ -2185,9 +2687,7 @@ impl Workspace {
                     .bg(theme.TEXT.opacity(0.02))
                     .text_size(px(10.0))
                     .text_color(theme.TEXT_DIM)
-                    .child(tr(
-                        "No models yet. Fetch them from the provider or add one manually.",
-                    )),
+                    .child(message),
             );
         }
 
@@ -2210,7 +2710,7 @@ impl Workspace {
         let enabled = model.enabled;
         let custom = model.custom;
         let modified = model.modified;
-        let mut meta = div().flex().items_center().gap_1();
+        let mut meta = div().flex().flex_wrap().items_center().gap_1();
         if let Some(context) = model.context_window {
             meta = meta.child(self.small_pill(&format_context_window(context)));
         }
@@ -2817,7 +3317,8 @@ impl Workspace {
                     .filter(|model| state.custom_selected.contains(&model.id))
                     .count();
                 let mut rows = div().flex().flex_col().gap_1();
-                for model in &filtered {
+                let shown = &filtered[..filtered.len().min(CUSTOM_MODEL_LIST_LIMIT)];
+                for model in shown {
                     let toggle_id = model.id.clone();
                     let checked = state.custom_selected.contains(&model.id);
                     rows = rows.child(
@@ -2954,6 +3455,20 @@ impl Workspace {
                             state.inputs.custom_model_search.clone(),
                             cx,
                         ))
+                        .when(filtered.len() > CUSTOM_MODEL_LIST_LIMIT, |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(9.0))
+                                    .text_color(theme.TEXT_FAINT)
+                                    .child(tr_fmt(
+                                        "Showing first {} of {} models; search to narrow the list.",
+                                        &[
+                                            &CUSTOM_MODEL_LIST_LIMIT.to_string(),
+                                            &filtered.len().to_string(),
+                                        ],
+                                    )),
+                            )
+                        })
                         .child(
                             div()
                                 .id("provider-custom-model-list")
@@ -3174,11 +3689,18 @@ fn provider_logo(provider: &ProviderView) -> AnyElement {
 }
 
 fn parse_optional_u64(text: &str) -> Option<u64> {
+    parse_optional_u64_checked(text).ok().flatten()
+}
+
+fn parse_optional_u64_checked(text: &str) -> Result<Option<u64>, ()> {
     let text = text.trim().replace([',', '_'], "");
     if text.is_empty() {
-        return None;
+        return Ok(None);
     }
-    text.parse::<u64>().ok().filter(|value| *value > 0)
+    match text.parse::<u64>() {
+        Ok(value) if value > 0 => Ok(Some(value)),
+        _ => Err(()),
+    }
 }
 
 fn format_context_window(value: u64) -> String {
@@ -3339,6 +3861,184 @@ mod tests {
             !workspace.providers_ui.custom_selected.contains("a6-pro")
                 && workspace.providers_ui.custom_selected.contains("a6-mini")
         }));
+    }
+
+    #[gpui::test]
+    fn saving_a_provider_name_updates_panel_and_composer_identity(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = open_providers(cx);
+        let dir = tempfile::tempdir().unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.dir = dir.path().to_path_buf();
+            workspace.reload_provider_settings(cx);
+        });
+        providers::save_provider_at(
+            dir.path(),
+            "deepseek",
+            ProviderUpdate {
+                name: Some("My DeepSeek".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.reload_provider_settings(cx);
+        });
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "My DeepSeek"
+        );
+
+        providers::save_provider_at(
+            dir.path(),
+            "deepseek",
+            ProviderUpdate {
+                name: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.reload_provider_settings(cx);
+        });
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "DeepSeek"
+        );
+    }
+
+    #[gpui::test]
+    fn editing_provider_and_model_names_through_the_settings_ui_updates_composer_and_picker(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = open_providers(cx);
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1400.), px(1000.)));
+        vcx.run_until_parked();
+        let dir = tempfile::tempdir().unwrap();
+        providers::add_model_at(
+            dir.path(),
+            "deepseek",
+            NewModel {
+                id: "deepseek-chat".into(),
+                name: "DeepSeek Chat".into(),
+                context_window: None,
+                max_tokens: None,
+                reasoning: false,
+                vision: false,
+                api: None,
+            },
+        )
+        .unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.dir = dir.path().to_path_buf();
+            workspace.reload_provider_settings(cx);
+        });
+        vcx.run_until_parked();
+
+        let search = vcx.debug_bounds("provider-search-field").unwrap();
+        vcx.simulate_click(search.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_input("deepseek");
+        vcx.run_until_parked();
+        let item = vcx.debug_bounds("provider-item-deepseek").unwrap();
+        vcx.simulate_click(item.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        let toggle = vcx.debug_bounds("provider-advanced-toggle").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let name = vcx.debug_bounds("provider-name-field-field").unwrap();
+        vcx.simulate_click(name.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_input("My DeepSeek");
+        vcx.run_until_parked();
+        let save = vcx.debug_bounds("provider-advanced-save").unwrap();
+        vcx.simulate_click(save.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(provider.name, "My DeepSeek");
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "My DeepSeek"
+        );
+
+        // Collapse the endpoint editor so the model list is inside the viewport,
+        // then rename the model from its own edit form and verify the persisted
+        // name and the panel's configured model map both update.
+        let toggle = vcx.debug_bounds("provider-advanced-toggle").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let edit = vcx.debug_bounds("provider-model-edit-deepseek-chat").unwrap();
+        vcx.simulate_click(edit.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(
+            workspace.read_with(vcx, |workspace, _| workspace.providers_ui.add_model_open),
+            "clicking Edit must open the model form"
+        );
+        let detail = vcx.debug_bounds("provider-detail").unwrap();
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: detail.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-400.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Started,
+        });
+        vcx.run_until_parked();
+        let model_name = vcx.debug_bounds("provider-model-name-field-field").unwrap();
+        vcx.simulate_click(model_name.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_input("DeepSeek Chat Renamed");
+        vcx.run_until_parked();
+        let save_model = vcx.debug_bounds("provider-model-save").unwrap();
+        vcx.simulate_click(save_model.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        let model = provider
+            .models
+            .iter()
+            .find(|model| model.id == "deepseek-chat")
+            .unwrap();
+        assert_eq!(model.name, "DeepSeek Chat Renamed");
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| {
+                panel.model_display_name("deepseek/deepseek-chat").map(str::to_owned)
+            }),
+            Some("DeepSeek Chat Renamed".to_owned())
+        );
+
+        // Clearing the provider name restores the catalog default.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.inputs.provider_name.update(cx, |input, cx| {
+                input.set_content(String::new(), cx);
+            });
+            workspace.save_provider_advanced(cx);
+        });
+        vcx.run_until_parked();
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(provider.name, "DeepSeek");
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "DeepSeek"
+        );
     }
 
     #[gpui::test]

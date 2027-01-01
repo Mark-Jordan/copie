@@ -2,6 +2,13 @@
 
 ### Unreleased
 
+- Settings → Agents can bind a model to each agent tier — Personal Assistant, Project Lead, and Workers — from the enabled, configured models. Leaving a tier on Default keeps every agent on the same current model, so single-model setups are unchanged. Bound models apply to new and resumed sessions and to running sessions on their next turn; a model that was later disabled or removed falls back to the current model instead of breaking session startup. Agent prompts also now let the Personal Assistant handle small tasks directly and let a Project Lead self-execute tiny low-risk tasks (defaulting to one worker unless parallel work pays for the extra startup), shortening the chain for small requests.
+- Renaming a provider or model in Settings → Providers now updates the provider name under the composer input and the `/model` picker headers, and clearing a display name restores the default. Provider settings also gain All / Configured / Custom list filters, a wider dialog, an unsaved-changes indicator, a Refresh action, delete confirmation, capped model lists with Show all, editable optional model fields, and Fetch that preserves hand-edited names and metadata. The OAuth sign-in command now uses the same bundled pi runtime the desktop launches.
+
+- Settings → Terminal now has separate **Terminal panel shell** and **Agent shell** choices. Agent commands honor the selected shell (including a configured Git Bash path), expose only the matching shell tool (`bash` or `powershell`) to the agent, and pick up changes in already-open sessions before their next turn instead of silently falling back to PowerShell.
+
+- The Personal Assistant keeps the full normal agent toolset (file read/search/edit/write, shell and background commands, MCP and skills) instead of being hard-limited to read-only tools. Its default role — complete the user's intent and route work to the right project lead — is now a prompt-level soft constraint, and `project_dispatch` requires a structured IntentBrief so the project lead receives a self-contained requirement.
+
 ### copie 0.9.4
 
 - Editing or resending a prompt after a failed turn no longer shows a false "pi did not rewind the session" error when the session was compacted: the rewind now verifies that pi moved the active leaf to the prompt's parent instead of comparing current-context user message counts, and it picks the prompt from the active branch so earlier rewinds cannot shift the numbering.

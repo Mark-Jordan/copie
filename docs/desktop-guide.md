@@ -452,7 +452,9 @@ performs signing and notarization, and creates the GitHub prerelease. The Linux
 and Windows workflow waits for that prerelease before uploading, avoiding parallel
 release creation races.
 
-Local packaging requires a sibling Jcode checkout (or `JCODE_REPO`). Linux and
+Local packaging requires a 
+Jcode checkout for the bundled runtime CLI (or the `JCODE_REPO` variable);
+building copie itself does not. Linux and
 Windows packaging detect the native Rust host, or accept an explicit `TARGET`
 triple. All three bundled executables are checked against that target:
 
@@ -484,8 +486,9 @@ tagged releases also check daily for Ed25519-signed updates through Sparkle.
 
 ### Build the app locally
 
-Requirements: Xcode command-line tools, stable Rust, and a sibling checkout of
-[`1jehuang/jcode`](https://github.com/1jehuang/jcode). Then run:
+Requirements: Xcode command-line tools, stable Rust, and — for the bundled
+runtime CLI only — a checkout of [`1jehuang/jcode`](https://github.com/1jehuang/jcode)
+(building copie itself does not require it). Then run:
 
 ```sh
 ./scripts/package-macos.sh

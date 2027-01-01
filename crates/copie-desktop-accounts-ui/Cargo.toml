@@ -15,7 +15,7 @@ path = "src/lib.rs"
 gpui.workspace = true
 copie-desktop-harness.workspace = true
 copie-desktop-ui-core.workspace = true
-jcode-sdk = { path = "../../../jcode/crates/jcode-sdk" }
+jcode-sdk = { path = "../../third_party/jcode/crates/jcode-sdk" }
 serde_json = "1.0.151"
 tempfile = "3"
 

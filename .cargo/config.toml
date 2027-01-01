@@ -1,7 +1,7 @@
 # Every Cargo command in this checkout (Ctrl+R, the launcher, agents, tests,
 # rust-analyzer) compiles local unoptimized crates with rustc's parallel
 # front-end. The wrapper threads only this workspace and path dependencies
-# such as the sibling Jcode crates, and passes registry/git dependencies,
+# such as the embedded third_party/jcode crates, and passes registry/git dependencies,
 # optimized builds, and compiler probes through unchanged. Unlike a workspace
 # wrapper it does not alter crate metadata, so hot-reload ABI identity and
 # cached artifacts are the same with or without it.
