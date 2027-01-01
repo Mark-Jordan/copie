@@ -10,6 +10,11 @@ pub(super) struct ModelDetails {
     pub model: String,
     pub recommended: bool,
     pub provider: String,
+    /// Configured display name for the serving provider, when known.
+    pub provider_name: String,
+    /// Display name reported by the runtime (for example a renamed model in
+    /// models.json), empty when the runtime only reports the raw id.
+    pub display_name: String,
     pub api_method: String,
     pub usage: Option<ModelUsage>,
 }
@@ -59,13 +64,38 @@ fn route_identity(route: &ModelRouteInfo) -> (String, bool) {
 }
 
 pub(super) fn from_routes(routes: &[ModelRouteInfo]) -> HashMap<String, ModelDetails> {
+    from_routes_with(routes, &HashMap::new(), &HashMap::new())
+}
+
+/// Build picker metadata with configured provider and model display names
+/// resolved from Settings > Providers, so renames appear in every group header
+/// and picker row even before the runtime reports them back.
+pub(super) fn from_routes_with(
+    routes: &[ModelRouteInfo],
+    provider_names: &HashMap<String, String>,
+    model_names: &HashMap<String, String>,
+) -> HashMap<String, ModelDetails> {
     let mut details = HashMap::<String, ModelDetails>::with_capacity(routes.len());
     for route in routes.iter().filter(|route| route.available) {
         let (spec, recommended) = route_identity(route);
+        let provider_name = if route.provider.is_empty() {
+            String::new()
+        } else {
+            provider_names
+                .get(&route.provider)
+                .cloned()
+                .unwrap_or_else(|| crate::accounts::pretty_provider_name(&route.provider))
+        };
         let candidate = ModelDetails {
             model: route.model.clone(),
             recommended,
             provider: route.provider.clone(),
+            provider_name,
+            display_name: model_names
+                .get(&route.model)
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| route.detail.trim().to_owned()),
             api_method: route.api_method.clone(),
             usage: route.usage.clone(),
         };
@@ -293,7 +323,9 @@ pub(super) fn header_parts(model: &str, details: &HashMap<String, ModelDetails>)
             auth: AuthKind::Other,
         };
     };
-    let provider = if detail.provider.is_empty() {
+    let provider = if !detail.provider_name.is_empty() {
+        detail.provider_name.clone()
+    } else if detail.provider.is_empty() {
         crate::accounts::pretty_provider_name(&detail.api_method)
     } else {
         crate::accounts::pretty_provider_name(&detail.provider)
@@ -573,6 +605,28 @@ mod tests {
     }
 
     #[test]
+    fn configured_provider_and_model_names_replace_raw_ids() {
+        let mut routed = route("magpie/fast-model", "openai-completions", 0);
+        routed.provider = "magpie".into();
+        routed.detail = "My Fast Model".into();
+        let names = HashMap::from([("magpie".to_string(), "Local Gateway".to_string())]);
+        let details = from_routes_with(&[routed], &names, &HashMap::new());
+        let spec = details.keys().next().unwrap();
+        assert_eq!(pretty_title(spec, &details), "My Fast Model");
+        let parts = header_parts(spec, &details);
+        assert_eq!(parts.provider, "Local Gateway");
+        assert_eq!(group_label(spec, &details), "Local Gateway · Connected");
+
+        // When the runtime echoes the raw id, keep the friendly model title.
+        let mut raw = route("magpie/fast-model", "openai-completions", 0);
+        raw.provider = "magpie".into();
+        raw.detail = "fast-model".into();
+        let details = from_routes_with(&[raw], &names, &HashMap::new());
+        let spec = details.keys().next().unwrap();
+        assert_eq!(pretty_title(spec, &details), "Fast Model");
+    }
+
+    #[test]
     fn detail_line_is_usage_only() {
         let detail =
             &from_routes(&[route("gpt-6-astra", "openai-api-key", 0)])["openai-api:gpt-6-astra"];
@@ -601,6 +655,8 @@ mod tests {
                     model: model.into(),
                     recommended: false,
                     provider: String::new(),
+                    provider_name: String::new(),
+                    display_name: String::new(),
                     api_method: String::new(),
                     usage: Some(usage),
                 },
@@ -641,9 +697,19 @@ fn group_label(model: &str, details: &HashMap<String, ModelDetails>) -> String {
 /// Friendly picker title for a route spec (`claude-oauth:claude-opus-4-8`
 /// reads `Claude Opus 4.8`). The exact id stays visible in the detail line.
 pub(super) fn pretty_title(model: &str, details: &HashMap<String, ModelDetails>) -> String {
-    let raw = details
-        .get(model)
-        .map_or(model, |detail| detail.model.as_str());
+    let detail = details.get(model);
+    let raw = detail.map_or(model, |detail| detail.model.as_str());
+    if let Some(name) = detail
+        .map(|detail| detail.display_name.trim())
+        .filter(|name| !name.is_empty())
+    {
+        let bare = raw.rsplit('/').next().unwrap_or(raw);
+        // The runtime falls back to the raw id when no display name is set;
+        // prettify that instead of echoing the slug.
+        if name != bare && name != raw {
+            return name.to_string();
+        }
+    }
     let pretty = jcode_provider_core::model_names::pretty_picker_model_name(raw);
     if pretty.is_empty() {
         raw.to_string()
@@ -778,6 +844,8 @@ mod grouping_performance_tests {
                         model: format!("model-{i:04}"),
                         recommended: i % 7 == 0,
                         provider: format!("Provider {}", i % group_count),
+                        provider_name: String::new(),
+                        display_name: String::new(),
                         api_method: "openai-oauth".into(),
                         usage: None,
                     },

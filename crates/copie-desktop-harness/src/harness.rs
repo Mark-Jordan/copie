@@ -679,6 +679,39 @@ pub(crate) fn spawn_custom(
     }
 }
 
+/// Shell-ready command that signs a provider in with the same pi runtime the
+/// desktop launches (bundled pi or PATH fallback), so users of a packaged
+/// install do not need a separate `pi` on PATH.
+pub fn pi_auth_login_command(provider_id: &str) -> String {
+    let mut parts = Vec::new();
+    match crate::pi_backend::PiLaunch::resolve() {
+        Ok(launch) => {
+            parts.push(shell_quote(&launch.program.to_string_lossy()));
+            for arg in &launch.prefix_args {
+                parts.push(shell_quote(arg));
+            }
+        }
+        Err(_) => parts.push("pi".to_owned()),
+    }
+    parts.push("auth".to_owned());
+    parts.push("login".to_owned());
+    parts.push(shell_quote(provider_id));
+    parts.push("--no-browser".to_owned());
+    parts.join(" ")
+}
+
+fn shell_quote(value: &str) -> String {
+    if !value.is_empty()
+        && value.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':' | '\\')
+        })
+    {
+        value.to_owned()
+    } else {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    }
+}
+
 /// A bridge with no runtime behind it. Commands are accepted and dropped, so a
 /// test can drive the UI without a jcode daemon.
 pub fn spawn_inert() -> Bridge {

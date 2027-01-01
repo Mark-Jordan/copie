@@ -678,6 +678,11 @@ fn build_custom_view(
     );
     let oauth_configured = credential.is_some_and(auth_is_oauth);
     let oauth_available = config.is_some_and(|value| value.get("oauth").is_some());
+    // Local OpenAI-compatible endpoints often need no key; an endpoint plus at
+    // least one model is already a usable custom provider.
+    let configured = key.configured
+        || oauth_configured
+        || (!base_url.trim().is_empty() && !models.is_empty());
     ProviderView {
         id: id.to_owned(),
         name,
@@ -697,7 +702,7 @@ fn build_custom_view(
         builtin: false,
         custom: true,
         enabled: preference_enabled(preferences.get(id)),
-        configured: key.configured || oauth_configured,
+        configured,
         has_saved_key: key.has_saved_key,
         key_source: key.source,
         key_source_detail: key.detail,
@@ -1175,19 +1180,29 @@ pub fn save_provider_at(dir: &Path, id: &str, update: ProviderUpdate) -> Result<
     let mut preferences_changed = false;
 
     if let Some(provider) = builtin {
-        if let Some(name) = update
-            .name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-        {
-            set_provider_field(
-                &mut models,
-                id,
-                "name",
-                Some(Value::String(name.to_owned())),
-            );
-            models_changed = true;
+        if let Some(name) = update.name.as_deref() {
+            let trimmed = name.trim();
+            // An empty name, or the catalog's own name, means "use the
+            // default" instead of pinning a redundant override in models.json.
+            if trimmed.is_empty() || trimmed == provider.name {
+                models_changed |= remove_provider_field(&mut models, id, "name");
+            } else if models
+                .get("providers")
+                .and_then(Value::as_object)
+                .and_then(|providers| providers.get(id))
+                .and_then(Value::as_object)
+                .and_then(|provider| provider.get("name"))
+                .and_then(Value::as_str)
+                != Some(trimmed)
+            {
+                set_provider_field(
+                    &mut models,
+                    id,
+                    "name",
+                    Some(Value::String(trimmed.to_owned())),
+                );
+                models_changed = true;
+            }
         }
         if let Some(base_url) = update.base_url.as_deref() {
             let trimmed = base_url.trim().trim_end_matches('/');
@@ -1222,35 +1237,55 @@ pub fn save_provider_at(dir: &Path, id: &str, update: ProviderUpdate) -> Result<
             .get("providers")
             .and_then(Value::as_object)
             .is_some_and(|providers| providers.contains_key(id));
-        if !exists {
-            return Err(tr("Custom provider not found.").to_owned());
-        }
-        if let Some(name) = update.name.as_deref() {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
+        if exists {
+            if let Some(name) = update.name.as_deref() {
+                let trimmed = name.trim();
+                // Clearing a custom provider's display name falls back to its id.
+                if trimmed.is_empty() || trimmed == id {
+                    models_changed |= remove_provider_field(&mut models, id, "name");
+                } else if models
+                    .get("providers")
+                    .and_then(Value::as_object)
+                    .and_then(|providers| providers.get(id))
+                    .and_then(Value::as_object)
+                    .and_then(|provider| provider.get("name"))
+                    .and_then(Value::as_str)
+                    != Some(trimmed)
+                {
+                    set_provider_field(
+                        &mut models,
+                        id,
+                        "name",
+                        Some(Value::String(trimmed.to_owned())),
+                    );
+                    models_changed = true;
+                }
+            }
+            if let Some(base_url) = update.base_url.as_deref() {
+                let validated = validate_base_url(base_url)?;
                 set_provider_field(
                     &mut models,
                     id,
-                    "name",
-                    Some(Value::String(trimmed.to_owned())),
+                    "baseUrl",
+                    Some(Value::String(validated)),
                 );
                 models_changed = true;
             }
-        }
-        if let Some(base_url) = update.base_url.as_deref() {
-            let validated = validate_base_url(base_url)?;
-            set_provider_field(
-                &mut models,
-                id,
-                "baseUrl",
-                Some(Value::String(validated)),
-            );
-            models_changed = true;
-        }
-        if let Some(api) = update.api.as_deref() {
-            let validated = validate_api_type(api)?;
-            set_provider_field(&mut models, id, "api", Some(Value::String(validated)));
-            models_changed = true;
+            if let Some(api) = update.api.as_deref() {
+                let validated = validate_api_type(api)?;
+                set_provider_field(&mut models, id, "api", Some(Value::String(validated)));
+                models_changed = true;
+            }
+        } else {
+            // Credentials from a Pi extension can exist in auth.json without a
+            // models.json entry. The key can be set or cleared, but there is no
+            // editable endpoint or model list here.
+            if update.name.is_some() || update.base_url.is_some() || update.api.is_some() {
+                return Err(tr(
+                    "This provider is provided by a Pi extension; its endpoint cannot be edited here.",
+                )
+                .to_owned());
+            }
         }
     }
 
@@ -1496,14 +1531,29 @@ pub fn add_model_at(dir: &Path, provider_id: &str, input: NewModel) -> Result<()
     };
     target.insert("id".into(), Value::String(id.clone()));
     target.insert("name".into(), Value::String(name.to_owned()));
-    if let Some(api) = api {
-        target.insert("api".into(), Value::String(api.to_owned()));
+    match api {
+        Some(api) => {
+            target.insert("api".into(), Value::String(api.to_owned()));
+        }
+        None => {
+            target.remove("api");
+        }
     }
-    if let Some(value) = input.context_window {
-        target.insert("contextWindow".into(), Value::Number(value.into()));
+    match input.context_window {
+        Some(value) => {
+            target.insert("contextWindow".into(), Value::Number(value.into()));
+        }
+        None => {
+            target.remove("contextWindow");
+        }
     }
-    if let Some(value) = input.max_tokens {
-        target.insert("maxTokens".into(), Value::Number(value.into()));
+    match input.max_tokens {
+        Some(value) => {
+            target.insert("maxTokens".into(), Value::Number(value.into()));
+        }
+        None => {
+            target.remove("maxTokens");
+        }
     }
     target.insert("reasoning".into(), Value::Bool(input.reasoning));
     target.insert("input".into(), input_value(input.vision));
@@ -1580,27 +1630,34 @@ pub fn merge_fetched_models_at(
             target.insert("id".into(), Value::String(model.id.clone()));
             entry_changed = true;
         }
-        if target.get("name").and_then(Value::as_str) != Some(model.name.as_str()) {
+        // Fetched metadata fills gaps only. Names and limits the user edited by
+        // hand must survive a later Fetch instead of being reset every time.
+        let existing_name = target
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        if existing_name.is_none() && !model.name.trim().is_empty() {
             target.insert("name".into(), Value::String(model.name.clone()));
             entry_changed = true;
         }
-        if let Some(value) = model.context_window
-            && target.get("contextWindow").and_then(Value::as_u64) != Some(value)
+        if target.get("contextWindow").and_then(Value::as_u64).is_none()
+            && let Some(value) = model.context_window
         {
             target.insert("contextWindow".into(), Value::Number(value.into()));
             entry_changed = true;
         }
-        if let Some(value) = model.max_tokens
-            && target.get("maxTokens").and_then(Value::as_u64) != Some(value)
+        if target.get("maxTokens").and_then(Value::as_u64).is_none()
+            && let Some(value) = model.max_tokens
         {
             target.insert("maxTokens".into(), Value::Number(value.into()));
             entry_changed = true;
         }
-        if target.get("reasoning").and_then(Value::as_bool) != Some(model.reasoning) {
+        if target.get("reasoning").and_then(Value::as_bool).is_none() {
             target.insert("reasoning".into(), Value::Bool(model.reasoning));
             entry_changed = true;
         }
-        if target.get("input") != Some(&input_value(model.vision)) {
+        if target.get("input").is_none() {
             target.insert("input".into(), input_value(model.vision));
             entry_changed = true;
         }
@@ -2756,6 +2813,10 @@ mod tests {
             .find(|provider| provider.id == "a6")
             .unwrap();
         assert_eq!(provider.models.len(), 2);
+        assert!(
+            provider.configured,
+            "a local custom provider with an endpoint and models works without an API key"
+        );
         let pro = provider
             .models
             .iter()
@@ -3039,6 +3100,256 @@ mod tests {
         assert_eq!(models[0].id, "local-a");
         let request = handle.join().unwrap();
         assert!(!request.to_ascii_lowercase().contains("authorization:"), "{request}");
+    }
+
+    #[test]
+    fn provider_display_names_can_be_renamed_and_restored() {
+        let dir = temp_dir();
+        save_provider_at(
+            dir.path(),
+            "deepseek",
+            ProviderUpdate {
+                name: Some("My DeepSeek".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let deepseek = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(deepseek.name, "My DeepSeek");
+
+        // Clearing the name or typing the catalog name restores the default
+        // instead of pinning a redundant override in models.json.
+        save_provider_at(
+            dir.path(),
+            "deepseek",
+            ProviderUpdate {
+                name: Some("  ".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let models = read_json_object(&models_path_at(dir.path())).unwrap();
+        assert!(models
+            .get("providers")
+            .and_then(Value::as_object)
+            .and_then(|providers| providers.get("deepseek"))
+            .is_none(),
+            "clearing the name prunes the override entry"
+        );
+        let settings = load_at(dir.path());
+        let deepseek = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(deepseek.name, "DeepSeek");
+
+        add_custom_provider_at(
+            dir.path(),
+            NewProvider {
+                id: "magpie".into(),
+                name: "Magpie".into(),
+                base_url: "http://127.0.0.1:3425/v1".into(),
+                api: "openai-completions".into(),
+                api_key: None,
+                models: vec![fetched_model("m")],
+                enabled: true,
+            },
+        )
+        .unwrap();
+        save_provider_at(
+            dir.path(),
+            "magpie",
+            ProviderUpdate {
+                name: Some("Local Gateway".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let magpie = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "magpie")
+            .unwrap();
+        assert_eq!(magpie.name, "Local Gateway");
+        save_provider_at(
+            dir.path(),
+            "magpie",
+            ProviderUpdate {
+                name: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let magpie = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "magpie")
+            .unwrap();
+        assert_eq!(magpie.name, "magpie");
+    }
+
+    #[test]
+    fn editing_a_model_can_clear_optional_fields() {
+        let dir = temp_dir();
+        add_model_at(
+            dir.path(),
+            "deepseek",
+            NewModel {
+                id: "deepseek-custom".into(),
+                name: "Custom".into(),
+                context_window: Some(128000),
+                max_tokens: Some(8192),
+                reasoning: true,
+                vision: true,
+                api: Some("openai-completions".into()),
+            },
+        )
+        .unwrap();
+        add_model_at(
+            dir.path(),
+            "deepseek",
+            NewModel {
+                id: "deepseek-custom".into(),
+                name: "Renamed".into(),
+                context_window: None,
+                max_tokens: None,
+                reasoning: false,
+                vision: false,
+                api: None,
+            },
+        )
+        .unwrap();
+        let models = read_json_object(&models_path_at(dir.path())).unwrap();
+        let entry = &models["providers"]["deepseek"]["models"][0];
+        assert_eq!(entry["name"].as_str(), Some("Renamed"));
+        assert!(entry.get("contextWindow").is_none());
+        assert!(entry.get("maxTokens").is_none());
+        assert!(entry.get("api").is_none());
+        assert_eq!(entry["reasoning"].as_bool(), Some(false));
+        assert_eq!(entry["input"], json!(["text"]));
+    }
+
+    #[test]
+    fn fetching_models_preserves_hand_edited_names_and_metadata() {
+        let dir = temp_dir();
+        merge_fetched_models_at(
+            dir.path(),
+            "deepseek",
+            &[FetchedModel {
+                id: "deepseek-chat".into(),
+                name: "DeepSeek Chat".into(),
+                context_window: Some(64000),
+                max_tokens: Some(4096),
+                reasoning: false,
+                vision: false,
+            }],
+        )
+        .unwrap();
+        add_model_at(
+            dir.path(),
+            "deepseek",
+            NewModel {
+                id: "deepseek-chat".into(),
+                name: "My Chat".into(),
+                context_window: Some(128000),
+                max_tokens: Some(8192),
+                reasoning: true,
+                vision: true,
+                api: None,
+            },
+        )
+        .unwrap();
+        let changed = merge_fetched_models_at(
+            dir.path(),
+            "deepseek",
+            &[
+                FetchedModel {
+                    id: "deepseek-chat".into(),
+                    name: "DeepSeek Chat".into(),
+                    context_window: Some(64000),
+                    max_tokens: Some(4096),
+                    reasoning: false,
+                    vision: false,
+                },
+                fetched_model("deepseek-new"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(changed, 1, "only the new model changed");
+        let settings = load_at(dir.path());
+        let deepseek = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        let chat = deepseek
+            .models
+            .iter()
+            .find(|model| model.id == "deepseek-chat")
+            .unwrap();
+        assert_eq!(chat.name, "My Chat");
+        assert_eq!(chat.context_window, Some(128000));
+        assert_eq!(chat.max_tokens, Some(8192));
+        assert!(chat.reasoning && chat.vision);
+        assert!(deepseek.models.iter().any(|model| model.id == "deepseek-new"));
+    }
+
+    #[test]
+    fn extension_auth_providers_accept_key_changes_without_endpoint_edits() {
+        let dir = temp_dir();
+        fs::write(
+            auth_path_at(dir.path()),
+            r#"{"acme":{"type":"api_key","key":"old"}}"#,
+        )
+        .unwrap();
+        let settings = load_at(dir.path());
+        let acme = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "acme")
+            .unwrap();
+        assert!(!acme.builtin && !acme.custom && acme.configured);
+        save_provider_at(
+            dir.path(),
+            "acme",
+            ProviderUpdate {
+                api_key: ApiKeyChange::Set("new-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
+        assert_eq!(auth["acme"]["key"].as_str(), Some("new-key"));
+        assert!(
+            save_provider_at(
+                dir.path(),
+                "acme",
+                ProviderUpdate {
+                    base_url: Some("https://example.com/v1".into()),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        save_provider_at(
+            dir.path(),
+            "acme",
+            ProviderUpdate {
+                api_key: ApiKeyChange::Clear,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let auth = read_json_object(&auth_path_at(dir.path())).unwrap();
+        assert!(auth.get("acme").is_none());
     }
 
     #[test]

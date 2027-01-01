@@ -34,6 +34,7 @@ impl Workspace {
         self.skills_ui.notice = None;
         self.skills_ui.loaded = false;
         self.refresh_skills(cx);
+        self.reload_provider_settings(cx);
         if !self.single_panel {
             self.show_sidebar = true;
             self.compact_sidebar_open =
@@ -143,6 +144,9 @@ impl Workspace {
                             if item == SettingsSection::Skills {
                                 this.refresh_skills(cx);
                             }
+                            if item == SettingsSection::Providers {
+                                this.reload_provider_settings(cx);
+                            }
                             cx.notify();
                         }),
                     )
@@ -177,8 +181,8 @@ impl Workspace {
                 div()
                     .id("settings-dialog")
                     .debug_selector(move || dialog_selector.into())
-                    .w(px(780.0))
-                    .h(px(560.0))
+                    .w(px(940.0))
+                    .h(px(620.0))
                     .max_w(relative(0.92))
                     .max_h(relative(0.88))
                     .rounded_xl()

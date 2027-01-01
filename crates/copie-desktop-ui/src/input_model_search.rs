@@ -260,6 +260,8 @@ mod tests {
             model: model.into(),
             recommended: false,
             provider: provider.into(),
+            provider_name: String::new(),
+            display_name: String::new(),
             api_method: method.into(),
             usage: None,
         }

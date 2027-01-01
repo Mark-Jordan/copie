@@ -206,6 +206,11 @@ pub struct PromptInput {
     command_completion: bool,
     command_selection: usize,
     model_details: HashMap<String, model_menu::ModelDetails>,
+    /// Provider id -> display name from Settings > Providers, applied to model
+    /// picker headers so a renamed provider updates every route group.
+    provider_display_names: HashMap<String, String>,
+    /// Route spec -> configured model display name from models.json.
+    configured_model_names: HashMap<String, String>,
     /// Inputs of the last applied `set_model_routes`. RuntimeInfo is
     /// rebroadcast on every usage tick with an unchanged catalog, and
     /// rebuilding plus re-ranking hundreds of routes each time showed up as a
@@ -637,6 +642,8 @@ impl PromptInput {
             command_completion: true,
             command_selection: 0,
             model_details: HashMap::new(),
+            provider_display_names: HashMap::new(),
+            configured_model_names: HashMap::new(),
             applied_model_routes: None,
             expanded_model_groups: HashSet::new(),
             current_model: None,
@@ -866,7 +873,11 @@ impl PromptInput {
             .command_suggestions()
             .get(self.command_selection)
             .cloned();
-        self.model_details = model_menu::from_routes(routes);
+        self.model_details = model_menu::from_routes_with(
+            routes,
+            &self.provider_display_names,
+            &self.configured_model_names,
+        );
         self.suggestions_revision += 1;
         self.current_model = current_model;
         if !routes.is_empty() {
@@ -907,6 +918,46 @@ impl PromptInput {
             self.reveal_command(index);
         }
         cx.notify();
+    }
+
+    pub fn set_provider_display_names(
+        &mut self,
+        names: &HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if &self.provider_display_names == names {
+            return;
+        }
+        self.provider_display_names = names.clone();
+        if let Some((_, routes)) = &self.applied_model_routes {
+            self.model_details = model_menu::from_routes_with(
+                routes,
+                &self.provider_display_names,
+                &self.configured_model_names,
+            );
+            self.suggestions_revision += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn set_configured_model_names(
+        &mut self,
+        names: &HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if &self.configured_model_names == names {
+            return;
+        }
+        self.configured_model_names = names.clone();
+        if let Some((_, routes)) = &self.applied_model_routes {
+            self.model_details = model_menu::from_routes_with(
+                routes,
+                &self.provider_display_names,
+                &self.configured_model_names,
+            );
+            self.suggestions_revision += 1;
+            cx.notify();
+        }
     }
 
     pub fn set_current_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
@@ -3948,6 +3999,8 @@ mod provider_route_spec_tests {
                         model: (*model).into(),
                         recommended: false,
                         provider: (*provider).into(),
+                        provider_name: String::new(),
+                        display_name: String::new(),
                         api_method: (*method).into(),
                         usage: None,
                     },

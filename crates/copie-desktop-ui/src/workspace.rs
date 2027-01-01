@@ -2679,9 +2679,25 @@ impl Workspace {
                     // the sidebar's cached copy in sync with the live panel.
                     session.title = Some(display_title.clone());
                 }
+                let identity_names = matches!(
+                    event,
+                    jcode_sdk::ApiEvent::RuntimeInfo { .. } | jcode_sdk::ApiEvent::ModelInfo { .. }
+                )
+                .then(|| {
+                    (
+                        self.providers_ui.display_names(),
+                        self.providers_ui.model_display_names(),
+                    )
+                });
                 for slot in &self.slots {
                     if slot.panel.read(cx).session_id == session_id {
-                        slot.panel.update(cx, |panel, cx| panel.apply(&event, cx));
+                        slot.panel.update(cx, |panel, cx| {
+                            if let Some((provider_names, model_names)) = &identity_names {
+                                panel.set_provider_display_names(provider_names, cx);
+                                panel.set_configured_model_names(model_names, cx);
+                            }
+                            panel.apply(&event, cx);
+                        });
                         if matches!(event, jcode_sdk::ApiEvent::TurnDone { .. }) {
                             let panel = slot.panel.read(cx);
                             if let Some(provider) = panel.provider.as_deref() {

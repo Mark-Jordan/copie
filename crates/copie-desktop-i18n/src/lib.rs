@@ -2145,6 +2145,23 @@ zh_hans_table! {
     "No API key configured." => "尚未配置 API 密钥。",
     "HTTP {}: {}" => "HTTP {}：{}",
     "Invalid response from {}: {}" => "{} 返回的响应无效：{}",
+    "Configured" => "已配置",
+    "This provider is provided by a Pi extension; its endpoint cannot be edited here." => "此提供商由 Pi 扩展提供，无法在此编辑其端点。",
+    "No providers are configured yet." => "尚未配置任何提供商。",
+    "No custom providers yet." => "还没有自定义提供商。",
+    "No models match this search." => "没有匹配此搜索的模型。",
+    "Showing first {} of {} models" => "显示前 {} 个，共 {} 个模型",
+    "Show all {} models" => "显示全部 {} 个模型",
+    "Showing first {} of {} models; search to narrow the list." => "显示前 {} 个，共 {} 个模型；可搜索缩小范围。",
+    "Context window must be a positive number." => "上下文窗口必须是正数。",
+    "Max tokens must be a positive number." => "最大 token 数必须是正数。",
+    "Provider settings reloaded." => "已重新加载提供商设置。",
+    "Name & endpoint" => "名称与端点",
+    "Unsaved changes" => "未保存的更改",
+    "This provider comes from a Pi extension. Its endpoint and model list are managed there." => "此提供商来自 Pi 扩展，其端点和模型列表由扩展管理。",
+    "Provided by a Pi extension" => "由 Pi 扩展提供",
+    "Delete this provider? Its saved API key and model overrides will be removed." => "删除此提供商？已保存的 API 密钥和模型覆盖配置也会一并删除。",
+    "No model overrides yet. Pi's built-in catalog models are still available in the composer; fetch or add a model here to customize its metadata." => "还没有模型覆盖配置。Pi 内置目录中的模型仍可在输入框的模型列表中使用；在此获取或添加模型可自定义其元数据。",
 }
 
 #[cfg(test)]

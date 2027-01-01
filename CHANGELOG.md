@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Renaming a provider or model in Settings → Providers now updates the provider name under the composer input and the `/model` picker headers, and clearing a display name restores the default. Provider settings also gain All / Configured / Custom list filters, a wider dialog, an unsaved-changes indicator, a Refresh action, delete confirmation, capped model lists with Show all, editable optional model fields, and Fetch that preserves hand-edited names and metadata. The OAuth sign-in command now uses the same bundled pi runtime the desktop launches.
+
 - Settings → Terminal now has separate **Terminal panel shell** and **Agent shell** choices. Agent commands honor the selected shell (including a configured Git Bash path), expose only the matching shell tool (`bash` or `powershell`) to the agent, and pick up changes in already-open sessions before their next turn instead of silently falling back to PowerShell.
 
 ### copie 0.9.4

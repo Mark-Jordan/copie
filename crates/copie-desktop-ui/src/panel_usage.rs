@@ -1152,11 +1152,15 @@ impl Panel {
         // Subscription quota lives in the method pill's hover card. Only
         // per-token spend stays inline.
         if let Some((cost, turns)) = self.session_api_cost() {
+            let provider_display = self
+                .provider
+                .as_deref()
+                .map(|provider| self.provider_display_name(provider));
             let detail = crate::i18n::tr_fmt(
                 "{}: estimated API spend for this session, priced from {} {} at list rates. Not a bill.",
                 &[
-                    &serving_account_label(
-                        self.provider.as_deref(),
+                    &serving_account_label_resolved(
+                        provider_display.as_deref(),
                         self.auth_method.as_deref(),
                         self.account_label.as_deref(),
                     ),

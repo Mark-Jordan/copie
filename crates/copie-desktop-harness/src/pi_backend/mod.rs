@@ -32,7 +32,7 @@ use jcode_sdk::{
 use serde_json::{Value, json};
 
 use crate::harness::{Bridge, Command, SessionOperation, Update, UpdateSender};
-use launch::PiLaunch;
+pub(crate) use launch::PiLaunch;
 use rpc::PiRpc;
 use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
