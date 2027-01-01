@@ -991,6 +991,21 @@ impl PromptInput {
         &self.command_models
     }
 
+    /// Display name of the provider serving `model`, from the last route catalog.
+    pub(crate) fn model_provider_name(&self, model: Option<&str>) -> Option<String> {
+        let model = model.map(str::trim).filter(|model| !model.is_empty())?;
+        let spec =
+            model_menu::current_spec(Some(model), &self.command_models, &self.model_details)?;
+        let detail = self.model_details.get(spec)?;
+        if !detail.provider_name.is_empty() {
+            Some(detail.provider_name.clone())
+        } else if !detail.provider.is_empty() {
+            Some(crate::accounts::pretty_provider_name(&detail.provider))
+        } else {
+            None
+        }
+    }
+
     /// An available catalog spec for a signed-in provider, preferring the current model.
     pub(crate) fn provider_route_spec(
         &self,

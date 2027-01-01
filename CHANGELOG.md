@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- The composer's model pill now names the serving provider beside the model (for example **Anthropic Opus 4.8**), keeping both in one compact truncated pill with the provider in a quieter tone instead of adding another item to the horizontal row (`python scripts/windows_screenshots.py target/debug/copie.exe target/model-pill-shots --states chat`).
+
 - The floating composer now fully masks the transcript behind it in every theme, including the translucent glass palettes: scrolled-up history and streaming text no longer show through the pill row, the inset below the input or the corners around it, and the pinned prompt at the top of a scrolled conversation masks the rows it covers the same way (render with `python3 scripts/screenshot.py target/composer-mask.png --theme glass --transcript all --background-opacity 0.7 --scroll-up 8`).
 
 - `/clear` in the Personal Assistant now actually clears the conversation and says so: the transcript is emptied immediately and ends with a divider plus “Context cleared by /clear.” instead of the old generic “Requested the session change…” line that left every earlier message on screen. The pi backend also keeps the cleared Personal session personal — it moves `personal.json` (new session id, old id appended, same directory), the live-session marker, the control token and any child/pending ownership to the new id and swaps the panel in place, so `/clear` can no longer drop the Personal Assistant into a plain session in the default directory (covered by `copie-desktop-harness` and `copie-desktop-ui` tests; the notice state needs a live `/clear`, so it stays text-only).

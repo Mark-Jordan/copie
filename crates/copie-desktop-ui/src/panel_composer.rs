@@ -57,7 +57,15 @@ impl Panel {
                 self.account_label.as_deref(),
             )
         };
-        let model_label = model_display_label(
+        // Name the serving provider beside the model so the composer pill is
+        // unambiguous without a second horizontal pill.
+        let model_provider = self
+            .model
+            .as_deref()
+            .and_then(|model| self.input.read(cx).model_provider_name(Some(model)))
+            .or_else(|| provider_display.clone());
+        let (model_label, model_provider_range) = composer_model_label(
+            model_provider.as_deref(),
             self.model.as_deref(),
             self.model
                 .as_deref()
@@ -168,7 +176,19 @@ impl Panel {
                                     .debug_selector(|| "panel-model-name".into())
                                     .min_w_0()
                                     .truncate()
-                                    .child(model_label),
+                                    .child({
+                                        let text = gpui::StyledText::new(model_label);
+                                        match model_provider_range {
+                                            Some(range) => text.with_highlights([(
+                                                range,
+                                                gpui::HighlightStyle {
+                                                    color: Some(theme.TEXT_FAINT.into()),
+                                                    ..Default::default()
+                                                },
+                                            )]),
+                                            None => text,
+                                        }
+                                    }),
                             )
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_model_picker(window, cx);
@@ -652,9 +672,9 @@ pub(super) fn composer_pill(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .hover(|el| el.text_color(theme.TEXT).bg(theme.USER_BG))
 }
 
-/// `claude-opus-4-8` reads `Opus 4.8`. The provider already appears in the
-/// method pill, so the redundant `Claude` family prefix is dropped, matching
-/// the TUI's compact model label.
+/// `claude-opus-4-8` reads `Opus 4.8`. The model pill prefixes the serving
+/// provider, so the redundant `Claude` family prefix is dropped, matching the
+/// TUI's compact model label.
 pub(super) fn pretty_model_label(model: Option<&str>) -> String {
     let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
         return crate::i18n::tr("Choose model").into();
@@ -683,6 +703,29 @@ fn compact_model_label(pretty: String) -> String {
     match pretty.strip_prefix("Claude ") {
         Some(rest) if !rest.trim().is_empty() => rest.to_string(),
         _ => pretty,
+    }
+}
+
+/// Provider-prefixed model label for the composer pill, plus the provider byte
+/// range so it can render faint beside the model. With no model selected the
+/// placeholder stays provider-free (`Choose model`).
+fn composer_model_label(
+    provider: Option<&str>,
+    model: Option<&str>,
+    display_name: Option<&str>,
+) -> (String, Option<std::ops::Range<usize>>) {
+    let label = model_display_label(model, display_name);
+    let provider = provider.map(str::trim).filter(|provider| !provider.is_empty());
+    let has_model = model.is_some_and(|model| !model.trim().is_empty());
+    match provider {
+        Some(provider) if has_model => {
+            let mut combined = String::with_capacity(provider.len() + 1 + label.len());
+            combined.push_str(provider);
+            combined.push(' ');
+            combined.push_str(&label);
+            (combined, Some(0..provider.len()))
+        }
+        _ => (label, None),
     }
 }
 
@@ -764,6 +807,30 @@ mod tests {
         assert_eq!(
             model_tab_label(Some("gpt-5.1-codex-max"), Some("")),
             "GPT-5.1 Codex Max"
+        );
+    }
+
+    #[test]
+    fn composer_model_label_prefixes_provider_beside_the_model() {
+        assert_eq!(
+            composer_model_label(
+                Some("Anthropic"),
+                Some("claude-opus-4-8"),
+                Some("Claude Opus 4.8")
+            ),
+            ("Anthropic Opus 4.8".into(), Some(0..9))
+        );
+        assert_eq!(
+            composer_model_label(Some("OpenRouter"), Some("openai/gpt-5.5"), Some("GPT-5.5")),
+            ("OpenRouter GPT-5.5".into(), Some(0..10))
+        );
+        assert_eq!(
+            composer_model_label(Some("Anthropic"), None, None),
+            ("Choose model".into(), None)
+        );
+        assert_eq!(
+            composer_model_label(None, Some("gpt-5.5"), Some("GPT-5.5")),
+            ("GPT-5.5".into(), None)
         );
     }
 
