@@ -14,8 +14,8 @@ use crate::providers::{
 };
 use gpui::{AnyElement, Entity, Task};
 
-const PROVIDER_LIST_WIDTH: f32 = 236.0;
-const FIELD_HEIGHT: f32 = 38.0;
+const PROVIDER_LIST_WIDTH: f32 = 272.0;
+const FIELD_HEIGHT: f32 = 40.0;
 const MODEL_LIST_LIMIT: usize = 50;
 const CUSTOM_MODEL_LIST_LIMIT: usize = 80;
 
@@ -1331,7 +1331,7 @@ impl Workspace {
             .debug_selector(|| "provider-settings".into())
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .h_full()
             .min_h_0();
 
@@ -1341,22 +1341,22 @@ impl Workspace {
                 .flex()
                 .items_start()
                 .justify_between()
-                .gap_3()
+                .gap_4()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .gap_1()
                         .child(
                             div()
-                                .text_size(px(15.0))
+                                .text_size(px(16.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.TEXT)
                                 .child(tr("Providers")),
                         )
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(theme.TEXT_DIM)
                                 .child(tr("Manage API keys, endpoints, and models for Pi.")),
                         ),
@@ -1365,18 +1365,18 @@ impl Workspace {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap_3()
                         .child(
                             div()
                                 .id("provider-refresh")
                                 .debug_selector(|| "provider-refresh".into())
                                 .flex_none()
-                                .px_3()
-                                .py_1p5()
+                                .px_4()
+                                .py_2()
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.TOOL_BG)
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(theme.TEXT)
                                 .hover(|el| el.bg(theme.HEADER_BG))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1390,12 +1390,12 @@ impl Workspace {
                                 .id("provider-add-custom")
                                 .debug_selector(|| "provider-add-custom".into())
                                 .flex_none()
-                                .px_3()
-                                .py_1p5()
+                                .px_4()
+                                .py_2()
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.ACCENT)
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.canvas_ink())
                                 .hover(|el| el.opacity(0.9))
@@ -1422,7 +1422,7 @@ impl Workspace {
             .flex()
             .flex_1()
             .min_h_0()
-            .gap_3()
+            .gap_4()
             .child(self.render_provider_list(&providers, cx));
 
         if state.custom_open {
@@ -1437,7 +1437,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(theme.TEXT_DIM)
                     .child(tr("Select a provider to configure it.")),
             );
@@ -1450,7 +1450,7 @@ impl Workspace {
         let theme = Theme::global();
         div()
             .flex_none()
-            .px_3()
+            .px_4()
             .py_2()
             .rounded_full()
             .bg(if error {
@@ -1458,7 +1458,7 @@ impl Workspace {
             } else {
                 theme.TOOL_BG
             })
-            .text_size(px(10.0))
+            .text_size(px(11.0))
             .text_color(if error { theme.ACCENT } else { theme.TEXT_DIM })
             .child(message.to_owned())
             .into_any_element()
@@ -1493,7 +1493,7 @@ impl Workspace {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_1();
+            .gap_2();
         if providers.is_empty() {
             let message = if !query.is_empty() {
                 tr("No providers match this search.").to_owned()
@@ -1508,8 +1508,8 @@ impl Workspace {
             };
             list = list.child(
                 div()
-                    .p_3()
-                    .text_size(px(10.0))
+                    .p_4()
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .child(message),
             );
@@ -1531,8 +1531,8 @@ impl Workspace {
                     })
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_2()
+                    .gap_3()
+                    .px_3()
                     .py_2()
                     .rounded_full()
                     .cursor_pointer()
@@ -1553,13 +1553,13 @@ impl Workspace {
                             .min_w_0()
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap_1p5()
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .text_color(if selected {
                                         theme.ACCENT
                                     } else if enabled {
@@ -1574,7 +1574,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(if configured {
                                 theme.ACCENT
                             } else {
@@ -1593,7 +1593,7 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .children([
                 (ProviderListFilter::All, all_count),
                 (ProviderListFilter::Configured, configured_count),
@@ -1610,7 +1610,7 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .px_1()
-                    .py_1()
+                    .py_1p5()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(if selected {
@@ -1618,7 +1618,7 @@ impl Workspace {
                     } else {
                         theme.TOOL_BG
                     })
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(if selected { theme.ACCENT } else { theme.TEXT_DIM })
                     .hover(|el| el.bg(theme.HEADER_BG))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1635,7 +1635,7 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .min_h_0()
             .child(self.pill_text_input(
                 "provider-search",
@@ -1656,13 +1656,13 @@ impl Workspace {
                     .border_1()
                     .border_color(theme.PANEL_BORDER)
                     .bg(theme.PANEL_BG)
-                    .p_2()
+                    .p_3()
                     .child(list),
             )
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr("Missing a provider? Add a custom provider for any OpenAI- or Anthropic-compatible API, or install a Pi extension.")),
             )
@@ -1685,12 +1685,12 @@ impl Workspace {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .rounded_xl()
             .border_1()
             .border_color(theme.PANEL_BORDER)
             .bg(theme.PANEL_BG)
-            .p_3();
+            .p_4();
 
         let editable = provider.builtin || provider.custom;
         detail = detail.child(self.render_provider_header(provider, cx));
@@ -1703,10 +1703,10 @@ impl Workspace {
             detail = detail.child(
                 div()
                     .flex_none()
-                    .p_3()
+                    .p_4()
                     .rounded_xl()
                     .bg(theme.TEXT.opacity(0.02))
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .child(tr(
                         "This provider comes from a Pi extension. Its endpoint and model list are managed there.",
@@ -1729,34 +1729,49 @@ impl Workspace {
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .p_3()
+                    .gap_3()
+                    .p_4()
                     .rounded_xl()
+                    .border_1()
+                    .border_color(theme.ACCENT)
                     .bg(theme.ACCENT_DIM)
                     .child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(theme.TEXT)
-                            .child(tr(
-                                "Delete this provider? Its saved API key and model overrides will be removed.",
-                            )),
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.TEXT)
+                                    .child(tr("Delete provider?")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(tr(
+                                        "Delete this provider? Its saved API key and model overrides will be removed.",
+                                    )),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_end()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .id("provider-delete-cancel")
                                     .debug_selector(|| "provider-delete-cancel".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme.TEXT)
                                     .hover(|el| el.bg(theme.HEADER_BG))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1769,12 +1784,12 @@ impl Workspace {
                                 div()
                                     .id("provider-delete-confirm")
                                     .debug_selector(|| "provider-delete-confirm".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.ACCENT)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.canvas_ink())
                                     .hover(|el| el.opacity(0.9))
@@ -1789,19 +1804,49 @@ impl Workspace {
                 div()
                     .flex_none()
                     .flex()
-                    .justify_end()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .p_4()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(theme.PANEL_BORDER)
+                    .bg(theme.TEXT.opacity(0.02))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.TEXT)
+                                    .child(tr("Remove provider")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.TEXT_DIM)
+                                    .child(tr(
+                                        "Removes this custom provider and its saved API key and model overrides.",
+                                    )),
+                            ),
+                    )
                     .child(
                         div()
                             .id("provider-delete")
                             .debug_selector(|| "provider-delete".into())
-                            .px_3()
-                            .py_1p5()
+                            .flex_none()
+                            .px_4()
+                            .py_2()
                             .rounded_full()
                             .cursor_pointer()
                             .border_1()
                             .border_color(theme.PANEL_BORDER)
-                            .text_size(px(10.0))
-                            .text_color(theme.TEXT_DIM)
+                            .text_size(px(11.0))
+                            .text_color(theme.TEXT)
                             .hover(|el| el.bg(theme.TOOL_BG))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
@@ -1838,12 +1883,12 @@ impl Workspace {
             .flex()
             .items_start()
             .justify_between()
-            .gap_3()
+            .gap_4()
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_1p5()
                     .min_w_0()
                     .flex_1()
                     .child(
@@ -1851,12 +1896,12 @@ impl Workspace {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(16.0))
+                                    .text_size(px(18.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.TEXT)
                                     .child(provider.name.clone()),
@@ -1872,7 +1917,7 @@ impl Workspace {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .text_color(theme.TEXT_DIM)
                             .child(subtitle),
                     ),
@@ -1882,10 +1927,10 @@ impl Workspace {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_FAINT)
                             .child(provider.id.clone()),
                     )
@@ -1917,7 +1962,7 @@ impl Workspace {
             .items_center()
             .justify_between()
             .w_full()
-            .px_3()
+            .px_4()
             .py_2()
             .rounded_xl()
             .border_1()
@@ -1934,7 +1979,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         gpui::svg()
                             .data(include_bytes!("../../../assets/icons/plug.svg"))
@@ -1943,7 +1988,7 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(theme.TEXT)
                             .child(tr("Name & endpoint")),
                     )
@@ -1953,7 +1998,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .when(dirty, |el| el.child(self.status_pill(tr("Unsaved changes"), true)))
                     .when(provider.base_url != provider.default_base_url && provider.builtin, |el| {
                         el.child(self.small_pill(tr("Overridden")))
@@ -1982,8 +2027,8 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap_3()
+            .p_4()
             .rounded_xl()
             .border_1()
             .border_color(theme.PANEL_BORDER)
@@ -2000,7 +2045,7 @@ impl Workspace {
         {
             fields = fields.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr_fmt("Default: {}", &[&catalog.name])),
             );
@@ -2014,7 +2059,7 @@ impl Workspace {
         if provider.builtin && !provider.default_base_url.is_empty() {
             fields = fields.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr_fmt(
                         "Default: {}",
@@ -2031,12 +2076,12 @@ impl Workspace {
         if provider.builtin && !provider.default_api.is_empty() {
             fields = fields.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr_fmt("Default: {}", &[&provider.default_api])),
             );
         }
-        let mut actions = div().flex().items_center().flex_wrap().gap_2();
+        let mut actions = div().flex().items_center().flex_wrap().gap_3();
         if self.provider_advanced_dirty(provider, cx) {
             actions = actions.child(self.status_pill(tr("Unsaved changes"), true));
         }
@@ -2044,12 +2089,12 @@ impl Workspace {
             div()
                 .id("provider-advanced-save")
                 .debug_selector(|| "provider-advanced-save".into())
-                .px_3()
-                .py_1p5()
+                .px_4()
+                .py_2()
                 .rounded_full()
                 .cursor_pointer()
                 .bg(theme.ACCENT)
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.canvas_ink())
                 .hover(|el| el.opacity(0.9))
@@ -2064,12 +2109,12 @@ impl Workspace {
                 div()
                     .id("provider-advanced-reset")
                     .debug_selector(|| "provider-advanced-reset".into())
-                    .px_3()
-                    .py_1p5()
+                    .px_4()
+                    .py_2()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.TOOL_BG)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT)
                     .hover(|el| el.bg(theme.HEADER_BG))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2085,12 +2130,12 @@ impl Workspace {
                 div()
                     .id("provider-docs")
                     .debug_selector(|| "provider-docs".into())
-                    .px_3()
-                    .py_1p5()
+                    .px_4()
+                    .py_2()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.TOOL_BG)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT)
                     .hover(|el| el.bg(theme.HEADER_BG))
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -2114,16 +2159,21 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
+            .p_4()
+            .rounded_xl()
+            .border_1()
+            .border_color(theme.PANEL_BORDER)
+            .bg(theme.TEXT.opacity(0.02))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.TEXT)
                             .child(provider.api_key_label.clone()),
@@ -2131,7 +2181,7 @@ impl Workspace {
                     .when_some(provider.key_source_detail.clone(), |el, detail| {
                         el.child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(10.0))
                                 .text_color(theme.TEXT_FAINT)
                                 .child(detail),
                         )
@@ -2147,13 +2197,13 @@ impl Workspace {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(180.0))
+                    .min_w(px(220.0))
                     .h(px(FIELD_HEIGHT))
-                    .px_2()
+                    .px_3()
                     .rounded_full()
                     .border_1()
                     .border_color(theme.PANEL_BORDER)
@@ -2167,12 +2217,12 @@ impl Workspace {
                     .id("provider-key-reveal")
                     .debug_selector(|| "provider-key-reveal".into())
                     .flex_none()
-                    .px_3()
-                    .py_1p5()
+                    .px_4()
+                    .py_2()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.TOOL_BG)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT)
                     .hover(|el| el.bg(theme.HEADER_BG))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2190,12 +2240,12 @@ impl Workspace {
                     .id("provider-key-save")
                     .debug_selector(|| "provider-key-save".into())
                     .flex_none()
-                    .px_3()
-                    .py_1p5()
+                    .px_4()
+                    .py_2()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.ACCENT)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.canvas_ink())
                     .hover(|el| el.opacity(0.9))
@@ -2211,12 +2261,12 @@ impl Workspace {
                     .id("provider-key-clear")
                     .debug_selector(|| "provider-key-clear".into())
                     .flex_none()
-                    .px_3()
-                    .py_1p5()
+                    .px_4()
+                    .py_2()
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.TOOL_BG)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .hover(|el| el.bg(theme.HEADER_BG))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2241,10 +2291,10 @@ impl Workspace {
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .child(
                     div()
-                        .text_size(px(9.0))
+                        .text_size(px(10.0))
                         .text_color(if provider.configured {
                             theme.TEXT_DIM
                         } else {
@@ -2257,12 +2307,12 @@ impl Workspace {
                         div()
                             .id("provider-get-key")
                             .debug_selector(|| "provider-get-key".into())
-                            .px_3()
-                            .py_1()
+                            .px_4()
+                            .py_1p5()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.TOOL_BG)
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT)
                             .hover(|el| el.bg(theme.HEADER_BG))
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -2276,7 +2326,7 @@ impl Workspace {
         if !provider.env_vars.is_empty() {
             section = section.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr_fmt(
                         "Environment: {}",
@@ -2307,8 +2357,8 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap_3()
+            .p_4()
             .rounded_xl()
             .border_1()
             .border_color(theme.PANEL_BORDER)
@@ -2318,22 +2368,22 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap_0p5()
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.TEXT)
                                     .child(login_label),
                             )
                             .child(
                                 div()
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT_DIM)
                                     .child(oauth_name),
                             ),
@@ -2353,12 +2403,12 @@ impl Workspace {
                         div()
                             .id("provider-oauth-clear")
                             .debug_selector(|| "provider-oauth-clear".into())
-                            .px_3()
-                            .py_1p5()
+                            .px_4()
+                            .py_2()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.TOOL_BG)
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .text_color(theme.TEXT_DIM)
                             .hover(|el| el.bg(theme.HEADER_BG))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2373,7 +2423,7 @@ impl Workspace {
             section = section
                 .child(
                     div()
-                        .text_size(px(9.0))
+                        .text_size(px(10.0))
                         .text_color(theme.TEXT_DIM)
                         .child(tr(
                             "Run this command in a terminal to sign in, then refresh this page.",
@@ -2383,16 +2433,16 @@ impl Workspace {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap_3()
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .px_3()
-                                .py_1p5()
+                                .px_4()
+                                .py_2()
                                 .rounded_full()
                                 .bg(theme.TOOL_BG)
-                                .text_size(px(9.0))
+                                .text_size(px(10.0))
                                 .text_color(theme.TEXT_DIM)
                                 .truncate()
                                 .child(command),
@@ -2402,12 +2452,12 @@ impl Workspace {
                                 .id("provider-oauth-copy")
                                 .debug_selector(|| "provider-oauth-copy".into())
                                 .flex_none()
-                                .px_3()
-                                .py_1p5()
+                                .px_4()
+                                .py_2()
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.TOOL_BG)
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(theme.TEXT)
                                 .hover(|el| el.bg(theme.HEADER_BG))
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -2444,29 +2494,29 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.TEXT)
                                     .child(tr("Models")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT_FAINT)
                                     .child(tr_fmt(
                                         "{} models",
@@ -2480,17 +2530,17 @@ impl Workspace {
                             .flex_wrap()
                             .items_center()
                             .justify_end()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .id("provider-models-test")
                                     .debug_selector(|| "provider-models-test".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(if state.testing {
                                         theme.TEXT_FAINT
                                     } else {
@@ -2514,12 +2564,12 @@ impl Workspace {
                                 div()
                                     .id("provider-models-fetch")
                                     .debug_selector(|| "provider-models-fetch".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(if state.fetching {
                                         theme.TEXT_FAINT
                                     } else {
@@ -2543,12 +2593,12 @@ impl Workspace {
                                 div()
                                     .id("provider-model-add")
                                     .debug_selector(|| "provider-model-add".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme.TEXT)
                                     .hover(|el| el.bg(theme.HEADER_BG))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2572,10 +2622,10 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_FAINT)
                             .child(if capped {
                                 tr_fmt(
@@ -2595,18 +2645,18 @@ impl Workspace {
                             .flex_wrap()
                             .items_center()
                             .justify_end()
-                            .gap_2()
+                            .gap_3()
                             .when(total > MODEL_LIST_LIMIT, |el| {
                                 el.child(
                                     div()
                                         .id("provider-models-toggle-all")
                                         .debug_selector(|| "provider-models-toggle-all".into())
-                                        .px_2()
-                                        .py_1()
+                                        .px_3()
+                                        .py_1p5()
                                         .rounded_full()
                                         .cursor_pointer()
                                         .bg(theme.TOOL_BG)
-                                        .text_size(px(9.0))
+                                        .text_size(px(10.0))
                                         .text_color(theme.TEXT)
                                         .hover(|el| el.bg(theme.HEADER_BG))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2629,12 +2679,12 @@ impl Workspace {
                                 div()
                                     .id("provider-models-enable-all")
                                     .debug_selector(|| "provider-models-enable-all".into())
-                                    .px_2()
-                                    .py_1()
+                                    .px_3()
+                                    .py_1p5()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT)
                                     .hover(|el| el.bg(theme.HEADER_BG))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2647,12 +2697,12 @@ impl Workspace {
                                 div()
                                     .id("provider-models-disable-all")
                                     .debug_selector(|| "provider-models-disable-all".into())
-                                    .px_2()
-                                    .py_1()
+                                    .px_3()
+                                    .py_1p5()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT)
                                     .hover(|el| el.bg(theme.HEADER_BG))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2680,18 +2730,18 @@ impl Workspace {
             };
             section = section.child(
                 div()
-                    .p_3()
+                    .p_4()
                     .rounded_xl()
                     .border_1()
                     .border_color(theme.PANEL_BORDER)
                     .bg(theme.TEXT.opacity(0.02))
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .child(message),
             );
         }
 
-        let mut rows = div().flex().flex_col().gap_2();
+        let mut rows = div().flex().flex_col().gap_3();
         for model in models {
             rows = rows.child(self.render_model_row(&model, cx));
         }
@@ -2710,7 +2760,7 @@ impl Workspace {
         let enabled = model.enabled;
         let custom = model.custom;
         let modified = model.modified;
-        let mut meta = div().flex().flex_wrap().items_center().gap_1();
+        let mut meta = div().flex().flex_wrap().items_center().gap_1p5();
         if let Some(context) = model.context_window {
             meta = meta.child(self.small_pill(&format_context_window(context)));
         }
@@ -2741,8 +2791,8 @@ impl Workspace {
             })
             .flex()
             .items_center()
-            .gap_2()
-            .px_3()
+            .gap_3()
+            .px_4()
             .py_2()
             .rounded_xl()
             .border_1()
@@ -2758,17 +2808,17 @@ impl Workspace {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if enabled {
                                         theme.TEXT
@@ -2781,7 +2831,7 @@ impl Workspace {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT_FAINT)
                                     .child(model.id.clone()),
                             ),
@@ -2793,7 +2843,7 @@ impl Workspace {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         div()
                             .id(format!("provider-model-edit-{}", model.id))
@@ -2801,12 +2851,12 @@ impl Workspace {
                                 let model_id = model.id.clone();
                                 move || format!("provider-model-edit-{}", model_id)
                             })
-                            .px_2()
-                            .py_1()
+                            .px_3()
+                            .py_1p5()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.TOOL_BG)
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_DIM)
                             .hover(|el| el.bg(theme.HEADER_BG))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2824,12 +2874,12 @@ impl Workspace {
                                     let model_id = model.id.clone();
                                     move || format!("provider-model-remove-{}", model_id)
                                 })
-                                .px_2()
-                                .py_1()
+                                .px_3()
+                                .py_1p5()
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.TOOL_BG)
-                                .text_size(px(9.0))
+                                .text_size(px(10.0))
                                 .text_color(theme.TEXT_DIM)
                                 .hover(|el| el.bg(theme.HEADER_BG))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2867,8 +2917,8 @@ impl Workspace {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap_3()
+            .p_4()
             .rounded_xl()
             .border_1()
             .border_color(theme.PANEL_BORDER_FOCUS)
@@ -2880,7 +2930,7 @@ impl Workspace {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(if editing {
                                 tr("Edit model")
@@ -2892,12 +2942,12 @@ impl Workspace {
                         div()
                             .id("provider-model-form-close")
                             .debug_selector(|| "provider-model-form-close".into())
-                            .px_3()
-                            .py_1()
+                            .px_4()
+                            .py_1p5()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.TOOL_BG)
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_DIM)
                             .hover(|el| el.bg(theme.HEADER_BG))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2910,7 +2960,7 @@ impl Workspace {
         if let Some(id) = &state.add_model.editing_id {
             form = form.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(10.0))
                     .text_color(theme.TEXT_FAINT)
                     .child(tr_fmt("Model id: {}", &[id])),
             );
@@ -2932,7 +2982,7 @@ impl Workspace {
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div().flex_1().min_w_0().child(self.labelled_input(
                             "provider-model-context-field",
@@ -2960,7 +3010,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(self.checkbox(
                         "provider-model-reasoning",
                         tr("Reasoning"),
@@ -2989,7 +3039,7 @@ impl Workspace {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_FAINT)
                             .child(tr_fmt("Provider: {}", &[&provider.id])),
                     )
@@ -2997,12 +3047,12 @@ impl Workspace {
                         div()
                             .id("provider-model-save")
                             .debug_selector(|| "provider-model-save".into())
-                            .px_3()
-                            .py_1p5()
+                            .px_4()
+                            .py_2()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.ACCENT)
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.canvas_ink())
                             .hover(|el| el.opacity(0.9))
@@ -3028,12 +3078,12 @@ impl Workspace {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .rounded_xl()
             .border_1()
             .border_color(theme.PANEL_BORDER)
             .bg(theme.PANEL_BG)
-            .p_3()
+            .p_4()
             .child(
                 div()
                     .flex()
@@ -3041,7 +3091,7 @@ impl Workspace {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(15.0))
+                            .text_size(px(16.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.TEXT)
                             .child(tr("Add custom provider")),
@@ -3050,10 +3100,10 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme.TEXT_DIM)
                                     .child(tr("Enable provider")),
                             )
@@ -3071,12 +3121,12 @@ impl Workspace {
                                 div()
                                     .id("provider-custom-cancel")
                                     .debug_selector(|| "provider-custom-cancel".into())
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme.TEXT_DIM)
                                     .hover(|el| el.bg(theme.HEADER_BG))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3089,7 +3139,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .child(tr(
                         "Custom providers are stored in models.json and appear in Pi after refreshing.",
@@ -3123,10 +3173,10 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(px(10.0))
                             .text_color(theme.TEXT_FAINT)
                             .child(tr("Presets:")),
                     )
@@ -3143,12 +3193,12 @@ impl Workspace {
                             div()
                                 .id(format!("provider-api-preset-{}", api))
                                 .debug_selector(move || format!("provider-api-preset-{}", api))
-                                .px_2()
-                                .py_1()
+                                .px_3()
+                                .py_1p5()
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.TOOL_BG)
-                                .text_size(px(9.0))
+                                .text_size(px(10.0))
                                 .text_color(theme.TEXT_DIM)
                                 .hover(|el| el.bg(theme.HEADER_BG))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3168,17 +3218,17 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .text_color(theme.TEXT_DIM)
                             .child(tr("API key")),
                     )
                     .child(
                         div()
                             .h(px(FIELD_HEIGHT))
-                            .px_2()
+                            .px_3()
                             .rounded_full()
                             .border_1()
                             .border_color(theme.PANEL_BORDER)
@@ -3192,11 +3242,11 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_1p5()
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .text_color(theme.TEXT_DIM)
                             .child(tr("Model ids (comma separated)")),
                     )
@@ -3204,7 +3254,7 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .id("provider-custom-models-field")
@@ -3212,7 +3262,7 @@ impl Workspace {
                                     .flex_1()
                                     .min_w_0()
                                     .h(px(FIELD_HEIGHT))
-                                    .px_2()
+                                    .px_3()
                                     .rounded_full()
                                     .border_1()
                                     .border_color(theme.PANEL_BORDER)
@@ -3226,12 +3276,12 @@ impl Workspace {
                                     .id("provider-custom-test")
                                     .debug_selector(|| "provider-custom-test".into())
                                     .flex_none()
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(if state.custom_testing {
                                         theme.TEXT_FAINT
                                     } else {
@@ -3256,12 +3306,12 @@ impl Workspace {
                                     .id("provider-custom-fetch")
                                     .debug_selector(|| "provider-custom-fetch".into())
                                     .flex_none()
-                                    .px_3()
-                                    .py_1p5()
+                                    .px_4()
+                                    .py_2()
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.TOOL_BG)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(if state.custom_fetching {
                                         theme.TEXT_FAINT
                                     } else {
@@ -3286,7 +3336,7 @@ impl Workspace {
             .when_some(state.custom_status.clone(), |el, (message, error)| {
                 el.child(
                     div()
-                        .px_3()
+                        .px_4()
                         .py_2()
                         .rounded_xl()
                         .bg(if error {
@@ -3294,7 +3344,7 @@ impl Workspace {
                         } else {
                             theme.TOOL_BG
                         })
-                        .text_size(px(10.0))
+                        .text_size(px(11.0))
                         .text_color(if error { theme.ACCENT } else { theme.TEXT })
                         .child(message),
                 )
@@ -3316,7 +3366,7 @@ impl Workspace {
                     .iter()
                     .filter(|model| state.custom_selected.contains(&model.id))
                     .count();
-                let mut rows = div().flex().flex_col().gap_1();
+                let mut rows = div().flex().flex_col().gap_1p5();
                 let shown = &filtered[..filtered.len().min(CUSTOM_MODEL_LIST_LIMIT)];
                 for model in shown {
                     let toggle_id = model.id.clone();
@@ -3330,8 +3380,8 @@ impl Workspace {
                             })
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .px_3()
+                            .gap_3()
+                            .px_4()
                             .py_2()
                             .rounded_full()
                             .bg(if checked {
@@ -3348,7 +3398,7 @@ impl Workspace {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(11.0))
+                                            .text_size(px(12.0))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(if checked {
                                                 theme.TEXT
@@ -3360,7 +3410,7 @@ impl Workspace {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(9.0))
+                                            .text_size(px(10.0))
                                             .text_color(theme.TEXT_FAINT)
                                             .child(model.id.clone()),
                                     ),
@@ -3379,8 +3429,8 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .p_3()
+                        .gap_3()
+                        .p_4()
                         .rounded_xl()
                         .border_1()
                         .border_color(theme.PANEL_BORDER)
@@ -3390,10 +3440,10 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap_2()
+                                .gap_3()
                                 .child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.0))
                                         .text_color(theme.TEXT_DIM)
                                         .child(tr_fmt(
                                             "Selected {} of {}",
@@ -3407,19 +3457,19 @@ impl Workspace {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_2()
+                                        .gap_3()
                                         .child(
                                             div()
                                                 .id("provider-custom-models-select-all")
                                                 .debug_selector(|| {
                                                     "provider-custom-models-select-all".into()
                                                 })
-                                                .px_2()
-                                                .py_1()
+                                                .px_3()
+                                                .py_1p5()
                                                 .rounded_full()
                                                 .cursor_pointer()
                                                 .bg(theme.TOOL_BG)
-                                                .text_size(px(9.0))
+                                                .text_size(px(10.0))
                                                 .text_color(theme.TEXT)
                                                 .hover(|el| el.bg(theme.HEADER_BG))
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -3434,12 +3484,12 @@ impl Workspace {
                                                 .debug_selector(|| {
                                                     "provider-custom-models-invert".into()
                                                 })
-                                                .px_2()
-                                                .py_1()
+                                                .px_3()
+                                                .py_1p5()
                                                 .rounded_full()
                                                 .cursor_pointer()
                                                 .bg(theme.TOOL_BG)
-                                                .text_size(px(9.0))
+                                                .text_size(px(10.0))
                                                 .text_color(theme.TEXT)
                                                 .hover(|el| el.bg(theme.HEADER_BG))
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -3458,7 +3508,7 @@ impl Workspace {
                         .when(filtered.len() > CUSTOM_MODEL_LIST_LIMIT, |el| {
                             el.child(
                                 div()
-                                    .text_size(px(9.0))
+                                    .text_size(px(10.0))
                                     .text_color(theme.TEXT_FAINT)
                                     .child(tr_fmt(
                                         "Showing first {} of {} models; search to narrow the list.",
@@ -3474,8 +3524,8 @@ impl Workspace {
                                 .id("provider-custom-model-list")
                                 .flex()
                                 .flex_col()
-                                .gap_1()
-                                .max_h(px(260.0))
+                                .gap_1p5()
+                                .max_h(px(300.0))
                                 .overflow_y_scroll()
                                 .child(rows),
                         ),
@@ -3494,7 +3544,7 @@ impl Workspace {
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.ACCENT)
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.canvas_ink())
                             .hover(|el| el.opacity(0.9))
@@ -3520,7 +3570,7 @@ impl Workspace {
             .debug_selector(move || format!("{id}-field"))
             .flex_none()
             .h(px(FIELD_HEIGHT))
-            .px_2()
+            .px_3()
             .rounded_full()
             .border_1()
             .border_color(theme.PANEL_BORDER)
@@ -3542,11 +3592,11 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
             .min_w_0()
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(theme.TEXT_DIM)
                     .child(label.to_owned()),
             )
@@ -3555,7 +3605,7 @@ impl Workspace {
                     .id(id)
                     .debug_selector(move || format!("{id}-field"))
                     .h(px(FIELD_HEIGHT))
-                    .px_2()
+                    .px_3()
                     .rounded_full()
                     .border_1()
                     .border_color(theme.PANEL_BORDER)
@@ -3571,11 +3621,11 @@ impl Workspace {
         let theme = Theme::global();
         div()
             .flex_none()
-            .px_2()
-            .py_0p5()
+            .px_3()
+            .py_1()
             .rounded_full()
             .bg(theme.TEXT.opacity(0.06))
-            .text_size(px(9.0))
+            .text_size(px(10.0))
             .text_color(theme.TEXT_DIM)
             .child(label.to_owned())
             .into_any_element()
@@ -3585,15 +3635,15 @@ impl Workspace {
         let theme = Theme::global();
         div()
             .flex_none()
-            .px_2()
-            .py_0p5()
+            .px_3()
+            .py_1()
             .rounded_full()
             .bg(if active {
                 theme.ACCENT_DIM
             } else {
                 theme.TEXT.opacity(0.06)
             })
-            .text_size(px(9.0))
+            .text_size(px(10.0))
             .text_color(if active { theme.ACCENT } else { theme.TEXT_DIM })
             .child(label.to_owned())
             .into_any_element()
@@ -3610,8 +3660,8 @@ impl Workspace {
             .id(id)
             .debug_selector(|| "provider-toggle".into())
             .flex_none()
-            .w(px(36.0))
-            .h(px(20.0))
+            .w(px(40.0))
+            .h(px(22.0))
             .p(px(2.0))
             .rounded_full()
             .flex()
@@ -3624,7 +3674,7 @@ impl Workspace {
             .on_click(listener)
             .child(
                 div()
-                    .size(px(16.0))
+                    .size(px(18.0))
                     .rounded_full()
                     .bg(theme.PANEL_BG),
             )
@@ -3644,9 +3694,9 @@ impl Workspace {
             .debug_selector(move || format!("{id}-checkbox"))
             .flex()
             .items_center()
-            .gap_2()
-            .px_3()
-            .py_1p5()
+            .gap_3()
+            .px_4()
+            .py_2()
             .rounded_full()
             .cursor_pointer()
             .bg(if checked {
@@ -3654,7 +3704,7 @@ impl Workspace {
             } else {
                 theme.TOOL_BG
             })
-            .text_size(px(10.0))
+            .text_size(px(11.0))
             .text_color(if checked { theme.ACCENT } else { theme.TEXT_DIM })
             .hover(|el| el.bg(theme.HEADER_BG))
             .on_click(listener)
@@ -3669,19 +3719,19 @@ fn provider_logo(provider: &ProviderView) -> AnyElement {
     match crate::accounts::logo(&provider.id) {
         Some(bytes) => gpui::svg()
             .data(bytes)
-            .size(px(16.0))
+            .size(px(20.0))
             .flex_none()
             .text_color(theme.TEXT)
             .into_any_element(),
         None => div()
-            .size(px(16.0))
+            .size(px(20.0))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .bg(theme.TEXT.opacity(0.08))
-            .text_size(px(9.0))
+            .text_size(px(10.0))
             .text_color(theme.TEXT_DIM)
             .child(crate::accounts::lettermark(&provider.name))
             .into_any_element(),
@@ -4064,16 +4114,116 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (_workspace, vcx) = open_providers(cx);
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1440.), px(900.)));
+        vcx.run_until_parked();
         let dialog = vcx.debug_bounds("workspace-settings").unwrap();
         let content = vcx.debug_bounds("settings-content").unwrap();
         let column = vcx.debug_bounds("provider-list-column").unwrap();
         let list = vcx.debug_bounds("provider-list").unwrap();
         let detail = vcx.debug_bounds("provider-detail").unwrap();
         println!("dialog={dialog:?} content={content:?} column={column:?} list={list:?} detail={detail:?}");
+        assert!(
+            dialog.right() - dialog.left() >= px(1100.),
+            "settings dialog should use the wider layout: {dialog:?}"
+        );
+        assert!(
+            dialog.bottom() - dialog.top() >= px(740.),
+            "settings dialog should use the taller layout: {dialog:?}"
+        );
+        assert!(
+            column.right() - column.left() >= px(260.),
+            "provider list should stay readable: {column:?}"
+        );
+        assert!(
+            detail.right() - detail.left() >= px(560.),
+            "provider detail should not be cramped: {detail:?}"
+        );
         assert!(column.top() >= content.top(), "column above the content area");
         assert!(column.bottom() <= content.bottom(), "column overflows the content area");
         assert!(detail.bottom() <= content.bottom(), "detail overflows the content area");
         assert!(list.bottom() <= column.bottom(), "list overflows its column");
         assert!(column.bottom() <= dialog.bottom(), "column overflows the dialog");
+    }
+
+    #[gpui::test]
+    fn custom_provider_delete_controls_use_a_clear_wide_card(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = open_providers(cx);
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1440.), px(900.)));
+        vcx.run_until_parked();
+        let dir = tempfile::tempdir().unwrap();
+        providers::add_custom_provider_at(
+            dir.path(),
+            NewProvider {
+                id: "acme".into(),
+                name: "Acme Local".into(),
+                base_url: "http://127.0.0.1:11434/v1".into(),
+                api: "openai-completions".into(),
+                api_key: None,
+                models: vec![FetchedModel {
+                    id: "acme-chat".into(),
+                    name: "Acme Chat".into(),
+                    context_window: None,
+                    max_tokens: None,
+                    reasoning: false,
+                    vision: false,
+                }],
+                enabled: true,
+            },
+        )
+        .unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.dir = dir.path().to_path_buf();
+            workspace.reload_provider_settings(cx);
+        });
+        vcx.run_until_parked();
+        let item = vcx.debug_bounds("provider-item-acme").unwrap();
+        vcx.simulate_click(item.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            workspace.read_with(vcx, |workspace, _| workspace.providers_ui.selected.clone()),
+            Some("acme".to_owned())
+        );
+        let detail = vcx.debug_bounds("provider-detail").unwrap();
+        let scroll_to_bottom = |vcx: &mut gpui::VisualTestContext| {
+            let detail = vcx.debug_bounds("provider-detail").unwrap();
+            vcx.simulate_event(gpui::ScrollWheelEvent {
+                position: detail.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-700.))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Started,
+            });
+            vcx.run_until_parked();
+        };
+        scroll_to_bottom(vcx);
+        let delete = vcx.debug_bounds("provider-delete").unwrap();
+        assert!(delete.left() >= detail.left() && delete.right() <= detail.right());
+        vcx.simulate_click(delete.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        scroll_to_bottom(vcx);
+        let cancel = vcx.debug_bounds("provider-delete-cancel").unwrap();
+        let confirm = vcx.debug_bounds("provider-delete-confirm").unwrap();
+        assert!(cancel.left() >= detail.left() && cancel.right() <= confirm.left());
+        assert!(confirm.right() <= detail.right(), "confirm button overflows detail");
+    }
+
+    #[gpui::test]
+    fn custom_provider_form_uses_the_wide_detail_column(cx: &mut gpui::TestAppContext) {
+        let (_workspace, vcx) = open_providers(cx);
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1440.), px(900.)));
+        vcx.run_until_parked();
+        let add = vcx.debug_bounds("provider-add-custom").unwrap();
+        vcx.simulate_click(add.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let form = vcx.debug_bounds("provider-custom-form").unwrap();
+        let content = vcx.debug_bounds("settings-content").unwrap();
+        assert!(
+            form.right() - form.left() >= px(560.),
+            "custom provider form should use the wide detail column: {form:?}"
+        );
+        assert!(form.right() <= content.right(), "form overflows settings content");
+        assert!(form.bottom() <= content.bottom(), "form overflows settings content");
     }
 }
