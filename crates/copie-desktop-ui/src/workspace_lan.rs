@@ -6,16 +6,47 @@
 //! rows, which must also close any desktop panel showing them).
 use super::*;
 use copie_desktop_lan as lan;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// One listener serves the whole process: several windows share one machine and
+/// would otherwise fight over the same port. Each window renders the shared
+/// status and applies the shared work log.
+static GATEWAY: Mutex<Option<(u16, lan::Server)>> = Mutex::new(None);
+static EVENTS: OnceLock<Arc<Mutex<Vec<lan::UiRequest>>>> = OnceLock::new();
+
+/// Bounded so a long-running session cannot grow the log without limit. A
+/// window whose cursor falls behind simply re-applies idempotent work.
+const MAX_EVENTS: usize = 256;
+
+fn gateway_events() -> Arc<Mutex<Vec<lan::UiRequest>>> {
+    Arc::clone(EVENTS.get_or_init(|| Arc::new(Mutex::new(Vec::new()))))
+}
+
+fn gateway() -> std::sync::MutexGuard<'static, Option<(u16, lan::Server)>> {
+    GATEWAY.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn gateway_port() -> Option<u16> {
+    gateway().as_ref().map(|(port, _)| *port)
+}
+
+fn gateway_status() -> Option<lan::Status> {
+    gateway().as_ref().map(|(_, server)| server.status())
+}
+
+/// Run one command against the shared listener, if it is running.
+fn with_gateway(work: impl FnOnce(&lan::Server)) {
+    if let Some((_, server)) = gateway().as_ref() {
+        work(server);
+    }
+}
 
 /// How the gateway reads desktop state and reports work back.
 ///
 /// Every method here runs on a gateway thread, so none of them touch GPUI:
 /// configuration reads and writes are safe from anywhere, and a panel close is
 /// queued for the UI thread instead of being attempted in place.
-struct DesktopBridge {
-    requests: Arc<Mutex<Vec<lan::UiRequest>>>,
-}
+struct DesktopBridge;
 
 impl lan::Desktop for DesktopBridge {
     fn hidden(&self) -> lan::HiddenRows {
@@ -37,24 +68,26 @@ impl lan::Desktop for DesktopBridge {
     }
 
     fn request(&self, request: lan::UiRequest) {
-        self.requests
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push(request);
+        let events = gateway_events();
+        let mut queued = events.lock().unwrap_or_else(|error| error.into_inner());
+        if queued.len() >= MAX_EVENTS {
+            queued.drain(..MAX_EVENTS / 2);
+        }
+        queued.push(request);
     }
 }
 
-/// One window's gateway, pairing state, and rendered code.
+/// One window's mirror of the shared gateway, plus its rendered code.
 #[derive(Default)]
 pub(super) struct State {
-    server: Option<lan::Server>,
     status: Option<lan::Status>,
     /// Pairing code the cached QR image was drawn for.
     code: Option<String>,
     qr: Option<Arc<gpui::Image>>,
     error: Option<String>,
     port_input: Option<Entity<PromptInput>>,
-    requests: Arc<Mutex<Vec<lan::UiRequest>>>,
+    /// How many queued gateway events this window has already applied.
+    cursor: usize,
     /// Sessions a phone removed that still have a desktop panel to close.
     close_panels: Vec<String>,
 }
@@ -73,12 +106,13 @@ impl Workspace {
         }
     }
 
-    /// Bring the listener in line with the persisted switch and port.
+    /// Bring the shared listener in line with the persisted switch and port.
     pub(super) fn apply_lan_settings(&mut self, cx: &mut Context<Self>) {
         let config = crate::config::lan();
-        let running = self.lan.server.as_ref().map(lan::Server::port);
         if !config.enabled {
-            self.lan.server = None;
+            // Assigning `None` drops the server, which stops its thread and
+            // releases the port before any later bind.
+            *gateway() = None;
             self.lan.status = None;
             self.lan.qr = None;
             self.lan.code = None;
@@ -86,22 +120,24 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if !lan_supported() || running == Some(config.port) {
+        if !lan_supported() {
             return;
         }
-        // Dropping the old listener releases its port before the new bind, so
-        // switching ports cannot fail on its own previous socket.
-        self.lan.server = None;
+        if gateway_port() == Some(config.port) {
+            // Another window already serves this configuration.
+            self.lan.status = gateway_status();
+            self.lan.qr = None;
+            self.refresh_lan_qr();
+            return;
+        }
+        *gateway() = None;
         self.lan.status = None;
         self.lan.qr = None;
         self.lan.code = None;
-        let bridge = Arc::new(DesktopBridge {
-            requests: Arc::clone(&self.lan.requests),
-        });
-        match lan::Server::start(config.port, bridge) {
+        match lan::Server::start(config.port, Arc::new(DesktopBridge)) {
             Ok(server) => {
                 self.lan.status = Some(server.status());
-                self.lan.server = Some(server);
+                *gateway() = Some((config.port, server));
                 self.lan.error = None;
             }
             Err(error) => {
@@ -118,20 +154,40 @@ impl Workspace {
     /// Periodic refresh: status, pairing code, and device list.
     pub(super) fn tick_lan(&mut self, cx: &mut Context<Self>) -> bool {
         let enabled = crate::config::lan().enabled;
-        if self.lan.server.is_none() && !enabled {
-            return false;
+        if !enabled {
+            // Another window may have switched it off after this one rendered.
+            if gateway_port().is_some() {
+                self.apply_lan_settings(cx);
+                return true;
+            }
+            if self.lan.status.is_none() && self.lan.qr.is_none() && self.lan.error.is_none() {
+                return false;
+            }
+            self.lan.status = None;
+            self.lan.qr = None;
+            self.lan.code = None;
+            self.lan.error = None;
+            return true;
         }
-        if enabled && self.lan.server.is_none() && self.lan.error.is_none() {
+        if gateway_port().is_none() && self.lan.error.is_none() {
             self.apply_lan_settings(cx);
             return true;
         }
         let mut changed = false;
-        if let Some(server) = &self.lan.server {
-            let status = server.status();
-            if self.lan.status.as_ref() != Some(&status) {
+        match gateway_status() {
+            Some(status) if self.lan.status.as_ref() != Some(&status) => {
                 self.lan.status = Some(status);
                 changed = true;
             }
+            None if self.lan.status.is_some() => {
+                self.lan.status = None;
+                changed = true;
+            }
+            _ => {}
+        }
+        if self.lan.error.is_some() && gateway_port().is_some() {
+            self.lan.error = None;
+            changed = true;
         }
         if self.refresh_lan_qr() {
             changed = true;
@@ -146,12 +202,19 @@ impl Workspace {
     /// is the one place a `Window` is available without re-entering this entity.
     pub(super) fn apply_lan_requests(&mut self) -> bool {
         let requests: Vec<lan::UiRequest> = {
-            let mut queued = self
-                .lan
-                .requests
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            queued.drain(..).collect()
+            let events = gateway_events();
+            let queued = events.lock().unwrap_or_else(|error| error.into_inner());
+            // The log is trimmed from the front when it fills, so a cursor past
+            // its end re-reads the retained tail instead of skipping work.
+            if self.lan.cursor > queued.len() {
+                self.lan.cursor = 0;
+            }
+            if self.lan.cursor == queued.len() {
+                return false;
+            }
+            let fresh = queued[self.lan.cursor..].to_vec();
+            self.lan.cursor = queued.len();
+            fresh
         };
         let mut changed = false;
         for request in requests {
@@ -463,9 +526,7 @@ impl Workspace {
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        if let Some(server) = &this.lan.server {
-                            server.refresh_code();
-                        }
+                        with_gateway(lan::Server::refresh_code);
                         this.lan.code = None;
                         this.tick_lan(cx);
                         cx.notify();
@@ -579,9 +640,7 @@ impl Workspace {
                                     .on_mouse_down(
                                         gpui::MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
-                                            if let Some(server) = &this.lan.server {
-                                                server.revoke(&id);
-                                            }
+                                            with_gateway(|server| server.revoke(&id));
                                             this.tick_lan(cx);
                                             cx.notify();
                                         }),
@@ -657,6 +716,11 @@ mod tests {
     fn open_at_lan_settings(
         cx: &mut gpui::TestAppContext,
     ) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
+        // The event log is process-wide, so each test starts from empty.
+        gateway_events()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
         cx.add_window_view(|_, cx| {
             let _ = crate::config::set_lan(false, lan::DEFAULT_PORT);
             let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
@@ -758,12 +822,10 @@ mod tests {
         let (workspace, vcx) = open_at_lan_settings(cx);
         vcx.run_until_parked();
         workspace.update(vcx, |workspace, _| {
-            workspace
-                .lan
-                .requests
-                .lock()
-                .unwrap()
-                .push(lan::UiRequest::RemoveSessions(vec!["phone-removed".into()]));
+            lan::Desktop::request(
+                &DesktopBridge,
+                lan::UiRequest::RemoveSessions(vec!["phone-removed".into()]),
+            );
             assert!(workspace.apply_lan_requests());
             // The sidebar and the phone share one hidden set.
             assert!(workspace.hidden_sessions.contains("phone-removed"));
@@ -773,12 +835,10 @@ mod tests {
             assert!(!workspace.apply_lan_requests());
         });
         workspace.update(vcx, |workspace, _| {
-            workspace
-                .lan
-                .requests
-                .lock()
-                .unwrap()
-                .push(lan::UiRequest::RestoreSessions(vec!["phone-removed".into()]));
+            lan::Desktop::request(
+                &DesktopBridge,
+                lan::UiRequest::RestoreSessions(vec!["phone-removed".into()]),
+            );
             assert!(workspace.apply_lan_requests());
             assert!(!workspace.hidden_sessions.contains("phone-removed"));
         });
