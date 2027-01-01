@@ -39,6 +39,9 @@ use rpc::PiRpc;
 use subagents::{BridgeContext, ControlServer, SubagentBinding, SubagentStore};
 
 const EVENT_POLL: Duration = Duration::from_millis(15);
+/// Retry a prompt pi held for compaction after this long even without a
+/// `compaction_end` event, so a missed event can never strand the prompt.
+const DEFERRED_PROMPT_RETRY: Duration = Duration::from_secs(5);
 const STATE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long to wait for a `copie-rewind` command to shrink the context.
 const REWIND_POLL_ATTEMPTS: usize = 60;
@@ -464,6 +467,13 @@ fn request_prompt(rpc: &PiRpc, mut prompt: Value, behavior: &str) -> Result<Valu
 
 fn is_processing_conflict(reason: &str) -> bool {
     reason.contains("already processing") || reason.contains("streamingBehavior")
+}
+
+/// pi refuses every submission while its own compaction runs. That refusal is
+/// backpressure, not a failed send: the prompt is held and delivered once
+/// compaction ends.
+fn is_compaction_conflict(reason: &str) -> bool {
+    reason.contains("while compaction is in progress")
 }
 
 /// Detach the UI view without stopping the worker. Subagents and resumed
@@ -929,6 +939,17 @@ struct WorkerState {
     /// model choice is respected until the configured tier model changes.
     last_tier_model: Option<String>,
     run_trigger: RunTrigger,
+    /// Prompts pi refused while its own compaction was running. They are
+    /// delivered once compaction ends instead of surfacing a send failure.
+    deferred_prompts: Vec<DeferredPrompt>,
+    /// Whether pi reported `compaction_start` without a matching end.
+    compacting: bool,
+}
+
+/// A prompt held back because pi refuses submissions during compaction.
+struct DeferredPrompt {
+    command: PiSessionCommand,
+    deferred_at: Instant,
 }
 
 fn model_routes(
@@ -991,6 +1012,8 @@ impl WorkerState {
             thinking_level: None,
             last_tier_model: None,
             run_trigger: RunTrigger::Resume,
+            deferred_prompts: Vec::new(),
+            compacting: false,
         }
     }
 
@@ -999,6 +1022,43 @@ impl WorkerState {
             session_id: self.session_id.clone(),
             event,
         });
+    }
+
+    /// Hold a prompt pi refused during compaction and deliver it afterwards.
+    fn defer_prompt(&mut self, command: PiSessionCommand) {
+        self.compacting = true;
+        // The transcript says why the echo is still pending, and further
+        // prompts queue behind it instead of racing compaction again.
+        self.emit_status("compacting");
+        self.deferred_prompts.push(DeferredPrompt {
+            command,
+            deferred_at: Instant::now(),
+        });
+    }
+
+    /// Whether a held prompt may be offered to pi again: compaction ended, or
+    /// it ran long enough that a missed `compaction_end` must not strand it.
+    fn deferred_prompt_ready(&self, now: Instant) -> bool {
+        !self.deferred_prompts.is_empty()
+            && (!self.compacting
+                || self
+                    .deferred_prompts
+                    .iter()
+                    .any(|prompt| now.duration_since(prompt.deferred_at) >= DEFERRED_PROMPT_RETRY))
+    }
+
+    /// Deliver held prompts once compaction is over. Returns true when the
+    /// worker must stop.
+    fn flush_deferred_prompts(&mut self, rpc: &PiRpc) -> bool {
+        if !self.deferred_prompt_ready(Instant::now()) {
+            return false;
+        }
+        for prompt in std::mem::take(&mut self.deferred_prompts) {
+            if self.handle_command(prompt.command, rpc) {
+                return true;
+            }
+        }
+        false
     }
 
     fn apply_state(&mut self, state: &Value) {
@@ -1212,7 +1272,7 @@ impl WorkerState {
                 images,
             } => {
                 self.apply_tier_model(rpc);
-                let mut prompt = json!({"type": "prompt", "message": content});
+                let mut prompt = json!({"type": "prompt", "message": &content});
                 if !images.is_empty() {
                     prompt["images"] = Value::Array(
                         images
@@ -1232,6 +1292,16 @@ impl WorkerState {
                         self.turn_started_at_ms = subagents::now_ms();
                         self.emit(ApiEvent::MessageAccepted {
                             session_id: self.session_id.clone(),
+                        });
+                    }
+                    // pi holds a compaction lock, so the prompt is refused
+                    // rather than queued. Keep it: a send during compaction
+                    // is backpressure, not a failure.
+                    Err(reason) if is_compaction_conflict(&reason) => {
+                        self.defer_prompt(PiSessionCommand::Send {
+                            client_id,
+                            content,
+                            images,
                         });
                     }
                     Err(reason) => {
@@ -1293,6 +1363,8 @@ impl WorkerState {
                 false
             }
             PiSessionCommand::Cancel => {
+                // A cancel drops prompts still waiting for compaction.
+                self.deferred_prompts.clear();
                 if let Err(error) = rpc.request(json!({"type": "abort"}), Duration::from_secs(15)) {
                     let _ = self.updates.send(Update::CommandFailed {
                         session_id: self.session_id.clone(),
@@ -1749,8 +1821,12 @@ impl WorkerState {
                     phase: String::new(),
                 });
             }
-            "compaction_start" => self.emit_status("compacting"),
+            "compaction_start" => {
+                self.compacting = true;
+                self.emit_status("compacting")
+            }
             "compaction_end" => {
+                self.compacting = false;
                 let reason = record
                     .get("reason")
                     .and_then(Value::as_str)
@@ -2168,6 +2244,10 @@ fn session_worker(
             activity.note_event(Instant::now());
             state.handle_event(record);
         }
+        if state.flush_deferred_prompts(&rpc) {
+            detached = true;
+            break;
+        }
         if activity.timed_out(Instant::now())
             && !state.streaming
             && !lock_watched(&context.watched).contains(session_id)
@@ -2347,6 +2427,46 @@ mod tests {
             "streamingBehavior is required while processing"
         ));
         assert!(!is_processing_conflict("connection error"));
+    }
+
+    #[test]
+    fn compaction_conflict_detection_matches_pi_message() {
+        assert!(is_compaction_conflict(
+            "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
+        ));
+        assert!(!is_compaction_conflict(
+            "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+        ));
+        assert!(!is_compaction_conflict("session file not found"));
+    }
+
+    #[test]
+    fn a_prompt_sent_during_compaction_waits_for_it_to_end() {
+        let (mut state, _updates) = worker_for_test();
+        state.defer_prompt(PiSessionCommand::Send {
+            client_id: None,
+            content: "follow up".into(),
+            images: Vec::new(),
+        });
+        let now = Instant::now();
+        assert!(
+            !state.deferred_prompt_ready(now),
+            "compaction still holds the prompt"
+        );
+        state.compacting = false;
+        assert!(state.deferred_prompt_ready(now));
+    }
+
+    #[test]
+    fn a_held_prompt_is_retried_when_compaction_end_never_arrives() {
+        let (mut state, _updates) = worker_for_test();
+        state.defer_prompt(PiSessionCommand::Send {
+            client_id: None,
+            content: "follow up".into(),
+            images: Vec::new(),
+        });
+        assert!(state.deferred_prompt_ready(Instant::now() + DEFERRED_PROMPT_RETRY));
+        assert_eq!(state.deferred_prompts.len(), 1, "the prompt is kept, not dropped");
     }
 
     fn subagent_test_context(directory: &std::path::Path) -> BridgeContext {
