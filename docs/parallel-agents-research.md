@@ -319,3 +319,50 @@ struct FileTouches {
 3. **默认开关**：`coordination` 默认开启还是跟随 `[agents]` 配置？只对 swarm 子会话生效，还是所有用户面板会话都生效？
 4. **提示注入位置**：动态 system section（缓存友好、模型每回合可见）还是只在工具结果/通知里出现？我建议两者都要：静态规则进 `promptGuidelines`，动态 peers 清单进 system section，冲突事件走 steer 通知。
 5. **worktree 自动化的优先级**：阶段 3 的「worker 自动开 worktree」是否属于本轮范围，还是先只做共享目录下的提示层？
+
+---
+
+## 5. 外部产品调研（2027-01-02，实际抓取官方文档）
+
+调研问题：多个 agent/会话改同一个项目时，市面上靠什么避免互相覆盖，谁做了写锁/等待。
+
+| 系统 | 并发改同一项目时的核心机制 | 是否做文件级排队/等待 |
+|---|---|---|
+| Claude Code（subagents / agent teams / worktrees / cross-session messaging） | 子代理默认共享工作区；agent teams 明确写「两个 teammate 编辑同一文件会互相覆盖，把工作拆成各自拥有不同文件集」；并行会话用 git worktree（`--worktree`、`EnterWorktree`）；跨会话靠 `SendMessage` 互发消息；共享任务列表带 `dependencies`（未完成前 blocked）与 self-claim | 否。只有任务级 blocked 与消息协调，没有文件锁 |
+| Zed Parallel Agents | 每个 thread 独立上下文；文档原话：两个 thread 可能改同一文件时，把其中一个放进新的 git worktree；worktree 用 `git worktree lock` 防止并发清理 | 否 |
+| GitHub Copilot coding agent（cloud） | 每个 session 在 cloud sandbox 或 GitHub Actions runner 里执行，产出 branch/PR，冲突/失败用 Agent Merge 事后处理 | 否，靠环境隔离 + PR |
+| Devin | cloud session 在自己的 VM 上跑（shell/browser/repo clone）；CLI `--sandbox` 用 OS 级隔离限定可写路径 | 否 |
+| OpenHands | 每个 conversation 在 backend sandbox（本地/Docker/VM/Cloud）里执行，文档无跨会话文件锁 | 否 |
+| jcode（见本文 §1） | 同一 daemon 进程内 `tool/file_lock.rs` 按真实路径用异步互斥锁串行化 `edit/write/apply_patch` 的读-改-写；跨会话只发 FileTouch 双向通知（工具边界软中断、折叠合并、行范围 overlap 标注），不阻断；可选 worktree；`/merge` 是提示词规程 | 半：进程内串行化有，跨会话不排队 |
+| pi | 一个 session 一个 pi 进程；`dist/core/tools/file-mutation-queue.js` 对同文件 mutation 排队，只保护单进程 | 否（进程内） |
+
+来源（2027-01-02 抓取）：
+- https://code.claude.com/docs/en/agents.md 、/agent-teams.md（#avoid-file-conflicts）、/worktrees.md 、/cross-session-messaging.md
+- https://zed.dev/docs/ai/parallel-agents.md
+- https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent
+- https://docs.devin.ai/cli/cloud.md 、/cli/sandbox.md
+- https://docs.openhands.dev/openhands/usage/agent-canvas/overview.md
+
+### 5.1 结论：行业分层，但「文件级等待」确实存在空档
+
+1. **跨会话的文件级锁/FIFO 等待：调研范围内没有一家做**（Claude Code、Zed、Copilot、Devin、OpenHands、jcode 都没有）。主流顺序是：隔离（worktree/容器/VM）> 任务所有权划分（各改各的文件集）> 任务依赖 blocked > 写前/事后通知。
+2. **但「写动作本身必须串行」是共识**：jcode 的 `file_lock.rs` 与 pi 的 `file-mutation-queue.js` 都在工具执行期间对同一路径互斥，只是范围仅限本进程。
+3. **为什么没人做跨会话排队**：按「整个回合」持锁会跨分钟，等待/死锁成本高，且拦不住 bash/脚本写入。但如果租约只覆盖 `write/edit` 这一次工具执行（毫秒到秒级），等待成本很低、一次工具调用只取一把锁（无死锁环）、TTL 可兜底崩溃——这是把「用户的等待语义」落到可接受成本的关键。
+4. **copie 的现状正好缺这一层**：写发生在 pi 子进程，`coordination.rs` 的 Bridge 表拿不到锁区间；而 pi 的 `tool_call` hook 是 `await` 的（`assets/copie-subagents.js:624` 已经在 await `control("file_check")`），工具会等 hook 返回——因此 Bridge 可以在 hook 里做「短租约 + FIFO 等待」，这是唯一能实现真正阻塞的位置，且不需要收回任何子代理权限。
+5. **单靠租约不够**：`bash`/脚本/格式化器写入不经过 edit/write 工具，租约管不到；大改并行仍然推荐 worktree（copie 已有 `jcode_sdk::worktrees` + `sidebar_worktrees.rs`）。租约与 worktree 互补，不是替代。
+
+### 5.2 建议的方案（在阶段 1 之上加阶段 2A：短租约）
+
+组合而不是二选一：
+
+1. **保留现有感知层**：`copie_parallel` 段 + `file_check`/`file_touch` 通知（已实现，advisory）。
+2. **新增短租约（用户要求的「先到先改、后到等待」）**：
+   - `coordination.rs` 加 `FileLeases`：`path_key -> { holder, lease_id, ticket, since }` + FIFO 票号队列；`acquire(session, path, wait_ms) -> Granted | Wait{holder, position} | Timeout`，`release(lease_id)`，`release_all(session)`（worker 结束/`SessionEnd`/崩溃兜底 TTL 如 30s）。
+   - `subagents.rs` 的 `handle_rpc` 加 `file_lease` / `file_release`，`caller_session_id` 一律用 token 绑定值（不信任 params）；路径沿用 `normalize_touch_path` 规范到项目根内。
+   - 扩展 `assets/copie-subagents.js`：`tool_call` 对 `write/edit` 先 `await control("file_lease", {path, wait_ms: 15000})`，拿到租约再放行工具；`tool_result`/`tool_execution_end` 里 `control("file_release", {lease_id})`。注意 pi 的 `tool_call` 被 block/abort 时不触发 `tool_result`，释放要挂在 `tool_execution_end`/finally 上。
+   - 等待期间不静默：`Wait` 时给等待方和持有方各发一条短通知（「正在等待 X 改完 foo.rs」/「Y 在排队等 foo.rs」），让持有方尽快收尾；超时后 fail-open 并给出提示（或按配置 block），避免死锁。
+   - **租约只覆盖工具执行期间**，不跨回合；同一时刻一个工具调用只取一个路径的租约 → 无死锁环。
+   - `bash`/脚本不参与租约，保持通知层兜底。
+3. **并行大改走 worktree**：复用 `sidebar_worktrees`，先给 swarm worker 可选 `worktree`；不同 worktree 是不同项目键，天然不冲突。
+4. **任务级所有权**：copie 已有 `SwarmTask.owner` + `dependencies`（`subagents.rs:379`），把「改哪些文件」记进任务，比文件锁更早避免冲突。
+5. **验证**：`coordination` 单测（FIFO 顺序、超时 fail-open、TTL 回收、release_all、token 绑定 caller、路径规范化）；harness 集成测试：两会话同时 lease 同一文件 → 第二个等待、第一个释放后获授；pi 扩展集成测试确认 `tool_execution_end` 必释放。
