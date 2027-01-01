@@ -2868,12 +2868,36 @@ fn prompt_dynamic_rpc(
         sections.insert("copie_parallel".into(), json!(parallel));
     }
     if caller.role == "personal" {
+        let active_projects: Vec<projects::ProjectRecord> = ctx
+            .projects
+            .list()
+            .into_iter()
+            .filter(|project| !project.archived)
+            .collect();
+        let total_active = active_projects.len();
         let mut lines = Vec::new();
-        for project in ctx.projects.list().into_iter().take(8) {
-            let summary: String = project.last_summary.chars().take(120).collect();
+        for project in active_projects.into_iter().take(8) {
+            let goal: String = project.goal.trim().chars().take(80).collect();
+            let summary: String = project.last_summary.trim().chars().take(120).collect();
+            let mut parts = vec![format!(
+                "- {} ({}) [{}]",
+                project.name, project.project_id, project.status
+            )];
+            if !goal.is_empty() {
+                parts.push(format!("目标：{goal}"));
+            }
+            if !summary.is_empty() {
+                parts.push(format!("最近：{summary}"));
+            }
+            if !project.root.trim().is_empty() {
+                parts.push(format!("路径：{}", project.root));
+            }
+            lines.push(parts.join("；"));
+        }
+        if total_active > 8 {
             lines.push(format!(
-                "- {} ({}) [{}] {} — {}",
-                project.name, project.project_id, project.status, project.root, summary
+                "- …另有 {} 个活跃项目，可用 project_status 查看",
+                total_active - 8
             ));
         }
         if !lines.is_empty() {
@@ -5133,6 +5157,7 @@ mod tests {
         let listed = handle_rpc(&ctx, "personal-1", "project_list", &json!({})).unwrap();
         assert_eq!(listed["projects"][0]["project_id"], "proj-1");
         assert_eq!(listed["projects"][0]["origin"], "agent");
+        assert_eq!(listed["projects"][0]["goal"], "refactor");
 
         // `summary` never lists workers; `full` does, with bounded output.
         ctx.subagents.put(SubagentRecord {
@@ -5676,6 +5701,8 @@ mod tests {
         let dynamic = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
         let projects = dynamic["sections"]["copie_projects"].as_str().unwrap();
         assert!(projects.contains("proj-1") && projects.contains("proj-2"));
+        assert!(projects.contains("目标：refactor"), "{projects}");
+        assert!(projects.contains("路径："), "{projects}");
         ctx.subagents.put(record("w1", "lead-1", "running"));
         let worker = handle_rpc(&ctx, "w1", "prompt_dynamic", &json!({})).unwrap();
         assert!(worker["sections"].as_object().unwrap().is_empty());

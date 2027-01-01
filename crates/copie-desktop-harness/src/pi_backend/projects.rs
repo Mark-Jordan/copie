@@ -220,6 +220,7 @@ impl ProjectRecord {
         serde_json::json!({
             "project_id": self.project_id,
             "name": self.name,
+            "goal": self.goal,
             "root": self.root,
             "origin": self.origin,
             "status": self.status,

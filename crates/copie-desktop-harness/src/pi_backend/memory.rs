@@ -813,6 +813,15 @@ impl MemoryStore {
             .confirmed_by
             .as_deref()
             .is_some_and(|value| value.eq_ignore_ascii_case("user") || value.contains("用户"));
+        let initial_confidence = if confirmed_user {
+            Some(0.9)
+        } else {
+            match caller.role {
+                AgentRole::Personal => Some(0.7),
+                AgentRole::Project => Some(0.6),
+                AgentRole::Worker => None,
+            }
+        };
         let global_scope = matches!(scope, MemoryScope::Global);
         let (relative_file, base_file, pinned) = if topic == "daily" {
             let file = format!("daily/{}.md", today_string());
@@ -924,6 +933,11 @@ impl MemoryStore {
                 if request.visibility.is_some() {
                     meta.visibility = request.visibility.clone();
                 }
+                if confirmed_user {
+                    meta.confidence = Some(meta.confidence.unwrap_or(0.5).max(0.9));
+                } else if meta.confidence.is_none() {
+                    meta.confidence = initial_confidence;
+                }
                 write_sections(&file_path, &sections)?;
             } else {
                 let new_id = new_entry_id(&scope_key, &text, now);
@@ -948,7 +962,7 @@ impl MemoryStore {
                         .or_else(|| Some(caller.session_id.clone())),
                     source_project: request.source_project.clone(),
                     status: "active".to_string(),
-                    confidence: old_meta.confidence,
+                    confidence: old_meta.confidence.or(initial_confidence),
                     expires_at_ms: request.expires_at_ms,
                     created_at_ms: now,
                     updated_at_ms: now,
@@ -1039,7 +1053,7 @@ impl MemoryStore {
                 .or_else(|| Some(caller.session_id.clone())),
             source_project: request.source_project.clone(),
             status: "active".to_string(),
-            confidence: None,
+            confidence: initial_confidence,
             expires_at_ms: request.expires_at_ms,
             created_at_ms: now,
             updated_at_ms: now,
@@ -7374,6 +7388,79 @@ mod tests {
         assert!(recall_rate >= 0.95, "recall rate too low: {recall_rate}");
         assert!(max_tokens <= MEMORY_RECALL_BUDGET_TOKENS);
         assert!(avg_tokens <= 180.0, "avg recall tokens too high: {avg_tokens}");
+    }
+
+    #[test]
+    fn save_assigns_source_aware_initial_confidence() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project = MemoryCaller::project("lead-1", "proj-a");
+
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "个人默认偏好".into(),
+                    topic: Some("user".into()),
+                    title: Some("默认偏好".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let user_file = fs::read_to_string(store.root().join("USER.md")).unwrap();
+        assert!(user_file.contains("\"confidence\":0.7"), "{user_file}");
+
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "用户确认的规则".into(),
+                    topic: Some("rules".into()),
+                    title: Some("确认规则".into()),
+                    confirmed_by: Some("user".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let rules_file = fs::read_to_string(store.root().join("RULES.md")).unwrap();
+        assert!(rules_file.contains("\"confidence\":0.9"), "{rules_file}");
+
+        let project_saved = store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "项目决策：保留旧 token 字段".into(),
+                    key: Some("interfaces".into()),
+                    topic: Some("interfaces".into()),
+                    title: Some("接口约定".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let project_file = fs::read_to_string(
+            store.project_dir("proj-a").join("topics").join("interfaces.md"),
+        )
+        .unwrap();
+        assert!(project_file.contains("\"confidence\":0.6"), "{project_file}");
+        // Superseding keeps the source confidence on the new active entry.
+        let replacement = store
+            .save(
+                &project,
+                SaveRequest {
+                    key: Some("interfaces".into()),
+                    text: "项目决策：新接口保留旧 token 兼容层".into(),
+                    topic: Some("interfaces".into()),
+                    title: Some("接口约定".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(project_saved.id, replacement.id);
+        let project_file = fs::read_to_string(
+            store.project_dir("proj-a").join("topics").join("interfaces.md"),
+        )
+        .unwrap();
+        assert!(project_file.matches("\"confidence\":0.6").count() >= 2, "{project_file}");
     }
 
 }
