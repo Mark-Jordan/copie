@@ -2286,12 +2286,47 @@ impl MemoryStore {
     /// injected in the stable core section. Returns an empty string when nothing
     /// is relevant; never calls an LLM and never consumes memory tool budget.
     pub fn auto_recall(&self, caller: &MemoryCaller, prompt: &str) -> Result<String, MemoryError> {
-        if caller.role == AgentRole::Worker {
+        let hits = self.auto_recall_hits(caller, prompt)?;
+        if hits.is_empty() {
             return Ok(String::new());
+        }
+        let mut output = String::from("## 自动召回（按当前请求检索，仅作上下文；按需 memory_read 展开）");
+        let mut tokens = estimate_tokens_line(&output);
+        let mut added = 0usize;
+        for entry in hits {
+            let summary = truncate_chars(&entry.summary, 160);
+            let line = format!(
+                "- [{}] {}（{}:{}）：{}",
+                entry.scope, entry.heading, entry.file, entry.line, summary
+            );
+            let cost = estimate_tokens_line(&line);
+            if tokens + cost > MEMORY_RECALL_BUDGET_TOKENS {
+                break;
+            }
+            output.push('\n');
+            output.push_str(&line);
+            tokens += cost;
+            added += 1;
+        }
+        if added == 0 {
+            return Ok(String::new());
+        }
+        Ok(truncate_to_tokens(&output, MEMORY_RECALL_BUDGET_TOKENS).0)
+    }
+
+    /// Structured auto-recall candidates (before budget rendering), used by
+    /// the evaluator to assert rank, scope isolation and exclusion invariants.
+    fn auto_recall_hits(
+        &self,
+        caller: &MemoryCaller,
+        prompt: &str,
+    ) -> Result<Vec<IndexEntry>, MemoryError> {
+        if caller.role == AgentRole::Worker {
+            return Ok(Vec::new());
         }
         let terms = recall_terms(prompt);
         if terms.is_empty() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         let now = now_ms();
         let scopes: Vec<MemoryScope> = match caller.role {
@@ -2305,7 +2340,7 @@ impl MemoryStore {
                 }
                 scopes
             }
-            AgentRole::Worker => return Ok(String::new()),
+            AgentRole::Worker => return Ok(Vec::new()),
         };
         let mut candidates: Vec<(f64, IndexEntry)> = Vec::new();
         for scope in scopes {
@@ -2340,14 +2375,21 @@ impl MemoryStore {
                 {
                     continue;
                 }
-                let Some(score) = score_recall_entry(&entry, &terms, now) else {
+                let Some(mut score) = score_recall_entry(&entry, &terms, now) else {
                     continue;
                 };
+                // A project session should prefer its own project memory over
+                // a similarly-worded global entry.
+                if caller.role == AgentRole::Project
+                    && entry.scope.strip_prefix("project:") == caller.project_id.as_deref()
+                {
+                    score += 0.8;
+                }
                 candidates.push((score, entry));
             }
         }
         if candidates.is_empty() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         candidates.sort_by(|a, b| {
             b.0.partial_cmp(&a.0)
@@ -2356,28 +2398,7 @@ impl MemoryStore {
                 .then_with(|| a.1.id.cmp(&b.1.id))
         });
         candidates.truncate(MEMORY_RECALL_MAX_HITS);
-        let mut output = String::from("## 自动召回（按当前请求检索，仅作上下文；按需 memory_read 展开）");
-        let mut tokens = estimate_tokens_line(&output);
-        let mut added = 0usize;
-        for (_, entry) in candidates {
-            let summary = truncate_chars(&entry.summary, 160);
-            let line = format!(
-                "- [{}] {}（{}:{}）：{}",
-                entry.scope, entry.heading, entry.file, entry.line, summary
-            );
-            let cost = estimate_tokens_line(&line);
-            if tokens + cost > MEMORY_RECALL_BUDGET_TOKENS {
-                break;
-            }
-            output.push('\n');
-            output.push_str(&line);
-            tokens += cost;
-            added += 1;
-        }
-        if added == 0 {
-            return Ok(String::new());
-        }
-        Ok(truncate_to_tokens(&output, MEMORY_RECALL_BUDGET_TOKENS).0)
+        Ok(candidates.into_iter().map(|(_, entry)| entry).collect())
     }
 
     /// Render a memory file for injection: structured entries drop deprecated,
@@ -4234,11 +4255,14 @@ fn score_recall_entry(entry: &IndexEntry, terms: &[String], now: i64) -> Option<
     let mut matched = 0usize;
     let mut strong = false;
     for term in terms {
-        if heading.contains(term) {
+        if text_contains_term(&heading, term) {
             score += 2.0;
             matched += 1;
             strong = true;
-        } else if tags.iter().any(|tag| tag == term || tag.contains(term)) {
+        } else if tags
+            .iter()
+            .any(|tag| tag == term || text_contains_term(tag, term))
+        {
             score += 1.8;
             matched += 1;
             strong = true;
@@ -4246,7 +4270,7 @@ fn score_recall_entry(entry: &IndexEntry, terms: &[String], now: i64) -> Option<
             score += 1.2;
             matched += 1;
             strong = true;
-        } else if summary.contains(term) {
+        } else if text_contains_term(&summary, term) {
             score += 1.0;
             matched += 1;
         }
@@ -4305,6 +4329,24 @@ fn query_terms(query: &str) -> Vec<String> {
     terms
 }
 
+/// ASCII terms must match whole word-ish tokens so `api` does not match
+/// `capital`, `auth` does not match `author`, and `test` does not match
+/// `contest`. CJK terms keep substring matching because they are bigrams.
+fn text_contains_term(text: &str, term: &str) -> bool {
+    if term.is_empty() {
+        return false;
+    }
+    if !term.is_ascii() {
+        return text.contains(term);
+    }
+    text.match_indices(term).any(|(index, _)| {
+        let before = text[..index].chars().next_back();
+        let after = text[index + term.len()..].chars().next();
+        before.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+            && after.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+    })
+}
+
 fn score_entry(entry: &IndexEntry, query: &str, terms: &[String], now: i64) -> Option<f64> {
     let heading = entry.heading.to_lowercase();
     let summary = entry.summary.to_lowercase();
@@ -4314,21 +4356,26 @@ fn score_entry(entry: &IndexEntry, query: &str, terms: &[String], now: i64) -> O
         score += 0.5;
     } else {
         let mut matched = false;
-        if !query.is_empty() && (heading.contains(query) || summary.contains(query)) {
+        if !query.is_empty()
+            && (text_contains_term(&heading, query) || text_contains_term(&summary, query))
+        {
             score += 1.5;
             matched = true;
         }
         for term in terms {
             let mut term_hit = false;
-            if heading.contains(term) {
+            if text_contains_term(&heading, term) {
                 score += 2.0;
                 term_hit = true;
             }
-            if summary.contains(term) {
+            if text_contains_term(&summary, term) {
                 score += 1.0;
                 term_hit = true;
             }
-            if tags.iter().any(|tag| tag == term || tag.contains(term)) {
+            if tags
+                .iter()
+                .any(|tag| tag == term || text_contains_term(tag, term))
+            {
                 score += 1.0;
                 term_hit = true;
             }
@@ -7255,27 +7302,86 @@ mod tests {
     }
 
     #[test]
+    fn ascii_terms_match_on_token_boundaries() {
+        assert!(text_contains_term("使用 api 接口", "api"));
+        assert!(text_contains_term("api-v2 endpoint", "api"));
+        assert!(!text_contains_term("capital allocation", "api"));
+        assert!(!text_contains_term("author guidelines", "auth"));
+        assert!(!text_contains_term("contest results", "test"));
+        assert!(text_contains_term("smoke 测试", "测试"));
+    }
+
+    #[test]
+    fn auto_recall_caps_hits_and_stops_before_the_token_budget() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-budget");
+        for index in 0..3 {
+            store
+                .save(
+                    &personal,
+                    SaveRequest {
+                        text: format!("长文本测试{index}{}", "内容".repeat(190)),
+                        topic: Some(format!("long{index}")),
+                        title: Some(format!("长文本测试{index}{}", "长".repeat(68))),
+                        tags: vec!["long".into()],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let prompt = "长文本测试";
+        let hits = store.auto_recall_hits(&personal, prompt).unwrap();
+        assert_eq!(hits.len(), MEMORY_RECALL_MAX_HITS);
+        let rendered = store.auto_recall(&personal, prompt).unwrap();
+        let tokens = estimate_tokens_line(&rendered);
+        assert!(tokens <= MEMORY_RECALL_BUDGET_TOKENS, "tokens {tokens}");
+        assert!(rendered.contains(&hits[0].heading), "{rendered}");
+        assert!(
+            rendered.lines().count() < hits.len() + 1,
+            "budget must drop lines that do not fit: {rendered}"
+        );
+    }
+
+    #[test]
     fn copie_recall_eval_fixture_meets_quality_budget_and_isolation() {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../assets/memory_recall_eval.json"
         ))
         .expect("valid recall eval fixture");
+        assert_eq!(fixture["version"], 2, "fixture schema version");
+        let entries = fixture["entries"].as_array().expect("entries");
+        let queries = fixture["queries"].as_array().expect("queries");
+        assert!(entries.len() >= 30, "fixture should have enough entries");
+        assert!(queries.len() >= 25, "fixture should have enough queries");
+
         let (_dir, store) = store();
         let personal = MemoryCaller::personal("personal-eval");
-        let project_caller = |project_id: &str| {
-            MemoryCaller::project(&format!("lead-{project_id}"), project_id)
+        let caller_for = |name: &str| -> MemoryCaller {
+            if name == "personal" {
+                personal.clone()
+            } else if name == "worker" {
+                MemoryCaller::worker("worker-eval")
+            } else if let Some(project_id) = name.strip_prefix("project:") {
+                MemoryCaller::project(&format!("lead-{project_id}"), project_id)
+            } else {
+                panic!("unsupported fixture caller: {name}");
+            }
         };
         let caller_for_scope = |scope: &str| -> MemoryCaller {
             if scope == "global" {
                 personal.clone()
             } else if let Some(project_id) = scope.strip_prefix("project:") {
-                project_caller(project_id)
+                MemoryCaller::project(&format!("lead-{project_id}"), project_id)
             } else {
                 panic!("unsupported fixture scope: {scope}");
             }
         };
-        for entry in fixture["entries"].as_array().expect("entries") {
-            let scope = entry["scope"].as_str().expect("scope");
+
+        let mut ref_to_id: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for entry in entries {
+            let ref_name = entry["ref"].as_str().expect("entry ref").to_string();
+            let scope = entry["scope"].as_str().expect("entry scope");
             let caller = caller_for_scope(scope);
             let tags: Vec<String> = entry["tags"]
                 .as_array()
@@ -7292,6 +7398,7 @@ mod tests {
                     SaveRequest {
                         text: entry["text"].as_str().unwrap_or_default().to_string(),
                         scope: Some(scope.to_string()),
+                        key: entry["key"].as_str().map(str::to_string),
                         topic: entry["topic"].as_str().map(str::to_string),
                         title: entry["title"].as_str().map(str::to_string),
                         kind: entry["kind"].as_str().map(str::to_string),
@@ -7301,93 +7408,264 @@ mod tests {
                         ..Default::default()
                     },
                 )
-                .unwrap();
+                .unwrap_or_else(|error| panic!("save fixture entry {ref_name}: {error}"));
             if let Some(signals) = entry["feedback"].as_array() {
                 for signal in signals.iter().filter_map(Value::as_str) {
-                    store.feedback(&caller, &saved.id, signal, None).unwrap();
+                    store
+                        .feedback(&caller, &saved.id, signal, None)
+                        .unwrap_or_else(|error| {
+                            panic!("feedback {signal} for {ref_name}: {error}")
+                        });
+                }
+            }
+            assert!(
+                ref_to_id.insert(ref_name.clone(), saved.id).is_none(),
+                "duplicate fixture ref {ref_name}"
+            );
+        }
+
+        let resolve_ref = |name: &str| -> String {
+            ref_to_id
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| panic!("unknown fixture ref {name}"))
+        };
+
+        let now = now_ms();
+        let mut expected_total = 0usize;
+        let mut expected_found = 0usize;
+        let mut top_total = 0usize;
+        let mut top_found = 0usize;
+        let mut total_hits = 0usize;
+        let mut relevant_hits = 0usize;
+        let mut nonempty_tokens: Vec<usize> = Vec::new();
+        let mut max_tokens = 0usize;
+        let mut empty_queries = 0usize;
+        let mut empty_pass = 0usize;
+        let mut missing: Vec<String> = Vec::new();
+        let mut top_misses: Vec<String> = Vec::new();
+        let mut forbidden_list: Vec<String> = Vec::new();
+        let mut forbidden_hits = 0usize;
+        let mut isolation_violations: Vec<String> = Vec::new();
+        let mut exclusion_violations: Vec<String> = Vec::new();
+        let mut empty_violations: Vec<String> = Vec::new();
+        let mut budget_violations: Vec<String> = Vec::new();
+        let mut render_mismatches: Vec<String> = Vec::new();
+
+        for (index, query) in queries.iter().enumerate() {
+            let qid = query["id"].as_str().unwrap_or("unnamed");
+            let caller_name = query["caller"].as_str().expect("caller");
+            let caller = caller_for(caller_name);
+            let prompt = query["prompt"].as_str().unwrap_or_default();
+            let rendered = store.auto_recall(&caller, prompt).unwrap();
+            let hits = store.auto_recall_hits(&caller, prompt).unwrap();
+            assert!(
+                hits.len() <= MEMORY_RECALL_MAX_HITS,
+                "q{index} {qid} returned {} hits > max {}",
+                hits.len(),
+                MEMORY_RECALL_MAX_HITS
+            );
+            let tokens = if rendered.is_empty() {
+                0
+            } else {
+                estimate_tokens_line(&rendered)
+            };
+            if tokens > 0 {
+                nonempty_tokens.push(tokens);
+            }
+            max_tokens = max_tokens.max(tokens);
+            if tokens > MEMORY_RECALL_BUDGET_TOKENS {
+                budget_violations.push(format!(
+                    "q{index} {qid} tokens {tokens} > {}",
+                    MEMORY_RECALL_BUDGET_TOKENS
+                ));
+            }
+
+            for hit in &hits {
+                total_hits += 1;
+                if !hit.active(now) {
+                    exclusion_violations.push(format!(
+                        "q{index} {qid} returned inactive entry {} ({})",
+                        hit.id, hit.status
+                    ));
+                }
+                if hit.status == "probation"
+                    || hit.confidence.is_some_and(|confidence| confidence < 0.25)
+                {
+                    exclusion_violations.push(format!(
+                        "q{index} {qid} returned probation/low-confidence entry {}",
+                        hit.id
+                    ));
+                }
+                if matches!(hit.file.as_str(), "USER.md" | "RULES.md" | "MEMORY.md")
+                    || hit.file == "active-work.md"
+                    || hit.file.ends_with("/active-work.md")
+                {
+                    exclusion_violations.push(format!(
+                        "q{index} {qid} returned core file entry {} ({})",
+                        hit.id, hit.file
+                    ));
+                }
+                let allowed_scope = match caller.role {
+                    AgentRole::Personal => {
+                        hit.scope == "global" || hit.scope.starts_with("project:")
+                    }
+                    AgentRole::Project => {
+                        hit.scope == "global"
+                            || hit.scope
+                                == format!(
+                                    "project:{}",
+                                    caller.project_id.clone().unwrap_or_default()
+                                )
+                    }
+                    AgentRole::Worker => false,
+                };
+                if !allowed_scope {
+                    isolation_violations.push(format!(
+                        "q{index} {qid} caller {caller_name} received scope {} ({})",
+                        hit.scope, hit.heading
+                    ));
+                }
+                if !rendered.contains(&hit.heading) {
+                    render_mismatches.push(format!(
+                        "q{index} {qid} hit {} heading `{}` missing from rendered recall",
+                        hit.id, hit.heading
+                    ));
+                }
+            }
+
+            let expect_ids: Vec<String> = query["expect"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|value| resolve_ref(value.as_str().unwrap_or_default()))
+                .collect();
+            for expected_id in &expect_ids {
+                expected_total += 1;
+                if hits.iter().any(|hit| hit.id == expected_id.as_str()) {
+                    expected_found += 1;
+                } else {
+                    missing.push(format!(
+                        "q{index} {qid} missing expected {} in [{}]",
+                        expected_id,
+                        hits.iter()
+                            .map(|hit| hit.heading.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            relevant_hits += hits
+                .iter()
+                .filter(|hit| expect_ids.contains(&hit.id))
+                .count();
+
+            if let Some(top_ref) = query["top"].as_str() {
+                top_total += 1;
+                let top_id = resolve_ref(top_ref);
+                if hits.first().is_some_and(|hit| hit.id == top_id) {
+                    top_found += 1;
+                } else {
+                    top_misses.push(format!(
+                        "q{index} {qid} top expected {top_ref} got {:?}",
+                        hits.first().map(|hit| hit.heading.clone())
+                    ));
+                }
+            }
+
+            for forbid_ref in query["forbid"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let forbidden_id = resolve_ref(forbid_ref);
+                if hits.iter().any(|hit| hit.id == forbidden_id) {
+                    forbidden_hits += 1;
+                    forbidden_list.push(format!(
+                        "q{index} {qid} injected forbidden {forbid_ref}"
+                    ));
+                }
+            }
+
+            if query["expect_empty"].as_bool().unwrap_or(false) {
+                empty_queries += 1;
+                if hits.is_empty() && rendered.is_empty() {
+                    empty_pass += 1;
+                } else {
+                    empty_violations.push(format!(
+                        "q{index} {qid} expected empty, got hits={} rendered={rendered:?}",
+                        hits.len()
+                    ));
                 }
             }
         }
 
-        let mut total_expect = 0usize;
-        let mut found_expect = 0usize;
-        let mut false_injections = 0usize;
-        let mut total_tokens = 0usize;
-        let mut max_tokens = 0usize;
-        let mut failures: Vec<String> = Vec::new();
-        let queries = fixture["queries"].as_array().expect("queries");
-        for (index, query) in queries.iter().enumerate() {
-            let caller_name = query["caller"].as_str().expect("caller");
-            let caller = if caller_name == "personal" {
-                personal.clone()
-            } else if let Some(project_id) = caller_name.strip_prefix("project:") {
-                project_caller(project_id)
-            } else {
-                panic!("unsupported fixture caller: {caller_name}");
-            };
-            let prompt = query["prompt"].as_str().unwrap_or_default();
-            let recall = store.auto_recall(&caller, prompt).unwrap();
-            let tokens = if recall.is_empty() {
-                0
-            } else {
-                estimate_tokens_line(&recall)
-            };
-            total_tokens += tokens;
-            max_tokens = max_tokens.max(tokens);
-            if tokens > MEMORY_RECALL_BUDGET_TOKENS {
-                failures.push(format!(
-                    "q{index} exceeded token budget: {tokens} > {MEMORY_RECALL_BUDGET_TOKENS}"
-                ));
-            }
-            if query["expect_empty"].as_bool().unwrap_or(false) && !recall.is_empty() {
-                failures.push(format!("q{index} expected empty recall, got: {recall}"));
-            }
-            for expected in query["expect"].as_array().into_iter().flatten() {
-                let expected = expected.as_str().unwrap_or_default();
-                total_expect += 1;
-                if recall.contains(expected) {
-                    found_expect += 1;
-                } else {
-                    failures.push(format!(
-                        "q{index} missing expected `{expected}` in: {recall}"
-                    ));
-                }
-            }
-            for forbidden in query["forbid"].as_array().into_iter().flatten() {
-                let forbidden = forbidden.as_str().unwrap_or_default();
-                if recall.contains(forbidden) {
-                    false_injections += 1;
-                    failures.push(format!(
-                        "q{index} injected forbidden `{forbidden}` in: {recall}"
-                    ));
-                }
-            }
-        }
-        let recall_rate = if total_expect == 0 {
-            1.0
-        } else {
-            found_expect as f64 / total_expect as f64
-        };
-        let avg_tokens = total_tokens as f64 / queries.len().max(1) as f64;
+        let recall_rate = expected_found as f64 / expected_total.max(1) as f64;
+        let top1_rate = top_found as f64 / top_total.max(1) as f64;
+        let avg_tokens = nonempty_tokens.iter().sum::<usize>() as f64
+            / nonempty_tokens.len().max(1) as f64;
+        let labeled_hit_share = relevant_hits as f64 / total_hits.max(1) as f64;
         eprintln!(
-            "Copie recall eval: queries={} recall={:.1}% ({}/{}) false_injections={} avg_tokens={:.1} max_tokens={}",
+            "Copie recall eval v2: entries={} queries={} recall@3={:.1}% ({}/{}) top1={:.1}% ({}/{}) forbidden={} isolation_violations={} empty={}/{} avg_nonempty_tokens={:.1} max_tokens={} avg_hits={:.2} labeled_hit_share={:.1}%",
+            entries.len(),
             queries.len(),
             recall_rate * 100.0,
-            found_expect,
-            total_expect,
-            false_injections,
+            expected_found,
+            expected_total,
+            top1_rate * 100.0,
+            top_found,
+            top_total,
+            forbidden_hits,
+            isolation_violations.len(),
+            empty_pass,
+            empty_queries,
             avg_tokens,
-            max_tokens
+            max_tokens,
+            total_hits as f64 / queries.len().max(1) as f64,
+            labeled_hit_share * 100.0
+        );
+
+        assert!(missing.is_empty(), "recall eval misses:\n{}", missing.join("\n"));
+        assert!(
+            top_misses.is_empty(),
+            "recall eval rank misses:\n{}",
+            top_misses.join("\n")
         );
         assert!(
-            failures.is_empty(),
-            "recall eval failures:\n{}",
-            failures.join("\n")
+            forbidden_list.is_empty(),
+            "forbidden entries injected:\n{}",
+            forbidden_list.join("\n")
         );
-        assert_eq!(false_injections, 0);
-        assert!(recall_rate >= 0.95, "recall rate too low: {recall_rate}");
-        assert!(max_tokens <= MEMORY_RECALL_BUDGET_TOKENS);
+        assert_eq!(forbidden_hits, 0, "forbidden entries injected");
+        assert!(
+            isolation_violations.is_empty(),
+            "scope isolation violations:\n{}",
+            isolation_violations.join("\n")
+        );
+        assert!(
+            exclusion_violations.is_empty(),
+            "exclusion invariant violations:\n{}",
+            exclusion_violations.join("\n")
+        );
+        assert!(
+            empty_violations.is_empty(),
+            "negative query violations:\n{}",
+            empty_violations.join("\n")
+        );
+        assert!(
+            budget_violations.is_empty(),
+            "budget violations:\n{}",
+            budget_violations.join("\n")
+        );
+        assert!(
+            render_mismatches.is_empty(),
+            "render mismatches:\n{}",
+            render_mismatches.join("\n")
+        );
+        assert_eq!(empty_pass, empty_queries, "all negative queries must stay empty");
         assert!(avg_tokens <= 180.0, "avg recall tokens too high: {avg_tokens}");
+        assert!(max_tokens <= MEMORY_RECALL_BUDGET_TOKENS);
     }
 
     #[test]
@@ -7460,7 +7738,17 @@ mod tests {
             store.project_dir("proj-a").join("topics").join("interfaces.md"),
         )
         .unwrap();
-        assert!(project_file.matches("\"confidence\":0.6").count() >= 2, "{project_file}");
+        let sections = parse_sections(&project_file);
+        assert_eq!(sections.len(), 2, "supersede keeps old section as history");
+        let old_meta = sections[0].meta.as_ref().expect("old meta");
+        let new_meta = sections[1].meta.as_ref().expect("new meta");
+        assert_eq!(old_meta.id, project_saved.id);
+        assert_eq!(old_meta.status, "superseded");
+        assert_eq!(old_meta.confidence, Some(0.6));
+        assert_eq!(new_meta.id, replacement.id);
+        assert_eq!(new_meta.status, "active");
+        assert_eq!(new_meta.confidence, Some(0.6));
+        assert_eq!(new_meta.supersedes.as_deref(), Some(project_saved.id.as_str()));
     }
 
 }

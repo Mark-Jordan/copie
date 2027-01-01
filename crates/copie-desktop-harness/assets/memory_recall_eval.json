@@ -1,195 +1,579 @@
 {
-  "version": 1,
-  "description": "Copie offline memory recall evaluation fixture (deterministic, no LLM).",
+  "version": 2,
+  "description": "Copie offline memory recall evaluation fixture (deterministic, no LLM). Entries have stable refs; queries assert structured recall, rank, exclusions and scope isolation.",
   "entries": [
     {
+      "ref": "deploy-smoke",
       "scope": "global",
       "topic": "deployment",
       "title": "部署约定",
       "kind": "decision",
       "text": "发布前必须先跑 smoke 测试，通过后再打 tag",
-      "tags": ["deploy", "release"]
+      "tags": [
+        "deploy",
+        "release"
+      ]
     },
     {
+      "ref": "db-backup",
       "scope": "global",
       "topic": "database",
       "title": "数据库迁移",
       "kind": "decision",
       "text": "数据库迁移前先做备份，并在低峰期执行",
-      "tags": ["db", "backup"]
+      "tags": [
+        "db",
+        "backup"
+      ]
     },
     {
+      "ref": "login-compat",
       "scope": "global",
       "topic": "interfaces",
       "title": "登录接口约定",
       "kind": "decision",
       "text": "登录接口兼容旧 token，新接口使用 /v2/auth",
-      "tags": ["auth", "api"]
+      "tags": [
+        "auth",
+        "api"
+      ]
     },
     {
+      "ref": "style-output",
       "scope": "global",
       "topic": "style",
       "title": "输出偏好",
       "kind": "preference",
       "text": "回答先给结论，再给依据，少用客套话",
-      "tags": ["preference", "style"]
+      "tags": [
+        "preference",
+        "style"
+      ]
     },
     {
+      "ref": "settings-buttons",
       "scope": "global",
       "topic": "frontend",
       "title": "设置页规范",
       "kind": "rule",
       "text": "设置页按钮统一使用胶囊形状",
-      "tags": ["ui", "button"]
+      "tags": [
+        "ui",
+        "button"
+      ]
     },
     {
+      "ref": "user-style-core",
       "scope": "global",
       "topic": "user",
       "title": "回答风格",
       "kind": "preference",
       "text": "回答先给结论，再给依据",
-      "tags": ["preference", "style"],
+      "tags": [
+        "preference",
+        "style"
+      ],
       "confirmed_by": "user"
     },
     {
+      "ref": "legacy-cache",
       "scope": "global",
       "topic": "legacy",
       "title": "旧缓存约定",
       "kind": "note",
       "text": "旧缓存策略已废弃",
-      "tags": ["cache"],
+      "tags": [
+        "cache"
+      ],
       "expires_at_ms": 1
     },
     {
+      "ref": "unverified-deploy",
       "scope": "global",
       "topic": "unverified",
       "title": "待验证经验",
       "kind": "note",
       "text": "待验证：发布前先跑 smoke 测试",
-      "tags": ["deploy"],
-      "feedback": ["wrong", "wrong"]
+      "tags": [
+        "deploy"
+      ],
+      "feedback": [
+        "wrong",
+        "wrong"
+      ]
     },
     {
+      "ref": "refresh-token",
       "scope": "global",
       "topic": "english",
       "title": "Refresh token decision",
       "kind": "decision",
       "text": "Refresh tokens are stored in httpOnly cookies; decided in ADR-12",
-      "tags": ["auth", "api"]
+      "tags": [
+        "auth",
+        "api"
+      ]
     },
     {
+      "ref": "migration-idempotent",
       "scope": "global",
       "topic": "lessons",
       "title": "测试经验",
       "kind": "lesson",
       "text": "迁移脚本必须可重复执行",
-      "tags": ["migration", "db"]
+      "tags": [
+        "migration",
+        "db"
+      ]
     },
     {
+      "ref": "docs-rule",
+      "scope": "global",
+      "topic": "docs",
+      "title": "文档规则",
+      "kind": "rule",
+      "text": "公共接口变更必须同步更新文档",
+      "tags": [
+        "docs",
+        "api"
+      ]
+    },
+    {
+      "ref": "deps-policy",
+      "scope": "global",
+      "topic": "deps",
+      "title": "依赖策略",
+      "kind": "rule",
+      "text": "新依赖必须锁定版本并记录许可证",
+      "tags": [
+        "dependency",
+        "deps"
+      ]
+    },
+    {
+      "ref": "feature-flag",
+      "scope": "global",
+      "topic": "release",
+      "title": "灰度开关",
+      "kind": "decision",
+      "text": "新功能默认走灰度开关",
+      "tags": [
+        "release",
+        "deploy"
+      ]
+    },
+    {
+      "ref": "superseded-deploy",
+      "scope": "global",
+      "topic": "release",
+      "title": "旧发布窗口",
+      "kind": "decision",
+      "text": "发布窗口固定在周四",
+      "tags": [
+        "deploy"
+      ],
+      "key": "release-window"
+    },
+    {
+      "ref": "new-deploy-window",
+      "scope": "global",
+      "topic": "release",
+      "title": "发布窗口",
+      "kind": "decision",
+      "text": "发布窗口改为周二上午",
+      "tags": [
+        "deploy"
+      ],
+      "key": "release-window"
+    },
+    {
+      "ref": "author-guidelines",
+      "scope": "global",
+      "topic": "docs",
+      "title": "Author guidelines",
+      "kind": "note",
+      "text": "Author attribution and contribution rules",
+      "tags": [
+        "docs"
+      ]
+    },
+    {
+      "ref": "contest-results",
+      "scope": "global",
+      "topic": "testing",
+      "title": "Contest results",
+      "kind": "note",
+      "text": "Contest results are archived weekly",
+      "tags": [
+        "archive"
+      ]
+    },
+    {
+      "ref": "capital-plan",
+      "scope": "global",
+      "topic": "finance",
+      "title": "Capital allocation",
+      "kind": "note",
+      "text": "Capital allocation is reviewed quarterly",
+      "tags": [
+        "finance"
+      ]
+    },
+    {
+      "ref": "release-notes",
+      "scope": "global",
+      "topic": "docs",
+      "title": "发布说明模板",
+      "kind": "rule",
+      "text": "发布说明必须列出用户可见变化",
+      "tags": [
+        "docs",
+        "release"
+      ]
+    },
+    {
+      "ref": "security-review",
+      "scope": "global",
+      "topic": "security",
+      "title": "安全评审",
+      "kind": "rule",
+      "text": "涉及登录与权限的改动必须做安全评审",
+      "tags": [
+        "auth",
+        "security"
+      ]
+    },
+    {
+      "ref": "perf-budget",
+      "scope": "global",
+      "topic": "performance",
+      "title": "性能预算",
+      "kind": "decision",
+      "text": "首屏加载时间不得超过 2 秒",
+      "tags": [
+        "performance"
+      ]
+    },
+    {
+      "ref": "oncall",
+      "scope": "global",
+      "topic": "operations",
+      "title": "值班约定",
+      "kind": "rule",
+      "text": "线上故障先止血再定位根因",
+      "tags": [
+        "operations",
+        "deploy"
+      ]
+    },
+    {
+      "ref": "error-handling",
+      "scope": "global",
+      "topic": "lessons",
+      "title": "错误处理",
+      "kind": "lesson",
+      "text": "后台任务失败必须记录可重试原因",
+      "tags": [
+        "error",
+        "reliability"
+      ]
+    },
+    {
+      "ref": "notification",
+      "scope": "global",
+      "topic": "preference",
+      "title": "通知偏好",
+      "kind": "preference",
+      "text": "只在任务完成或阻塞时通知用户",
+      "tags": [
+        "preference",
+        "notification"
+      ]
+    },
+    {
+      "ref": "pa-auth",
       "scope": "project:proj-a",
       "topic": "interfaces",
       "title": "登录接口兼容",
       "kind": "decision",
       "text": "登录接口保留旧 token 字段以兼容移动端",
-      "tags": ["auth", "api"]
+      "tags": [
+        "auth",
+        "api"
+      ]
     },
     {
+      "ref": "pa-eventbus",
       "scope": "project:proj-a",
       "topic": "architecture",
       "title": "事件总线",
       "kind": "decision",
       "text": "项目 A 采用异步事件总线，禁止跨模块直接调用",
-      "tags": ["architecture"]
+      "tags": [
+        "architecture"
+      ]
     },
     {
+      "ref": "pa-progress",
       "scope": "project:proj-a",
       "topic": "progress",
       "title": "项目A进展",
       "kind": "fact",
       "text": "项目 A 当前阻塞：等待用户确认登录方案，下一步补 smoke 测试",
-      "tags": ["progress", "blocker"]
+      "tags": [
+        "progress",
+        "blocker"
+      ]
     },
     {
+      "ref": "pa-deploy",
+      "scope": "project:proj-a",
+      "topic": "deploy",
+      "title": "项目A发布",
+      "kind": "decision",
+      "text": "项目 A 发版前需要跑回归测试",
+      "tags": [
+        "deploy",
+        "test"
+      ]
+    },
+    {
+      "ref": "pa-db",
+      "scope": "project:proj-a",
+      "topic": "database",
+      "title": "项目A数据库",
+      "kind": "decision",
+      "text": "项目 A 使用 PostgreSQL 主从",
+      "tags": [
+        "database",
+        "db"
+      ]
+    },
+    {
+      "ref": "pb-ui",
       "scope": "project:proj-b",
       "topic": "ui",
       "title": "项目B设置页",
       "kind": "rule",
       "text": "项目 B 设置页按钮采用胶囊样式",
-      "tags": ["ui", "button"]
+      "tags": [
+        "ui",
+        "button"
+      ]
     },
     {
+      "ref": "pb-deploy",
       "scope": "project:proj-b",
       "topic": "deploy",
       "title": "项目B发布",
       "kind": "decision",
       "text": "项目 B 发版前需要先跑数据库备份",
-      "tags": ["deploy", "db"]
+      "tags": [
+        "deploy",
+        "db"
+      ]
     },
     {
+      "ref": "pb-auth",
       "scope": "project:proj-b",
       "topic": "auth",
       "title": "项目B认证",
       "kind": "decision",
       "text": "项目 B 认证使用 SSO 单点登录",
-      "tags": ["auth"]
+      "tags": [
+        "auth"
+      ]
+    },
+    {
+      "ref": "pb-progress",
+      "scope": "project:proj-b",
+      "topic": "progress",
+      "title": "项目B进展",
+      "kind": "fact",
+      "text": "项目 B 已完成登录改造，下一步压测",
+      "tags": [
+        "progress"
+      ]
+    },
+    {
+      "ref": "pc-cache",
+      "scope": "project:proj-c",
+      "topic": "cache",
+      "title": "项目C缓存",
+      "kind": "decision",
+      "text": "项目 C 使用 Redis 缓存会话",
+      "tags": [
+        "cache",
+        "redis"
+      ]
+    },
+    {
+      "ref": "pc-progress",
+      "scope": "project:proj-c",
+      "topic": "progress",
+      "title": "项目C进展",
+      "kind": "fact",
+      "text": "项目 C 等待用户确认部署窗口",
+      "tags": [
+        "progress",
+        "blocker"
+      ]
     }
   ],
   "queries": [
     {
+      "id": "exact-deploy",
+      "category": "exact",
       "caller": "personal",
       "prompt": "发版前要检查什么？",
-      "expect": ["部署约定", "smoke"],
-      "forbid": ["数据库迁移", "旧缓存约定", "待验证经验"]
+      "expect": [
+        "deploy-smoke"
+      ],
+      "top": "deploy-smoke",
+      "forbid": [
+        "db-backup",
+        "legacy-cache",
+        "unverified-deploy"
+      ]
     },
     {
+      "id": "exact-db",
+      "category": "exact",
       "caller": "personal",
       "prompt": "数据库迁移要注意什么？",
-      "expect": ["数据库迁移"],
-      "forbid": ["旧缓存约定", "部署约定"]
+      "expect": [
+        "db-backup"
+      ],
+      "top": "db-backup",
+      "forbid": [
+        "legacy-cache",
+        "deploy-smoke"
+      ]
     },
     {
+      "id": "paraphrase-deploy",
+      "category": "paraphrase",
+      "caller": "personal",
+      "prompt": "上线前需要做哪些验证？",
+      "expect": [
+        "deploy-smoke"
+      ],
+      "forbid": [
+        "legacy-cache",
+        "unverified-deploy"
+      ]
+    },
+    {
+      "id": "paraphrase-backup",
+      "category": "paraphrase",
+      "caller": "personal",
+      "prompt": "数据库升级前先做什么？",
+      "expect": [
+        "db-backup"
+      ],
+      "top": "db-backup",
+      "forbid": [
+        "deploy-smoke"
+      ]
+    },
+    {
+      "id": "project-auth",
+      "category": "project",
       "caller": "project:proj-a",
       "prompt": "上次登录接口 token 兼容怎么说的？",
-      "expect": ["登录接口兼容"],
-      "forbid": ["项目B认证", "设置页规范"]
+      "expect": [
+        "pa-auth"
+      ],
+      "top": "pa-auth",
+      "forbid": [
+        "pb-auth",
+        "settings-buttons",
+        "author-guidelines"
+      ]
     },
     {
+      "id": "project-a-progress",
+      "category": "project",
       "caller": "project:proj-a",
       "prompt": "项目 A 现在卡在哪？",
-      "expect": ["项目A进展"],
-      "forbid": ["项目B设置页", "项目B认证"]
+      "expect": [
+        "pa-progress"
+      ],
+      "top": "pa-progress",
+      "forbid": [
+        "pb-progress",
+        "pc-progress"
+      ]
     },
     {
+      "id": "isolation-settings",
+      "category": "isolation",
       "caller": "project:proj-a",
       "prompt": "设置页胶囊按钮",
-      "expect": ["设置页规范"],
-      "forbid": ["项目B设置页"]
+      "expect": [
+        "settings-buttons"
+      ],
+      "top": "settings-buttons",
+      "forbid": [
+        "pb-ui"
+      ]
     },
     {
+      "id": "cross-personal-settings",
+      "category": "cross_project",
       "caller": "personal",
       "prompt": "设置页按钮规范是什么？",
-      "expect": ["设置页规范", "项目B设置页"],
+      "expect": [
+        "settings-buttons",
+        "pb-ui"
+      ],
       "forbid": []
     },
     {
+      "id": "english-refresh",
+      "category": "english",
       "caller": "personal",
       "prompt": "where did we decide to store refresh tokens?",
-      "expect": ["Refresh token decision"],
-      "forbid": ["登录接口约定"]
+      "expect": [
+        "refresh-token"
+      ],
+      "top": "refresh-token",
+      "forbid": [
+        "login-compat",
+        "pa-auth"
+      ]
     },
     {
+      "id": "migration-repeatable",
+      "category": "paraphrase",
       "caller": "personal",
       "prompt": "迁移脚本怎么保证可重复？",
-      "expect": ["测试经验"],
-      "forbid": ["旧缓存约定"]
+      "expect": [
+        "migration-idempotent"
+      ],
+      "top": "migration-idempotent",
+      "forbid": [
+        "legacy-cache"
+      ]
     },
     {
+      "id": "isolation-auth",
+      "category": "isolation",
       "caller": "project:proj-b",
       "prompt": "项目 B 认证方式",
-      "expect": ["项目B认证"],
-      "forbid": ["project:proj-a", "项目A进展"]
+      "expect": [
+        "pb-auth"
+      ],
+      "top": "pb-auth",
+      "forbid": [
+        "pa-auth",
+        "pa-progress",
+        "pc-progress"
+      ]
     },
     {
+      "id": "empty-continue",
+      "category": "negative",
       "caller": "personal",
       "prompt": "继续",
       "expect": [],
@@ -197,27 +581,198 @@
       "forbid": []
     },
     {
+      "id": "empty-weather",
+      "category": "negative",
+      "caller": "personal",
+      "prompt": "今天天气怎么样？",
+      "expect": [],
+      "expect_empty": true,
+      "forbid": []
+    },
+    {
+      "id": "expired-cache",
+      "category": "exclusion",
       "caller": "personal",
       "prompt": "旧缓存约定还有效吗？",
       "expect": [],
-      "forbid": ["旧缓存约定"]
+      "forbid": [
+        "legacy-cache"
+      ]
     },
     {
+      "id": "probation-deploy",
+      "category": "exclusion",
       "caller": "personal",
       "prompt": "待验证经验是什么？",
       "expect": [],
-      "forbid": ["待验证经验"]
+      "forbid": [
+        "unverified-deploy"
+      ]
     },
     {
+      "id": "superseded-window",
+      "category": "exclusion",
+      "caller": "personal",
+      "prompt": "发布窗口改到什么时候了？",
+      "expect": [
+        "new-deploy-window"
+      ],
+      "top": "new-deploy-window",
+      "forbid": [
+        "superseded-deploy"
+      ]
+    },
+    {
+      "id": "core-style-excluded",
+      "category": "exclusion",
       "caller": "personal",
       "prompt": "回答风格",
-      "expect": ["输出偏好"],
-      "forbid": ["回答风格"]
+      "expect": [
+        "style-output"
+      ],
+      "top": "style-output",
+      "forbid": [
+        "user-style-core"
+      ]
     },
     {
+      "id": "auth-author-boundary",
+      "category": "adversarial",
       "caller": "personal",
-      "prompt": "ADR-12 refresh token",
-      "expect": ["Refresh token decision"],
+      "prompt": "认证方式",
+      "expect": [
+        "login-compat"
+      ],
+      "forbid": [
+        "author-guidelines"
+      ]
+    },
+    {
+      "id": "test-contest-boundary",
+      "category": "adversarial",
+      "caller": "personal",
+      "prompt": "test",
+      "expect": [
+        "migration-idempotent"
+      ],
+      "forbid": [
+        "contest-results"
+      ]
+    },
+    {
+      "id": "api-capital-boundary",
+      "category": "adversarial",
+      "caller": "personal",
+      "prompt": "api 规范",
+      "expect": [
+        "docs-rule"
+      ],
+      "forbid": [
+        "capital-plan"
+      ]
+    },
+    {
+      "id": "project-a-db",
+      "category": "project",
+      "caller": "project:proj-a",
+      "prompt": "数据库怎么配的？",
+      "expect": [
+        "pa-db"
+      ],
+      "top": "pa-db",
+      "forbid": [
+        "pb-deploy",
+        "pc-cache"
+      ]
+    },
+    {
+      "id": "project-c-progress",
+      "category": "project",
+      "caller": "project:proj-c",
+      "prompt": "项目 C 进展",
+      "expect": [
+        "pc-progress"
+      ],
+      "top": "pc-progress",
+      "forbid": [
+        "pa-progress",
+        "pb-progress"
+      ]
+    },
+    {
+      "id": "cross-personal-progress",
+      "category": "cross_project",
+      "caller": "personal",
+      "prompt": "各项目进展如何？",
+      "expect": [
+        "pa-progress",
+        "pb-progress",
+        "pc-progress"
+      ],
+      "forbid": []
+    },
+    {
+      "id": "stopword-chinese",
+      "category": "negative",
+      "caller": "personal",
+      "prompt": "这个怎么处理？",
+      "expect": [],
+      "expect_empty": true,
+      "forbid": []
+    },
+    {
+      "id": "english-release",
+      "category": "english",
+      "caller": "personal",
+      "prompt": "release checklist",
+      "expect": [
+        "deploy-smoke"
+      ],
+      "forbid": [
+        "legacy-cache"
+      ]
+    },
+    {
+      "id": "project-b-release",
+      "category": "project",
+      "caller": "project:proj-b",
+      "prompt": "项目 B 发版前要做什么？",
+      "expect": [
+        "pb-deploy"
+      ],
+      "top": "pb-deploy",
+      "forbid": [
+        "pa-deploy"
+      ]
+    },
+    {
+      "id": "notification-preference",
+      "category": "paraphrase",
+      "caller": "personal",
+      "prompt": "什么时候通知我？",
+      "expect": [
+        "notification"
+      ],
+      "top": "notification",
+      "forbid": []
+    },
+    {
+      "id": "security-review",
+      "category": "paraphrase",
+      "caller": "personal",
+      "prompt": "登录改动要做安全评审吗？",
+      "expect": [
+        "security-review"
+      ],
+      "forbid": []
+    },
+    {
+      "id": "worker-empty",
+      "category": "role",
+      "caller": "worker",
+      "prompt": "发布前要跑 smoke 测试吗？",
+      "expect": [],
+      "expect_empty": true,
       "forbid": []
     }
   ]

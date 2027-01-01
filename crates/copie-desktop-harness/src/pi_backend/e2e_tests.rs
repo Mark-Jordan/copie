@@ -2095,6 +2095,9 @@ fn memory_behavior(request: &MockRequest) -> MockReply {
     if role == "tool" && last.contains("topics/deployment.md") {
         return MockReply::Text("E2E_MEMORY_TOPIC_SAVED".into());
     }
+    if role == "user" && last.contains("E2E_MEMORY_NO_RECALL") {
+        return MockReply::Text("E2E_MEMORY_NO_RECALL_DONE".into());
+    }
     if role == "user" && last.contains("E2E_MEMORY_AUTO_RECALL") {
         return MockReply::Text("E2E_MEMORY_AUTO_RECALLED".into());
     }
@@ -2235,6 +2238,28 @@ fn scenario_memory_save_and_recall() -> Result<(), String> {
     }
     if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_AUTO_RECALLED", E2E_TIMEOUT) {
         return Err("auto recall turn did not finish".into());
+    }
+
+    // A non-matching prompt must not inject the deployment topic. This guards
+    // against over-eager recall that would silently burn tokens every turn.
+    send_prompt(&bridge, &session, "E2E_MEMORY_NO_RECALL 今天天气怎么样？");
+    let no_recall = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_MEMORY_NO_RECALL")
+    })
+    .ok_or("negative auto recall request was not recorded")?;
+    if no_recall.all_text().contains("自动召回")
+        || no_recall
+            .all_text()
+            .contains("发布前必须先跑 smoke 测试")
+    {
+        return Err(format!(
+            "non-matching prompt received deployment auto recall: {}",
+            no_recall.all_text()
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_NO_RECALL_DONE", E2E_TIMEOUT) {
+        return Err("negative auto recall turn did not finish".into());
     }
 
     // Deterministic consolidation marks an expired entry without deleting it.

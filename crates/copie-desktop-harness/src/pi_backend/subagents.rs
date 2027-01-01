@@ -2836,6 +2836,16 @@ fn prompt_dynamic_rpc(
     caller_session_id: &str,
     params: &Value,
 ) -> Result<Value, String> {
+    let config = config();
+    prompt_dynamic_with_config(ctx, caller_session_id, params, &config)
+}
+
+fn prompt_dynamic_with_config(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+    config: &AgentsConfig,
+) -> Result<Value, String> {
     // Each new turn gets a fresh memory tool budget.
     ctx.memory_turn
         .lock()
@@ -2850,7 +2860,7 @@ fn prompt_dynamic_rpc(
                 sections.insert("copie_memory".into(), json!(memory));
             }
             let prompt = params.get("prompt").and_then(Value::as_str).unwrap_or("");
-            if config().memory_auto_recall && !prompt.trim().is_empty() {
+            if config.memory_auto_recall && !prompt.trim().is_empty() {
                 if let Ok(recall_caller) = memory_caller.to_memory_caller() {
                     if let Ok(recall) = ctx.memory_store.auto_recall(&recall_caller, prompt) {
                         if !recall.trim().is_empty() {
@@ -6341,6 +6351,69 @@ mod tests {
         let config = config_at(&path);
         assert_eq!(config.compact_strategy, "summary");
         assert!(config.coordination, "coordination defaults on");
+    }
+
+    #[test]
+    fn memory_auto_recall_can_be_disabled_without_losing_core_memory() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "删除文件前先确认",
+                "scope": "global",
+                "topic": "rules",
+                "title": "删除规则",
+                "kind": "rule"
+            }),
+        )
+        .unwrap();
+        handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "发布前必须先跑 smoke 测试",
+                "scope": "global",
+                "topic": "deployment",
+                "title": "部署约定",
+                "kind": "decision"
+            }),
+        )
+        .unwrap();
+        let enabled = prompt_dynamic_with_config(
+            &ctx,
+            "personal-1",
+            &json!({"prompt": "发布前要检查什么？"}),
+            &AgentsConfig::default(),
+        )
+        .unwrap();
+        let enabled_core = enabled["sections"]["copie_memory"].as_str().unwrap_or("");
+        let enabled_recall = enabled["sections"]["copie_memory_recall"]
+            .as_str()
+            .unwrap_or("");
+        assert!(enabled_core.contains("删除文件前先确认"), "{enabled_core}");
+        assert!(!enabled_core.contains("自动召回"), "{enabled_core}");
+        assert!(enabled_recall.contains("部署约定"), "{enabled_recall}");
+
+        let disabled = prompt_dynamic_with_config(
+            &ctx,
+            "personal-1",
+            &json!({"prompt": "发布前要检查什么？"}),
+            &AgentsConfig {
+                memory_auto_recall: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            disabled["sections"].get("copie_memory_recall").is_none(),
+            "disabled auto recall must not emit a dynamic recall section"
+        );
+        let disabled_core = disabled["sections"]["copie_memory"].as_str().unwrap_or("");
+        assert!(disabled_core.contains("删除文件前先确认"), "{disabled_core}");
     }
 
     #[test]
