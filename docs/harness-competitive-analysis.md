@@ -143,7 +143,7 @@
    - 旧于最近 N 轮的工具调用组用确定性摘要（命令+退出码+前几行/后几行）替换；可选 `aux_model`（默认关闭/廉价模型）生成一句话摘要，记录到 `aux_usage` 分类，避免用主模型上下文做压缩；
    - 验收：长任务（≥50 步）session jsonl 长度与 compaction 次数下降；context 估算 token 降幅记录；headless 场景覆盖溢写/回读。
 
-**P0 实施状态**：① Cost Meter v2、② Worker 启动瘦身（任务角色 overlay + skills 白名单过滤 + 渐进披露）、③ `context` 钩子工具输出溢写与旧工具组确定性摘要均已在 copie 实现并通过 `cargo test -p copie-desktop-harness --lib` 与 17 个扩展 headless 场景；未实现的可选项：`usage` 的 per-message 采样保真、旧工具组摘要的廉价辅助模型版本（默认保持零 LLM）。
+**P0 实施状态**：① Cost Meter v2、② Worker 启动瘦身（任务角色 overlay + skills 白名单过滤 + 渐进披露）、③ `context` 钩子工具输出溢写与旧工具组确定性摘要（含落盘指针）均已在 copie 实现并通过 `cargo test -p copie-desktop-harness --lib` 与 17 个扩展 headless 场景；未实现的可选项：`usage` 的 per-message 采样保真、旧工具组摘要的廉价辅助模型版本（默认保持零 LLM）。
 
 ### P1（完成度与连续性）
 

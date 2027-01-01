@@ -326,7 +326,7 @@ pub worker_function: Option<String>,  // dev|verify|review|research|docs|general
 
 共享/协作规则：
 - `mod.rs`/`subagents.rs`/`harness.rs`：**A 是唯一写者**；B 的模块声明（`mod memory; mod prompts;`）与调用点由 A 按 §7 签名接线；B 发现需要改 A 文件时在契约缺口记录，由整合者裁决，不直接改。
-- `copie-subagents.js`：**B 唯一 owner**（含与并行代理方案的 hook 协调；当前该文件无 coordination 钩子）。`context` 钩子负责上下文维护：超过阈值（默认 8000 字符，可用 `copie-context.json` 的 `tool_overflow_chars` 覆盖）的 `toolResult` 原文写入 `<state>/tool-overflow/<session>/<toolCallId>.txt`（可用 `COPIE_TOOL_OVERFLOW_DIR` 覆盖根目录），上下文只保留头 600/尾 400 字符与路径；早于最近 4 个助手回合（`tool_summary_keep_turns` 可覆盖）、长度 >300 字符的旧 `toolResult` 替换为确定性摘要（工具名、命令/路径参数、ok/error、字符行数、首行、退出码），不调用额外模型。
+- `copie-subagents.js`：**B 唯一 owner**（含与并行代理方案的 hook 协调；当前该文件无 coordination 钩子）。`context` 钩子负责上下文维护：超过阈值（默认 8000 字符，可用 `copie-context.json` 的 `tool_overflow_chars` 覆盖）的 `toolResult` 原文写入 `<state>/tool-overflow/<session>/<toolCallId>.txt`（可用 `COPIE_TOOL_OVERFLOW_DIR` 覆盖根目录），上下文只保留头 600/尾 400 字符与路径；早于最近 4 个助手回合（`tool_summary_keep_turns` 可覆盖）、长度 >300 字符的旧 `toolResult` 替换为确定性摘要（工具名、命令/路径参数、ok/error、字符行数、head/tail 行、退出码与 `full output: <路径>`），原文同样落盘可回读，不调用额外模型。
 - `config.rs` / `workspace*.rs`：**C 唯一 owner**；若与其他并行工作流冲突，C 先做文档/配置/独立文件，UI 共享文件等 owner 释放或由整合者串行合并。
 - `docs/personal-agent-design.md`、`docs/personal-agent-memory.md`、`docs/parallel-agents-research.md`、`docs/parallel-agents-review.md`、`docs/personal-agent-contract.md`：已冻结，实施期间不改（缺口记在契约文档的追加小节，由整合者改）。
 - 禁止：三 Agent 同时改同一文件；各自复制数据模型/常量；另造项目根逻辑或 prompt 注入通道。

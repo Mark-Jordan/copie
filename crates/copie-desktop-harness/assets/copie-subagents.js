@@ -655,13 +655,23 @@ function maintainToolContexts(messages, ctx, options) {
     if (isOld && text.length > TOOL_SUMMARY_MIN_CHARS) {
       const brief = toolArgsBrief(call.args);
       const status = message.isError ? "error" : "ok";
-      const firstLine = String(text.split(/\r?\n/).find((line) => line.trim()) || "").trim();
+      const textLines = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const firstLine = textLines[0] || "";
+      const lastLine = textLines.length > 1 ? textLines[textLines.length - 1] : "";
       const parts = [
         `${TOOL_SUMMARY_PREFIX} ${toolName}${brief ? ` (${brief})` : ""} => ${status}`,
         `${text.length} chars, ${lines} lines`,
       ];
-      if (firstLine) parts.push(`first: ${previewToolText(firstLine, 140)}`);
+      if (firstLine) parts.push(`head: ${previewToolText(firstLine, 140)}`);
+      if (lastLine) parts.push(`tail: ${previewToolText(lastLine, 120)}`);
       if (message.details?.exitCode !== undefined) parts.push(`exit: ${message.details.exitCode}`);
+      // Keep the full old output recoverable on disk: the summary only carries
+      // the shape, and the model can read/grep the file when it needs detail.
+      const path = writeToolOverflow(sessionId, callId || `${toolName}-${index}`, text);
+      if (path) parts.push(`full output: ${path}`);
       const replacement = parts.join(" | ");
       changed = true;
       return replaceToolResultText(message, replacement);

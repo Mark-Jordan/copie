@@ -1313,7 +1313,11 @@ async function scenarioContextMaintenance() {
     assert.ok(oldSummary.startsWith("[copie tool summary]"), oldSummary);
     assert.ok(oldSummary.includes("bash") && oldSummary.includes("cargo test --case 1"), oldSummary);
     assert.ok(oldSummary.includes("=> error") && oldSummary.includes("exit: 1"), oldSummary);
-    assert.ok(oldSummary.includes("MEDIUM-FIRST-LINE"), oldSummary);
+    assert.ok(oldSummary.includes("head: MEDIUM-FIRST-LINE"), oldSummary);
+    assert.ok(oldSummary.includes("tail: detail"), oldSummary);
+    const summaryPath = oldSummary.match(/full output: (\S+)/)?.[1];
+    assert.ok(summaryPath && existsSync(summaryPath), `old summary output is saved: ${summaryPath}`);
+    assert.equal(readFileSync(summaryPath, "utf8"), mediumOutput, "old summary keeps the full output retrievable");
     // Recent turn 4 small output is untouched.
     assert.equal(next[10].content[0].text, messages[10].content[0].text, "recent small output unchanged");
     // Recent turn 5 long output is overflowed too, but not summarized.
