@@ -1,18 +1,58 @@
 {
   "version": 1,
-  "common": { "file": "common/base.md", "version": "v4", "budget_tokens": 700 },
+  "common": {
+    "file": "common/base.md",
+    "version": "v4",
+    "budget_tokens": 700
+  },
   "roles": {
-    "personal": { "file": "roles/personal.md", "version": "v13", "budget_tokens": 950 },
-    "project_lead": { "file": "roles/project_lead.md", "version": "v11", "budget_tokens": 750 },
-    "worker_base": { "file": "roles/worker_base.md", "version": "v6", "budget_tokens": 620 }
+    "personal": {
+      "file": "roles/personal.md",
+      "version": "v14",
+      "budget_tokens": 950
+    },
+    "project_lead": {
+      "file": "roles/project_lead.md",
+      "version": "v12",
+      "budget_tokens": 750
+    },
+    "worker_base": {
+      "file": "roles/worker_base.md",
+      "version": "v6",
+      "budget_tokens": 620
+    }
   },
   "worker_functions": {
-    "dev": { "file": "roles/worker_functions/dev.md", "version": "v2", "budget_tokens": 300 },
-    "verify": { "file": "roles/worker_functions/verify.md", "version": "v3", "budget_tokens": 400 },
-    "review": { "file": "roles/worker_functions/review.md", "version": "v3", "budget_tokens": 400 },
-    "research": { "file": "roles/worker_functions/research.md", "version": "v3", "budget_tokens": 300 },
-    "docs": { "file": "roles/worker_functions/docs.md", "version": "v2", "budget_tokens": 300 },
-    "general": { "file": "roles/worker_functions/general.md", "version": "v2", "budget_tokens": 300 }
+    "dev": {
+      "file": "roles/worker_functions/dev.md",
+      "version": "v2",
+      "budget_tokens": 300
+    },
+    "verify": {
+      "file": "roles/worker_functions/verify.md",
+      "version": "v3",
+      "budget_tokens": 400
+    },
+    "review": {
+      "file": "roles/worker_functions/review.md",
+      "version": "v3",
+      "budget_tokens": 400
+    },
+    "research": {
+      "file": "roles/worker_functions/research.md",
+      "version": "v3",
+      "budget_tokens": 300
+    },
+    "docs": {
+      "file": "roles/worker_functions/docs.md",
+      "version": "v2",
+      "budget_tokens": 300
+    },
+    "general": {
+      "file": "roles/worker_functions/general.md",
+      "version": "v2",
+      "budget_tokens": 300
+    }
   },
   "tasks": {
     "project_dispatch": {
@@ -20,22 +60,68 @@
       "version": "v1",
       "budget_tokens": 1000,
       "target_tokens": 600,
-      "required": ["task_id", "goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
+      "required": [
+        "task_id",
+        "goal",
+        "scope_in",
+        "scope_out",
+        "acceptance_criteria",
+        "refs"
+      ],
       "vars": [
-        "task_id", "user_quote", "goal", "user_scenario", "expected_outcome", "scope_in", "scope_out",
-        "assumptions", "acceptance_criteria", "dod", "risks", "involved_projects", "allowed_roots",
-        "ops", "expiry_mode", "priority", "budget", "constraints", "refs", "output_contract"
+        "task_id",
+        "user_quote",
+        "goal",
+        "user_scenario",
+        "expected_outcome",
+        "scope_in",
+        "scope_out",
+        "assumptions",
+        "acceptance_criteria",
+        "dod",
+        "risks",
+        "involved_projects",
+        "allowed_roots",
+        "ops",
+        "expiry_mode",
+        "priority",
+        "budget",
+        "constraints",
+        "refs",
+        "output_contract"
       ]
     },
     "worker_brief": {
       "file": "tasks/worker_brief.md",
-      "version": "v1",
+      "version": "v2",
       "budget_tokens": 800,
       "target_tokens": 400,
-      "required": ["task_id", "worker_function", "goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
+      "required": [
+        "task_id",
+        "worker_function",
+        "goal",
+        "scope_in",
+        "scope_out",
+        "acceptance_criteria",
+        "refs"
+      ],
       "vars": [
-        "task_id", "worker_function", "goal", "scope_in", "scope_out", "assumptions",
-        "acceptance_criteria", "dod", "constraints", "allowed_paths", "ops", "budget", "refs", "output_contract"
+        "task_id",
+        "worker_function",
+        "goal",
+        "scope_in",
+        "scope_out",
+        "assumptions",
+        "acceptance_criteria",
+        "dod",
+        "constraints",
+        "allowed_paths",
+        "ops",
+        "budget",
+        "refs",
+        "output_contract",
+        "risk_level",
+        "test_commands"
       ]
     },
     "reviewer_brief": {
@@ -43,10 +129,24 @@
       "version": "v1",
       "budget_tokens": 600,
       "target_tokens": 400,
-      "required": ["task_id", "worker_function", "acceptance_criteria", "diff_refs"],
+      "required": [
+        "task_id",
+        "worker_function",
+        "acceptance_criteria",
+        "diff_refs"
+      ],
       "vars": [
-        "task_id", "worker_function", "project_name", "risk_level", "focus", "skip_style",
-        "acceptance_criteria", "diff_refs", "test_commands", "output_format", "budget"
+        "task_id",
+        "worker_function",
+        "project_name",
+        "risk_level",
+        "focus",
+        "skip_style",
+        "acceptance_criteria",
+        "diff_refs",
+        "test_commands",
+        "output_format",
+        "budget"
       ]
     }
   },

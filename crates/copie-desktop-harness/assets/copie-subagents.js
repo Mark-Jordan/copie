@@ -1225,6 +1225,33 @@ export default function copieSubagents(pi) {
   }
 
   const idList = { type: "array", items: { type: "string" } };
+  const taskBriefProperties = {
+    task_id: { type: "string", description: "Optional task id; the Bridge generates one when omitted." },
+    goal: { type: "string", description: "One-sentence concrete outcome." },
+    scope_in: idList,
+    scope_out: idList,
+    assumptions: { type: "array", items: {} },
+    acceptance_criteria: idList,
+    dod: { type: "string" },
+    constraints: idList,
+    allowed_paths: idList,
+    ops: idList,
+    budget: { type: "string" },
+    refs: idList,
+    diff_refs: { type: "array", items: { type: "string" } },
+    test_commands: idList,
+    risk_level: { type: "string", enum: ["low", "medium", "high"] },
+    focus: { type: "string" },
+    skip_style: { type: "boolean" },
+    output_format: { type: "string" },
+  };
+  const taskBriefSchema = {
+    type: "object",
+    description:
+      "Structured TaskBrief rendered into the worker's task segment (goal/scope_in/scope_out/acceptance_criteria/refs required; include test_commands and risk_level when known). task_id/worker_function are filled from the dispatch when omitted.",
+    properties: taskBriefProperties,
+    additionalProperties: false,
+  };
   const rpcTools = [
     {
       name: "project_list",
@@ -1318,7 +1345,7 @@ export default function copieSubagents(pi) {
       promptSnippet: "Start a direct worker for one scoped medium task",
       promptGuidelines: [
         "Use task_dispatch for scoped, unambiguous work (fix, small feature, verification, docs) that does not need a project lead's planning or independent acceptance; use project_dispatch for project-level work with multiple parts, design tradeoffs or high risk.",
-        "Always pass cwd (the target project folder) or project_id, plus goal, scope_in, scope_out, acceptance_criteria and refs; the worker cannot see this conversation.",
+        "Always pass cwd (the target project folder) or project_id, plus goal, scope_in, scope_out, acceptance_criteria and refs; add test_commands and risk_level when known. The worker cannot see this conversation.",
         "Infer the task from the goal before dispatching: write a short task_prompt (identity + required capabilities + task-specific rules) when the task needs expertise or standards beyond the generic function prompt, and pass a small skills list when a specific procedure matters; keep both concise and non-duplicative.",
         "After the worker reports, check its evidence (test_evidence, test_changes, diff) before telling the user it is done; reply with subagent_send when it asks something.",
       ],
@@ -1347,6 +1374,8 @@ export default function copieSubagents(pi) {
           refs: { type: "array", items: { type: "string" } },
           assumptions: { type: "array", items: {} },
           constraints: { type: "array", items: { type: "string" } },
+          risk_level: { type: "string", enum: ["low", "medium", "high"] },
+          test_commands: idList,
           budget: { type: "string" },
           task_prompt: {
             type: "object",
@@ -1836,6 +1865,7 @@ export default function copieSubagents(pi) {
       "Start a background subagent session to work on a task in parallel; returns immediately with its session id",
     promptGuidelines: [
       "Use subagent to delegate a self-contained task to a child pi session. The child runs in the background and reports back to this session automatically when it finishes.",
+      "Prefer passing a structured task_brief (goal, scope_in, scope_out, acceptance_criteria, refs, test_commands, risk_level) so the worker receives the rendered brief; keep task as a short label. For verify/review include acceptance_criteria and diff_refs.",
       "Analyze the task first and give the worker a concise task_prompt (identity + required capabilities + task-specific rules) and optional skills list when a specific expertise or procedure decides the outcome; omit them for routine work.",
       "Use subagent_send to send new instructions or questions to a running child, subagent_status to check progress, and subagent_abort to stop it.",
       "When you receive a message from a subagent, decide whether to reply with subagent_send or continue your own work.",
@@ -1876,6 +1906,7 @@ export default function copieSubagents(pi) {
           description:
             "Optional skills whitelist for this worker (names or keywords, <=8); only the matching catalog entries are shown, bodies stay on demand.",
         },
+        task_brief: taskBriefSchema,
       },
       required: ["task"],
       additionalProperties: false,
@@ -1897,6 +1928,7 @@ export default function copieSubagents(pi) {
           worker_function: params.worker_function,
           task_prompt: params.task_prompt,
           skills: params.skills,
+          task_brief: params.task_brief,
         },
         signal,
       );
@@ -1966,6 +1998,7 @@ export default function copieSubagents(pi) {
       "Start multiple parallel subagent sessions at once; returns their session ids",
     promptGuidelines: [
       "Use swarm to delegate several independent tasks in parallel. Each task becomes a visible child pi session.",
+      "Prefer a structured task_brief per task (goal, scope_in, scope_out, acceptance_criteria, refs, test_commands, risk_level) when the task needs explicit scope or verification; keep task as a concise label/summary.",
       "After swarm starts, use subagent_status to check progress and subagent_send to steer individual workers. They report back automatically.",
       "Parallel sessions share the working tree: assign non-overlapping files when possible, and treat file-activity notices as a prompt to re-read and coordinate, not a lock.",
     ],
@@ -1988,12 +2021,13 @@ export default function copieSubagents(pi) {
             properties: {
               task: {
                 type: "string",
-                description: "Complete, self-contained task instructions for this worker.",
+                description: "Short task text/label for this worker (the structured task_brief is authoritative when provided).",
               },
               label: {
                 type: "string",
                 description: "Short label shown in the sidebar for this worker.",
               },
+              task_brief: taskBriefSchema,
             },
             required: ["task"],
             additionalProperties: false,
@@ -2023,7 +2057,7 @@ export default function copieSubagents(pi) {
           throw new Error(`swarm task ${index + 1} is missing task text.`);
         }
         const label = value.label ? String(value.label).trim() : undefined;
-        return { task, label: label || undefined };
+        return { task, label: label || undefined, task_brief: value.task_brief };
       });
       const result = await control(
         "swarm",

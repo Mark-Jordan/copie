@@ -188,6 +188,9 @@ struct TaskBrief {
     dod: Option<String>, refs: Vec<String>, constraints: Vec<String>,
     allowed_paths: Option<Vec<String>>, ops: Option<Vec<String>>,
     budget: Option<String>, output_contract: Option<String>,
+    risk_level: Option<String>,     // low|medium|high
+    test_commands: Vec<String>,     // verification commands
+    diff_refs: Vec<String>,         // reviewer/verify diff references
 }
 ```
 
@@ -227,9 +230,9 @@ struct TaskBrief {
 
 ### 2.2 现有 RPC 的扩展参数
 
-- `spawn` / `swarm`：新增 `worker_function?`、`task_brief?`（TaskBrief JSON）、`grant_id?`、`cross_project?`、`cwd?`（阶段 1 默认项目根）。返回增加 `prompt_version`/`prompt_hash`。
+- `spawn` / `swarm`：新增 `worker_function?`、`task_brief?`（TaskBrief JSON，`swarm` 支持顶层默认值及每个 task 的 `task_brief`，禁用时逐任务渲染后再起进程；`task_id`/`worker_function` 缺省由 Bridge 填充）、`grant_id?`、`cross_project?`、`cwd?`（阶段 1 默认项目根）。返回增加 `prompt_version`/`prompt_hash`。
 - `task_dispatch`（Personal 专属，直属 worker，不建 Project Lead）：参数 `{cwd?, project_id?, task?, label?, worker_function?, goal, scope_in, scope_out, acceptance_criteria, refs?, assumptions?, constraints?, budget?, task_prompt?, skills?}`（或嵌套 `task_brief`）；`goal/scope_in/scope_out/acceptance_criteria/refs` 必填，`cwd` 必须是存在的目录或给已注册 `project_id`（其 root 作为 cwd、预算/审计/记忆归属项目）。按 `worker_brief`（verify/review 用 `reviewer_brief`）渲染任务段、注入 `task_id`，`spawn_child_inner` 以 `parent_session_id=Personal` 起 worker；个人助理直属 worker 上限 4、与 8 个项目总管分开计数，仍受全局 12 worker 上限约束；报告经 `report` 回流 Personal（`subagent_send` 可继续指挥）。worker 完成后在侧栏按其工作目录归入对应项目组（不挂在 Personal 行下）。
-  - `task_prompt?`：派发者按“身份 + 本任务要求”现写的任务角色覆盖对象 `{identity, capabilities?, rules?}`，由 `prompts::render_task_role` 校验（`identity` 必填 ≤80 字符、`capabilities` ≤6 项且每项 ≤120 字符、`rules` ≤4 项且每项 ≤140 字符，总预算 `TASK_ROLE_MAX_TOKENS=520`；非法输入在起进程前返回 `E_INVALID`），追加在固定角色提示词之后（`AgentEnv::task_role`，不替换固定角色、不破坏前缀缓存），并存入 `SubagentRecord.task_role` 供恢复重建。
+  - `risk_level?` / `test_commands?`：写入 `worker_brief` v2 的风险级别与验证命令；`task_prompt?`：派发者按“身份 + 本任务要求”现写的任务角色覆盖对象 `{identity, capabilities?, rules?}`，由 `prompts::render_task_role` 校验（`identity` 必填 ≤80 字符、`capabilities` ≤6 项且每项 ≤120 字符、`rules` ≤4 项且每项 ≤140 字符，总预算 `TASK_ROLE_MAX_TOKENS=520`；非法输入在起进程前返回 `E_INVALID`），追加在固定角色提示词之后（`AgentEnv::task_role`，不替换固定角色、不破坏前缀缓存），并存入 `SubagentRecord.task_role` 供恢复重建。
   - `skills?`：技能白名单（名字或关键词，≤8 项，每次最多保留 10 个；显式命中的条目始终保留）。扩展的 `before_agent_start` 按角色/`worker_function` 对 `systemPromptOptions.skills` 做确定性过滤（personal 4、project 6、worker 4–6），只保留目录条目（名称+描述），SKILL.md 正文仍由模型按需 `read`（渐进披露）；名单同时写入 `COPIE_TASK_SKILLS` 与 `SubagentRecord.skills`。`subagent`（项目总管派 worker）同样接受 `task_prompt`/`skills`。
   - 任务角色覆盖与固定提示词分离：`prompts.rs` 现有 golden/预算只约束静态角色提示；临时 overlay 单独限长，避免“按任务生成提示词”导致前缀缓存失效或提示词膨胀。
 - `send`：新增 `task_brief?`、`worker_function?`（新任务时渲染新任务段，不重建静态 system）。
@@ -282,7 +285,7 @@ independent_verification: Option<{ by_worker_function: "verify"|"review", worker
 | `project_lead` | common + `roles/project_lead.md` | common **v3** / project_lead **v10** |
 | `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v3** / worker_base **v5** / worker_functions **v2** |
 
-任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
+任务模板：`tasks/project_dispatch.md` **v1**、`tasks/worker_brief.md` **v2**（新增 `risk_level`/`test_commands`）、`tasks/reviewer_brief.md` **v1**。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
 
 `manifest.json` 声明：每段/每模板的 `version`、`hash`、token 预算、必填变量、分段清单、模板清单。`prompt_version`/`prompt_hash` 写入 `SubagentRecord`/任务记录（恢复/重挂按记录版本拼装，不静默换版本）。
 

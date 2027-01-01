@@ -1029,8 +1029,8 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v4+personal@v13", "5c51373792ab299a"),
-            (PromptProfile::project_lead(), "common@v4+project_lead@v11", "1eb6043154754d10"),
+            (PromptProfile::personal(), "common@v4+personal@v14", "1267c3a63e01d560"),
+            (PromptProfile::project_lead(), "common@v4+project_lead@v12", "30dab3a0fa41b967"),
             (PromptProfile::worker(WorkerFunction::Dev), "common@v4+worker_base@v6+worker.dev@v2", "c67aac99f4b9f3fa"),
         ];
         for (profile, version, expected_hash) in golden {
@@ -1139,8 +1139,8 @@ mod tests {
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v4");
-        assert_eq!(manifest.roles["personal"].version, "v13");
-        assert_eq!(manifest.roles["project_lead"].version, "v11");
+        assert_eq!(manifest.roles["personal"].version, "v14");
+        assert_eq!(manifest.roles["project_lead"].version, "v12");
         assert_eq!(manifest.roles["worker_base"].version, "v6");
         // Per-asset versions: only the functions whose text changed bump.
         for (function, version) in [
@@ -1153,8 +1153,9 @@ mod tests {
         ] {
             assert_eq!(manifest.worker_functions[function].version, version, "{function}");
         }
-        for spec in manifest.tasks.values() {
-            assert_eq!(spec.version, "v1");
+        for (key, spec) in &manifest.tasks {
+            let expected = if key == "worker_brief" { "v2" } else { "v1" };
+            assert_eq!(spec.version, expected, "{key}");
         }
         assert!(
             estimate_tokens(trim_asset(COMMON_SOURCE)) <= manifest.common.budget_tokens,
@@ -1433,9 +1434,13 @@ mod tests {
             "acceptance_criteria": ["真实登录流程通过"],
             "refs": ["src/login.rs:10"],
             "risk_level": "high",
+            "test_commands": ["cargo test -p auth -- remember_me"],
         });
         let brief = render_task_rendered(TaskTemplate::WorkerBrief, &worker_fields).unwrap();
         assert!(brief.text.contains("## 任务 brief（task-002 / verify）"));
+        assert!(brief.text.contains("风险级别：high"));
+        assert!(brief.text.contains("测试命令："));
+        assert!(brief.text.contains("cargo test -p auth -- remember_me"));
         assert!(brief.text.contains("### 非目标（out）"));
         assert!(brief.tokens <= 800);
 

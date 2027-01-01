@@ -1159,6 +1159,8 @@ async function scenarioTaskDispatchAndSelfGuard() {
       scope_out: ["tests"],
       acceptance_criteria: ["cargo test -p parser passes"],
       refs: ["src/parser.rs:10"],
+      risk_level: "medium",
+      test_commands: ["cargo test -p parser"],
       task_prompt: { identity: "parser edge-case engineer", rules: ["only edit parser.rs"] },
       skills: ["tdd", "systematic-debugging"],
     },
@@ -1171,6 +1173,8 @@ async function scenarioTaskDispatchAndSelfGuard() {
   assert.equal(call.params.cwd, "/repo");
   assert.equal(call.params.goal, "fix the parser edge case");
   assert.deepEqual(call.params.refs, ["src/parser.rs:10"]);
+  assert.equal(call.params.risk_level, "medium");
+  assert.deepEqual(call.params.test_commands, ["cargo test -p parser"]);
   assert.deepEqual(call.params.task_prompt, { identity: "parser edge-case engineer", rules: ["only edit parser.rs"] });
   assert.deepEqual(call.params.skills, ["tdd", "systematic-debugging"]);
   assert.ok(dispatched.content[0].text.includes("worker-9"));
@@ -1332,6 +1336,76 @@ async function scenarioContextMaintenance() {
   }
 }
 
+async function scenarioStructuredBrief() {
+  const { pi, calls, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "spawn") {
+        return { result: { session_id: "worker-7", label: "fix parser", status: "running" } };
+      }
+      if (method === "swarm") {
+        return {
+          result: {
+            swarm_id: "swarm-1",
+            spawned: [
+              { session_id: "worker-8", label: "one" },
+              { session_id: "worker-9", label: "two" },
+            ],
+            failed: [],
+          },
+        };
+      }
+      return { result: {} };
+    },
+  });
+  await pi.emit("session_start");
+  const ctx = testContext("lead-1");
+  const brief = {
+    goal: "fix the parser edge case",
+    scope_in: ["src/parser.rs"],
+    scope_out: ["tests"],
+    acceptance_criteria: ["cargo test -p parser passes"],
+    refs: ["src/parser.rs:10"],
+    test_commands: ["cargo test -p parser"],
+    risk_level: "high",
+  };
+  const single = await pi.tools.get("subagent").execute(
+    "s1",
+    { task: "fix parser", label: "fix parser", worker_function: "dev", task_brief: brief },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const spawnCall = calls.find((entry) => entry.method === "spawn");
+  assert.ok(spawnCall, "subagent calls control spawn");
+  assert.deepEqual(spawnCall.params.task_brief, brief, "subagent forwards the structured brief");
+  assert.ok(single.content[0].text.includes("worker-7"));
+
+  const multiple = await pi.tools.get("swarm").execute(
+    "s2",
+    {
+      worker_function: "dev",
+      tasks: [
+        { task: "one", label: "one", task_brief: { ...brief, goal: "one" } },
+        { task: "two", label: "two", task_brief: { ...brief, goal: "two", risk_level: "low" } },
+      ],
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const swarmCall = calls.find((entry) => entry.method === "swarm");
+  assert.ok(swarmCall, "swarm calls control swarm");
+  assert.equal(swarmCall.params.tasks.length, 2);
+  assert.equal(swarmCall.params.tasks[0].task_brief.goal, "one");
+  assert.equal(swarmCall.params.tasks[1].task_brief.risk_level, "low");
+  assert.equal(swarmCall.params.tasks[1].task_brief.test_commands[0], "cargo test -p parser");
+  assert.ok(multiple.content[0].text.includes("worker-8"));
+  await close();
+}
+
 const SCENARIOS = {
   "personal-tools": scenarioPersonalTools,
   "project-tools": scenarioProjectTools,
@@ -1350,6 +1424,7 @@ const SCENARIOS = {
   "status-output-cap": scenarioStatusOutputCap,
   "skill-filter": scenarioSkillFilter,
   "context-maintenance": scenarioContextMaintenance,
+  "structured-brief": scenarioStructuredBrief,
 };
 
 async function main() {

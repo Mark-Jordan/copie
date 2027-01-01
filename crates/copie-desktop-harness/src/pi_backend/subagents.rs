@@ -1958,6 +1958,28 @@ fn render_worker_brief(
     prompts::render_task(template, task_brief).map_err(|error| error.to_string())
 }
 
+/// Render a structured brief for a worker that is not `task_dispatch`, filling
+/// the two template identifiers from the dispatch when the caller omitted them.
+/// Everything else (acceptance criteria, refs, diff_refs, test commands) must
+/// still come from the caller, so a structured brief cannot silently become a
+/// bare one-liner.
+fn render_worker_brief_with_defaults(
+    worker_function: &str,
+    task_brief: &Value,
+    task_id: &str,
+) -> Result<String, String> {
+    let mut fields = task_brief.clone();
+    if let Some(object) = fields.as_object_mut() {
+        object
+            .entry("task_id")
+            .or_insert_with(|| json!(task_id.to_string()));
+        object
+            .entry("worker_function")
+            .or_insert_with(|| json!(worker_function.to_string()));
+    }
+    render_worker_brief(worker_function, &fields)
+}
+
 fn require_child_of(
     ctx: &BridgeContext,
     child_id: &str,
@@ -2005,7 +2027,11 @@ fn spawn_child(
         ));
     }
     let task_brief = match params.get("task_brief").filter(|value| value.is_object()) {
-        Some(brief) => Some(render_worker_brief(&worker_function, brief)?),
+        Some(brief) => Some(render_worker_brief_with_defaults(
+            &worker_function,
+            brief,
+            &projects::new_id("task"),
+        )?),
         None => None,
     };
     let spec = SpawnSpec {
@@ -2614,7 +2640,11 @@ fn send_to_child(
             if prompts::WorkerFunction::parse(&function).is_none() {
                 return Err(format!("E_LIMIT: unknown worker_function {function}"));
             }
-            Some(render_worker_brief(&function, brief)?)
+            let task_id = record
+                .task_id
+                .clone()
+                .unwrap_or_else(|| projects::new_id("task"));
+            Some(render_worker_brief_with_defaults(&function, brief, &task_id)?)
         }
         None => None,
     };
@@ -4455,6 +4485,7 @@ struct SwarmTaskInput {
     task: String,
     label: String,
     dependencies: Vec<String>,
+    task_brief: Option<Value>,
 }
 
 fn parse_swarm_tasks(params: &Value) -> Result<Vec<SwarmTaskInput>, String> {
@@ -4472,8 +4503,8 @@ fn parse_swarm_tasks(params: &Value) -> Result<Vec<SwarmTaskInput>, String> {
     }
     let mut tasks = Vec::with_capacity(raw.len());
     for (index, item) in raw.iter().enumerate() {
-        let (task, label, dependencies) = if let Some(task) = item.as_str() {
-            (task.to_string(), None, Vec::new())
+        let (task, label, dependencies, task_brief) = if let Some(task) = item.as_str() {
+            (task.to_string(), None, Vec::new(), None)
         } else {
             let task = item
                 .get("task")
@@ -4498,13 +4529,24 @@ fn parse_swarm_tasks(params: &Value) -> Result<Vec<SwarmTaskInput>, String> {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            (task, label, dependencies)
+            let task_brief = match item.get("task_brief") {
+                Some(value) if value.is_object() => Some(value.clone()),
+                Some(_) => {
+                    return Err(format!(
+                        "swarm task {} task_brief must be an object",
+                        index + 1
+                    ));
+                }
+                None => None,
+            };
+            (task, label, dependencies, task_brief)
         };
         let label = label.unwrap_or_else(|| default_label(&task));
         tasks.push(SwarmTaskInput {
             task,
             label,
             dependencies,
+            task_brief,
         });
     }
     Ok(tasks)
@@ -4551,17 +4593,25 @@ fn swarm_spawn(
             "E_LIMIT: unknown worker_function {worker_function}"
         ));
     }
-    let task_brief = match params.get("task_brief").filter(|value| value.is_object()) {
-        Some(brief) => Some(render_worker_brief(&worker_function, brief)?),
-        None => None,
-    };
-    let spec = SpawnSpec {
-        role: "worker",
-        project_id: caller.project_id.as_deref(),
-        worker_function: Some(&worker_function),
-        task_brief,
-    };
+    let default_task_brief = params.get("task_brief").filter(|value| value.is_object());
     let inputs = parse_swarm_tasks(params)?;
+    // Render every structured brief before starting any process, so one bad
+    // task_brief fails the call without leaving a partially spawned swarm.
+    let task_briefs = inputs
+        .iter()
+        .enumerate()
+        .map(|(index, input)| {
+            match input.task_brief.as_ref().or(default_task_brief) {
+                Some(brief) => Some(render_worker_brief_with_defaults(
+                    &worker_function,
+                    brief,
+                    &format!("task-{}", index + 1),
+                )),
+                None => None,
+            }
+            .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let swarm_id = new_swarm_id();
     let now = now_ms();
     let record = SwarmRecord {
@@ -4592,6 +4642,12 @@ fn swarm_spawn(
         let mut task_params = params.clone();
         task_params["task"] = json!(input.task);
         task_params["label"] = json!(input.label);
+        let spec = SpawnSpec {
+            role: "worker",
+            project_id: caller.project_id.as_deref(),
+            worker_function: Some(&worker_function),
+            task_brief: task_briefs[index].clone(),
+        };
         match spawn_child_inner(ctx, parent_id, &task_params, Some((&swarm_id, &task_id)), &spec) {
             Ok(child) => {
                 ctx.subagents.update_swarm(&swarm_id, |board| {
@@ -5541,6 +5597,60 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(parse_swarm_tasks(&json!({"tasks": tasks})).unwrap().len(), 4);
         assert!(parse_swarm_tasks(&json!({"tasks": []})).is_err());
+    }
+
+    #[test]
+    fn worker_brief_defaults_fill_identifiers_and_keep_verification_fields() {
+        let brief = json!({
+            "goal": "fix the parser",
+            "scope_in": ["src/parser.rs"],
+            "scope_out": ["tests"],
+            "acceptance_criteria": ["cargo test -p parser passes"],
+            "refs": ["src/parser.rs:10"],
+            "test_commands": ["cargo test -p parser"],
+            "risk_level": "high",
+        });
+        let rendered =
+            render_worker_brief_with_defaults("dev", &brief, "task-9").expect("rendered brief");
+        assert!(rendered.contains("task-9 / dev"), "{rendered}");
+        assert!(rendered.contains("风险级别：high"), "{rendered}");
+        assert!(rendered.contains("测试命令："), "{rendered}");
+        assert!(rendered.contains("cargo test -p parser"), "{rendered}");
+        // Caller-provided identifiers are preserved.
+        let explicit = json!({
+            "task_id": "task-explicit",
+            "worker_function": "verify",
+            "goal": "verify parser",
+            "acceptance_criteria": ["cargo test -p parser passes"],
+            "diff_refs": ["src/parser.rs"],
+        });
+        let rendered =
+            render_worker_brief_with_defaults("verify", &explicit, "task-9").expect("rendered brief");
+        assert!(rendered.contains("task-explicit / verify"), "{rendered}");
+        // Missing required fields still fail instead of being invented.
+        assert!(render_worker_brief_with_defaults("dev", &json!({}), "task-9").is_err());
+    }
+
+    #[test]
+    fn swarm_tasks_can_carry_structured_task_briefs() {
+        let tasks = parse_swarm_tasks(&json!({
+            "tasks": [
+                {"task": "one", "task_brief": {"goal": "one"}},
+                {"task": "two"},
+            ]
+        }))
+        .unwrap();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(
+            tasks[0].task_brief.as_ref().and_then(|brief| brief.get("goal")),
+            Some(&json!("one"))
+        );
+        assert!(tasks[1].task_brief.is_none());
+        let error = parse_swarm_tasks(&json!({
+            "tasks": [{"task": "one", "task_brief": "not an object"}]
+        }))
+        .unwrap_err();
+        assert!(error.contains("task_brief must be an object"), "{error}");
     }
 
     #[test]
