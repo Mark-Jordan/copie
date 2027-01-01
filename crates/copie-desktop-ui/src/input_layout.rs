@@ -39,6 +39,40 @@ impl PromptLayout {
         None
     }
 
+    /// The byte index `rows` visual rows away from `index`, keeping the
+    /// caret's visual column. Soft-wrapped rows count, so Up/Down step one
+    /// painted row rather than one newline-delimited line. Returns `None` when
+    /// the target row would leave the text, so the caller can fall back to the
+    /// start or end of the draft.
+    pub(super) fn index_in_adjacent_row(
+        &self,
+        index: usize,
+        line_height: Pixels,
+        rows: isize,
+    ) -> Option<usize> {
+        let caret = self.position_for_index(index, line_height)?;
+        let target_y = caret.y + line_height * (rows as f32);
+        let mut start = 0;
+        let mut top = px(0.);
+        for line in &self.lines {
+            let height = line_height * (line.wrap_boundaries().len() + 1);
+            if target_y >= top && target_y < top + height {
+                // Both arms are byte offsets into this line: `Err` means the
+                // caret column is past the row's last glyph, which clamps to
+                // the end of that row.
+                let offset = match line
+                    .closest_index_for_position(point(caret.x, target_y - top), line_height)
+                {
+                    Ok(offset) | Err(offset) => offset,
+                };
+                return Some(start + offset);
+            }
+            start += line.len() + 1;
+            top += height;
+        }
+        None
+    }
+
     pub(super) fn closest_index_for_position(
         &self,
         position: Point<Pixels>,

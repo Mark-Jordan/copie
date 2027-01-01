@@ -1199,21 +1199,39 @@ impl PromptInput {
         }
     }
 
-    /// Plain Up/Down jump to the start/end of the draft. While a slash-command
-    /// or model menu is open they keep stepping its highlight instead. History
-    /// recall lives on Ctrl+Up/Down.
-    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+    /// Plain Up/Down move the caret one visual row while keeping its column;
+    /// from the topmost/bottommost row they go to the start/end of the draft.
+    /// While a slash-command or model menu is open they keep stepping its
+    /// highlight instead. History recall lives on Ctrl+Up/Down.
+    fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
         if self.step_command_suggestions(false, cx) {
             return;
         }
-        self.move_to(0, cx);
+        let target = self.adjacent_row(window.line_height(), -1).unwrap_or(0);
+        self.move_to(target, cx);
     }
 
-    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
         if self.step_command_suggestions(true, cx) {
             return;
         }
-        self.move_to(self.content.len(), cx);
+        let target = self
+            .adjacent_row(window.line_height(), 1)
+            .unwrap_or(self.content.len());
+        self.move_to(target, cx);
+    }
+
+    /// The caret offset one visual row up (`rows` = -1) or down (`rows` = 1).
+    /// `None` when that leaves the draft, and for an empty draft, whose layout
+    /// holds the animated placeholder rather than the content.
+    fn adjacent_row(&self, line_height: Pixels, rows: isize) -> Option<usize> {
+        if self.content.is_empty() {
+            return None;
+        }
+        let layout = self.last_layout.as_ref()?;
+        layout
+            .index_in_adjacent_row(self.cursor_offset(), line_height, rows)
+            .filter(|index| *index <= self.content.len())
     }
 
     /// Step the highlight inside an open suggestion menu. Returns false when
@@ -3469,6 +3487,113 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+
+    /// The painted caret position for the composer's current offset.
+    fn caret_position(input: &PromptInput, window: &Window) -> Point<Pixels> {
+        input
+            .last_layout
+            .as_ref()
+            .expect("the composer must have painted a layout")
+            .position_for_index(input.cursor_offset(), window.line_height())
+            .expect("the cursor must sit inside the laid out text")
+    }
+
+    fn caret_state(
+        window: &gpui::WindowHandle<PromptInput>,
+        cx: &mut TestAppContext,
+    ) -> (usize, Point<Pixels>) {
+        window
+            .update(cx, |input, window, _| {
+                (input.cursor_offset(), caret_position(input, window))
+            })
+            .unwrap()
+    }
+
+    #[gpui::test]
+    fn up_and_down_step_one_line_and_stop_at_the_draft_edges(cx: &mut TestAppContext) {
+        let window = input_window(cx);
+        window
+            .update(cx, |input, _, cx| {
+                input.set_content("mmm\nmmm\nmmm".into(), cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let line_height = window
+            .update(cx, |_, window, _| window.line_height())
+            .unwrap();
+        window
+            .update(cx, |input, _, cx| input.move_to(5, cx))
+            .unwrap();
+        let (offset, middle) = caret_state(&window, cx);
+        assert_eq!((offset, middle.y), (5, line_height));
+
+        // One row up keeps the column; the row above is the first one.
+        cx.simulate_keystrokes(*window, "up");
+        let (offset, above) = caret_state(&window, cx);
+        assert_eq!((offset, above.y), (1, px(0.)));
+        assert!(
+            (above.x - middle.x).abs() <= px(1.),
+            "the caret column must hold: {above:?} from {middle:?}"
+        );
+
+        // The top row steps out to the start of the draft.
+        cx.simulate_keystrokes(*window, "up");
+        let (offset, top) = caret_state(&window, cx);
+        assert_eq!((offset, top), (0, point(px(0.), px(0.))));
+        cx.simulate_keystrokes(*window, "up");
+        assert_eq!(caret_state(&window, cx).0, 0, "the top row does not wrap");
+
+        // Down steps row by row, then holds at the end of the last row.
+        for expected in [4, 8, 11] {
+            cx.simulate_keystrokes(*window, "down");
+            assert_eq!(caret_state(&window, cx).0, expected);
+        }
+        cx.simulate_keystrokes(*window, "down");
+        assert_eq!(caret_state(&window, cx).0, 11, "the last row does not wrap");
+
+        // Up from the draft end walks back to the end of the previous line.
+        cx.simulate_keystrokes(*window, "up");
+        assert_eq!(caret_state(&window, cx).0, 7);
+    }
+
+    #[gpui::test]
+    fn up_and_down_step_soft_wrapped_rows(cx: &mut TestAppContext) {
+        let window = input_window(cx);
+        window
+            .update(cx, |input, _, cx| {
+                input.set_content("wrapped words ".repeat(40), cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let line_height = window
+            .update(cx, |_, window, _| window.line_height())
+            .unwrap();
+        let (rows, len) = window
+            .update(cx, |input, _, _| {
+                (input.visual_line_count, input.content.len())
+            })
+            .unwrap();
+        assert!(rows > 2, "the draft must soft-wrap: {rows}");
+        let (offset, mut previous) = caret_state(&window, cx);
+        assert_eq!(offset, len, "the draft end is the caret position");
+
+        // The last painted row holds Down at the end instead of leaving it.
+        cx.simulate_keystrokes(*window, "down");
+        assert_eq!(caret_state(&window, cx).0, len);
+
+        // Up crosses soft wraps row by row, keeping the column.
+        for _ in 0..2 {
+            cx.simulate_keystrokes(*window, "up");
+            let (offset, caret) = caret_state(&window, cx);
+            assert!(offset < len);
+            assert_eq!(caret.y, previous.y - line_height);
+            assert!(
+                (caret.x - previous.x).abs() <= px(12.),
+                "the caret column must hold across a soft wrap: {caret:?} from {previous:?}"
+            );
+            previous = caret;
+        }
     }
 
     #[gpui::test]
