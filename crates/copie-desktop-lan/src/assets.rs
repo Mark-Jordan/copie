@@ -56,6 +56,51 @@ mod tests {
     }
 
     #[test]
+    fn every_element_the_client_touches_is_cached() {
+        // cacheElements turns hyphenated ids into camelCase keys; a mismatch
+        // leaves els.<name> undefined and kills every handler bound after it.
+        let start = APP_JS.find("function cacheElements").expect("cacheElements");
+        let end = APP_JS[start..].find("].forEach").expect("forEach") + start;
+        let block = &APP_JS[start..end];
+        let mut cached = std::collections::HashSet::new();
+        let mut rest = block;
+        while let Some(open) = rest.find('\'') {
+            let after = &rest[open + 1..];
+            let close = after.find('\'').expect("closing quote");
+            let id = &after[..close];
+            let mut key = String::new();
+            let mut upper = false;
+            for ch in id.chars() {
+                if ch == '-' {
+                    upper = true;
+                } else if upper {
+                    key.extend(ch.to_uppercase());
+                    upper = false;
+                } else {
+                    key.push(ch);
+                }
+            }
+            cached.insert(key);
+            rest = &after[close + 1..];
+        }
+        assert!(cached.contains("pairForm"), "cacheElements parsed {cached:?}");
+        let mut rest = APP_JS;
+        while let Some(pos) = rest.find("els.") {
+            let tail = &rest[pos + 4..];
+            let len = tail
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .map(char::len_utf8)
+                .sum::<usize>();
+            if len > 0 {
+                let name = &tail[..len];
+                assert!(cached.contains(name), "els.{name} is not cached by cacheElements");
+            }
+            rest = &tail[len..];
+        }
+    }
+
+    #[test]
     fn the_manifest_is_valid_json() {
         let value: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
         assert_eq!(value["display"], "standalone");

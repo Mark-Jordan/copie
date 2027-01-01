@@ -42,7 +42,10 @@
       'pair-form', 'code', 'gate-error', 'sheet', 'sheet-title', 'sheet-body',
       'sheet-cancel', 'sheet-confirm', 'lightbox', 'lightbox-image'
     ].forEach(function (id) {
-      els[id] = $(id);
+      var key = id.replace(/-([a-z])/g, function (_, ch) {
+        return ch.toUpperCase();
+      });
+      els[key] = $(id);
     });
   }
 
