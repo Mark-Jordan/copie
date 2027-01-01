@@ -6155,6 +6155,64 @@ mod tests {
         .unwrap();
         assert!(no_recall["sections"].get("copie_memory_recall").is_none());
 
+        // Promotion conflicts can be resolved explicitly with resolution=replace.
+        let rule_saved = handle_rpc(
+            &ctx,
+            "lead-1",
+            "memory_save",
+            &json!({
+                "text": "发布前跑单元测试",
+                "topic": "lessons",
+                "title": "发布规则",
+                "tags": ["release"],
+                "kind": "rule",
+                "promote_hint": true
+            }),
+        )
+        .unwrap();
+        let rule_candidate = rule_saved["candidate_id"].as_str().unwrap().to_string();
+        let old_rule = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_promote",
+            &json!({"candidate_id": rule_candidate, "target": "topics/lessons"}),
+        )
+        .unwrap();
+        handle_rpc(
+            &ctx,
+            "lead-1",
+            "memory_save",
+            &json!({
+                "text": "发布前跑全量测试和 smoke",
+                "topic": "lessons",
+                "title": "发布规则",
+                "tags": ["release"],
+                "kind": "rule",
+                "promote_hint": true
+            }),
+        )
+        .unwrap();
+        let conflict = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_promote",
+            &json!({"candidate_id": rule_candidate, "target": "topics/lessons"}),
+        )
+        .unwrap_err();
+        assert!(conflict.contains("conflict"), "{conflict}");
+        let replaced = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_promote",
+            &json!({
+                "candidate_id": rule_candidate,
+                "target": "topics/lessons",
+                "resolution": "replace"
+            }),
+        )
+        .unwrap();
+        assert_ne!(replaced["entry_id"], old_rule["entry_id"]);
+
         // Deterministic consolidation is dry-run by default and expires only
         // entries whose expires_at has passed.
         handle_rpc(

@@ -1237,7 +1237,7 @@ export default function copieSubagents(pi) {
       name: "memory_promote",
       label: "Promote Memory Candidate",
       description:
-        "Personal only: write a confirmed candidate into global memory (USER/MEMORY/RULES/topics/lessons/playbook) with provenance, backup and audit.",
+        "Personal only: write a confirmed candidate into global memory (USER/MEMORY/RULES/topics/lessons/playbook) with provenance, backup and audit. When the same key already exists with different content, pass resolution=\"replace\" to supersede the old entry (history kept); edits can change title/tags/key to avoid a conflict.",
       promptSnippet: "Promote a user-confirmed candidate to global memory",
       parameters: {
         type: "object",
@@ -1245,6 +1245,7 @@ export default function copieSubagents(pi) {
           candidate_id: { type: "string" },
           target: { type: "string" },
           edits: { type: "object" },
+          resolution: { type: "string", enum: ["replace"], description: "Supersede the existing global entry with the same key instead of failing with a conflict." },
         },
         required: ["candidate_id"],
         additionalProperties: false,

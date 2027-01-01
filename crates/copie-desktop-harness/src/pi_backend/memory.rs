@@ -404,6 +404,9 @@ pub struct PromoteRequest {
     pub candidate_id: String,
     pub target: Option<String>,
     pub edits: Option<Value>,
+    /// Conflict resolution: `replace` supersedes the existing global entry
+    /// instead of failing with a conflict.
+    pub resolution: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -2690,9 +2693,16 @@ impl MemoryStore {
             existing.confidence = candidate_confidence(existing);
             existing.updated_at_ms = now;
             if existing.status == "approved" && existing.body != body {
+                let promoted = existing.promoted_entry_id.clone();
                 existing.status = "conflict".into();
-                if let Some(promoted) = &existing.promoted_entry_id {
-                    existing.conflict_with = vec![promoted.clone()];
+                existing.body = truncate_chars(body, MEMORY_ENTRY_MAX_CHARS);
+                existing.title = single_line(title);
+                existing.tags = tags.to_vec();
+                existing.promoted_entry_id = None;
+                existing.reviewed_by = None;
+                existing.reviewed_at_ms = None;
+                if let Some(promoted) = promoted {
+                    existing.conflict_with = vec![promoted];
                 }
             }
             let id = existing.candidate_id.clone();
@@ -2832,13 +2842,37 @@ impl MemoryStore {
                 format!("candidate is already {}", candidate.status),
             ));
         }
+        let resolution = request
+            .resolution
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .filter(|value| !value.is_empty());
+        if let Some(value) = resolution.as_deref() {
+            if !matches!(
+                value,
+                "replace" | "supersede" | "replace_old" | "adopt_new" | "new"
+            ) {
+                return Err(MemoryError::new(
+                    MemoryError::INVALID,
+                    format!("unknown promotion resolution: {value}"),
+                ));
+            }
+        }
+        let replace_existing = matches!(
+            resolution.as_deref(),
+            Some("replace" | "supersede" | "replace_old" | "adopt_new" | "new")
+        );
         let mut title = candidate.title.clone();
         let mut body = candidate.body.clone();
         let mut tags = candidate.tags.clone();
         let mut target = request.target.clone();
+        let mut explicit_key: Option<String> = None;
+        let mut key_edited = false;
         if let Some(edits) = &request.edits {
             if let Some(value) = edits.get("title").and_then(Value::as_str) {
                 title = single_line(value);
+                key_edited = true;
             }
             if let Some(value) = edits.get("body").and_then(Value::as_str) {
                 body = value.trim().to_string();
@@ -2851,6 +2885,13 @@ impl MemoryStore {
                         .map(str::to_string)
                         .collect::<Vec<_>>(),
                 );
+                key_edited = true;
+            }
+            if let Some(value) = edits.get("key").and_then(Value::as_str) {
+                let cleaned = sanitize_explicit_key(value);
+                if !cleaned.is_empty() {
+                    explicit_key = Some(cleaned);
+                }
             }
             if let Some(value) = edits.get("target").and_then(Value::as_str) {
                 target = Some(value.to_string());
@@ -2885,7 +2926,9 @@ impl MemoryStore {
                 _ => "topics/lessons.md".to_string(),
             },
         };
-        let normalized_key = if candidate.normalized_key.trim().is_empty() {
+        let normalized_key = if let Some(key) = explicit_key {
+            key
+        } else if key_edited || candidate.normalized_key.trim().is_empty() {
             normalize_entry_key(&candidate.kind, &title, &tags)
         } else {
             candidate.normalized_key.clone()
@@ -2896,7 +2939,16 @@ impl MemoryStore {
         } else {
             Vec::new()
         };
-        if let Some(section) = existing_sections.iter().find(|section| {
+        let now = now_ms();
+        let id = format!(
+            "gl-{}",
+            &hash_text(&format!(
+                "{relative_file}:{title}:{now}:{}",
+                candidate.candidate_id
+            ))[..8]
+        );
+        let mut supersedes_override: Option<String> = None;
+        if let Some(existing_index) = existing_sections.iter().position(|section| {
             section.meta.as_ref().is_some_and(|meta| {
                 meta.normalized_key.as_deref() == Some(normalized_key.as_str())
                     && !matches!(
@@ -2905,11 +2957,15 @@ impl MemoryStore {
                     )
             })
         }) {
-            let existing_meta = section.meta.as_ref().expect("matched on meta");
-            if section.body.trim() == body.trim() {
+            let existing_meta = existing_sections[existing_index]
+                .meta
+                .as_ref()
+                .expect("matched on meta");
+            if existing_sections[existing_index].body.trim() == body.trim() {
                 let existing_id = existing_meta.id.clone();
                 let _ = self.backup_file("promotion/candidates.json");
                 store.candidates[index].status = "approved".into();
+                store.candidates[index].conflict_with.clear();
                 store.candidates[index].promoted_entry_id = Some(existing_id.clone());
                 store.candidates[index].reviewed_by = Some("personal".into());
                 store.candidates[index].reviewed_at_ms = Some(now_ms());
@@ -2918,24 +2974,35 @@ impl MemoryStore {
                 return Ok(PromotedEntry {
                     entry_id: existing_id,
                     file: relative_file,
-                    heading: section.heading.clone(),
+                    heading: existing_sections[existing_index].heading.clone(),
                     candidate_id: candidate.candidate_id,
                 });
             }
             let conflict_id = existing_meta.id.clone();
-            store.candidates[index].status = "conflict".into();
-            store.candidates[index].conflict_with = vec![conflict_id.clone()];
-            store.candidates[index].updated_at_ms = now_ms();
-            self.save_candidates(&mut store)?;
-            return Err(MemoryError::new(
-                MemoryError::INVALID,
-                format!(
-                    "conflict: global entry {conflict_id} already uses this key; edit the candidate or reject it"
-                ),
-            ));
+            if replace_existing {
+                let mut sections = existing_sections;
+                if let Some(meta) = sections[existing_index].meta.as_mut() {
+                    meta.status = "superseded".to_string();
+                    meta.superseded_by = Some(id.clone());
+                    meta.valid_to_ms = Some(now);
+                    meta.updated_at_ms = now;
+                }
+                self.backup_file(&relative_file)?;
+                write_sections(&target_path, &sections)?;
+                supersedes_override = Some(conflict_id);
+            } else {
+                store.candidates[index].status = "conflict".into();
+                store.candidates[index].conflict_with = vec![conflict_id.clone()];
+                store.candidates[index].updated_at_ms = now_ms();
+                self.save_candidates(&mut store)?;
+                return Err(MemoryError::new(
+                    MemoryError::INVALID,
+                    format!(
+                        "conflict: global entry {conflict_id} already uses this key; edit the candidate, pass resolution=\"replace\", or reject it"
+                    ),
+                ));
+            }
         }
-        let now = now_ms();
-        let id = format!("gl-{}", &hash_text(&format!("{relative_file}:{title}:{now}"))[..8]);
         let meta = EntryMeta {
             id: id.clone(),
             normalized_key: Some(normalized_key),
@@ -2960,12 +3027,14 @@ impl MemoryStore {
             evidence: Some(candidate.candidate_id.clone()),
             confirmed_by: Some("user".into()),
             source_projects: candidate.source_projects.clone(),
-            supersedes: None,
+            supersedes: supersedes_override.clone(),
             superseded_by: None,
             valid_from_ms: Some(now),
             valid_to_ms: None,
         };
-        self.backup_file(&relative_file)?;
+        if supersedes_override.is_none() {
+            self.backup_file(&relative_file)?;
+        }
         append_section(&target_path, &title, &meta, &sanitize_body(&body))?;
         let global_meta = ScopeMeta {
             scope: "global".into(),
@@ -2980,6 +3049,7 @@ impl MemoryStore {
         }
         let _ = self.backup_file("promotion/candidates.json");
         store.candidates[index].status = "approved".into();
+        store.candidates[index].conflict_with.clear();
         store.candidates[index].promoted_entry_id = Some(id.clone());
         store.candidates[index].reviewed_by = Some("personal".into());
         store.candidates[index].reviewed_at_ms = Some(now);
@@ -4704,6 +4774,10 @@ pub(crate) fn promote_candidates_at(
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 edits: args.get("edits").cloned().filter(|value| value.is_object()),
+                resolution: args
+                    .get("resolution")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             };
             let promoted = store.promote(&caller, request).map_err(error_string)?;
             json_result(promoted)
@@ -5609,6 +5683,7 @@ mod tests {
                     candidate_id: candidate_id.clone(),
                     target: Some("topics/lessons".into()),
                     edits: None,
+                    resolution: None,
                 },
             )
             .unwrap();
@@ -6984,6 +7059,146 @@ mod tests {
         assert_eq!(restored.len(), 1);
         assert!(store.consolidate(&worker, None, false).is_err());
         let _ = project_expired;
+    }
+
+    #[test]
+    fn promotion_conflict_resolves_by_replace_or_key_edit() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project_a = MemoryCaller::project("lead-a", "proj-a");
+        let project_b = MemoryCaller::project("lead-b", "proj-b");
+
+        let saved = store
+            .save(
+                &project_a,
+                SaveRequest {
+                    text: "发布前跑单元测试".into(),
+                    topic: Some("lessons".into()),
+                    title: Some("发布规则".into()),
+                    tags: vec!["release".into()],
+                    kind: Some("rule".into()),
+                    promote_hint: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let candidate_id = saved.candidate_id.clone().unwrap();
+        let old = store
+            .promote(
+                &personal,
+                PromoteRequest {
+                    candidate_id: candidate_id.clone(),
+                    target: Some("topics/lessons".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // A new proposal with the same key but different body becomes a
+        // conflict candidate whose body reflects the new proposal.
+        store
+            .save(
+                &project_b,
+                SaveRequest {
+                    text: "发布前跑全量测试和 smoke".into(),
+                    topic: Some("lessons".into()),
+                    title: Some("发布规则".into()),
+                    tags: vec!["release".into()],
+                    kind: Some("rule".into()),
+                    promote_hint: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let candidates = store.candidates(&personal, None, None).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].status, "conflict");
+        assert_eq!(candidates[0].body, "发布前跑全量测试和 smoke");
+        assert_eq!(candidates[0].conflict_with, vec![old.entry_id.clone()]);
+
+        // Default still refuses to overwrite silently.
+        let conflict = store
+            .promote(
+                &personal,
+                PromoteRequest {
+                    candidate_id: candidate_id.clone(),
+                    target: Some("topics/lessons".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(conflict.code, MemoryError::INVALID);
+        assert!(conflict.message.contains("conflict"), "{}", conflict.message);
+
+        // resolution=replace supersedes the old entry and keeps history.
+        let replaced = store
+            .promote(
+                &personal,
+                PromoteRequest {
+                    candidate_id: candidate_id.clone(),
+                    target: Some("topics/lessons".into()),
+                    resolution: Some("replace".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(replaced.entry_id, old.entry_id);
+        let lessons = fs::read_to_string(store.root().join("topics").join("lessons.md")).unwrap();
+        assert!(lessons.contains("发布前跑单元测试"));
+        assert!(lessons.contains("发布前跑全量测试和 smoke"));
+        assert!(lessons.contains("\"superseded\""));
+        assert!(lessons.contains(&format!("\"superseded_by\":\"{}\"", replaced.entry_id)));
+        assert!(lessons.contains(&format!("\"supersedes\":\"{}\"", old.entry_id)));
+        let hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "发布规则".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, replaced.entry_id);
+
+        // Editing the key avoids a conflict and keeps both active entries.
+        let saved_v2 = store
+            .save(
+                &project_a,
+                SaveRequest {
+                    text: "发布前跑全量测试、smoke 和回归".into(),
+                    topic: Some("lessons".into()),
+                    title: Some("发布规则".into()),
+                    tags: vec!["release".into()],
+                    kind: Some("rule".into()),
+                    promote_hint: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let candidate_v2 = saved_v2.candidate_id.unwrap();
+        let edited = store
+            .promote(
+                &personal,
+                PromoteRequest {
+                    candidate_id: candidate_v2,
+                    target: Some("topics/lessons".into()),
+                    edits: Some(json!({"key": "release-rule-v2"})),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(edited.entry_id, replaced.entry_id);
+        let hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "发布规则".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 2);
     }
 
 }
