@@ -316,6 +316,7 @@ function validateTestIntegrity(params) {
 
 
 const AUTO_COMPACT_PERCENT = 80;
+let autoCompactPercent = AUTO_COMPACT_PERCENT;
 const IMAGE_OMITTED_TEXT = "[Earlier image omitted by copie image retention]";
 
 function contextSettings(ctx) {
@@ -374,6 +375,10 @@ export default function copieSubagents(pi) {
       config = await control("config");
     } catch {
       config = { subagents: false, swarm: false };
+    }
+    const configuredPercent = Number(config?.compact_percent);
+    if (Number.isFinite(configuredPercent)) {
+      autoCompactPercent = Math.min(95, Math.max(50, Math.round(configuredPercent)));
     }
     if (typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") {
       return;
@@ -439,7 +444,7 @@ export default function copieSubagents(pi) {
         : usage.contextWindow;
       if (!Number.isFinite(window) || window <= 0) return;
       const percent = (usage.tokens / window) * 100;
-      if (percent < AUTO_COMPACT_PERCENT) return;
+      if (percent < autoCompactPercent) return;
       if (usage.tokens === lastContextCompactionTokens) return;
       lastContextCompactionTokens = usage.tokens;
       contextCompactionPending = true;
@@ -884,17 +889,20 @@ export default function copieSubagents(pi) {
       name: "memory_save",
       label: "Save Memory",
       description:
-        "Save one durable fact (<=400 chars, no secrets) into long-term memory. Personal defaults to global; project leads can only write their own project scope (promote_hint proposes a global candidate).",
+        "Save one durable fact (<=400 chars, no secrets) into long-term memory. Same key upserts. Personal: topic=user (or preference + confirmed_by=user) routes to global USER.md, topic=rules (or rule + confirmed_by=user) to RULES.md, topic=memory/core or pinned to MEMORY.md; project leads write their own project scope (promote_hint proposes a global candidate).",
       promptSnippet: "Save a durable preference/decision/lesson to long-term memory",
       promptGuidelines: [
         "Use memory_save only for facts that will matter next time and are not in the current context: user preferences, decisions, rules, lessons; never secrets or transient state.",
+        "Explicit user requests to remember something should be saved immediately with a stable key; implicit durable facts can be saved once confirmed or repeated.",
+        "Personal global preferences go to topic=user, global rules to topic=rules, project decisions/lessons to the project scope (or topics). Project leads never write global scope; use promote_hint for cross-project lessons.",
       ],
       parameters: {
         type: "object",
         properties: {
           text: { type: "string", description: "Conclusion-style fact, <=400 chars." },
           scope: { type: "string", description: "global | project:<id> | session:<id>" },
-          topic: { type: "string" },
+          topic: { type: "string", description: "Topic slug, or user/rules/memory/core to route to USER.md/RULES.md/MEMORY.md." },
+          key: { type: "string", description: "Stable upsert key; saving the same key updates the existing entry in place." },
           title: { type: "string" },
           tags: idList,
           importance: { type: "number", minimum: 1, maximum: 3 },
@@ -1545,6 +1553,21 @@ export default function copieSubagents(pi) {
           additionalProperties: false,
         },
         independent_verification_waiver: { type: "string" },
+        memory_suggestions: {
+          type: "array",
+          maxItems: 2,
+          description: "Optional durable facts worth remembering; forwarded to the parent, never written automatically.",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["preference", "decision", "rule", "lesson", "pattern", "fact", "note"] },
+              text: { type: "string" },
+              why: { type: "string" },
+            },
+            required: ["text"],
+            additionalProperties: false,
+          },
+        },
       },
       required: ["message"],
       additionalProperties: false,
@@ -1578,6 +1601,7 @@ export default function copieSubagents(pi) {
         acceptance_evidence: params.acceptance_evidence,
         independent_verification: params.independent_verification,
         independent_verification_waiver: params.independent_verification_waiver,
+        memory_suggestions: params.memory_suggestions,
       };
       const result = await control("report", payload, signal);
       return {

@@ -124,6 +124,9 @@ pub const PROJECT_WORKERS_MAX: u32 = 4;
 pub const COMPACT_PERCENT_DEFAULT: u32 = 80;
 pub const CLARIFY_ROUNDS_DEFAULT: u32 = 3;
 pub const CLARIFY_TIMEOUT_MIN_DEFAULT: u32 = 30;
+/// Per-project daily token budget; 0 disables the budget guard.
+pub const PROJECT_DAILY_BUDGET_DEFAULT: u64 = 0;
+pub const PROJECT_DAILY_BUDGET_CHOICES: [u64; 5] = [0, 100_000, 250_000, 500_000, 1_000_000];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -142,6 +145,8 @@ pub struct AgentsConfig {
     pub clarify_rounds: u32,
     /// Minutes before a waiting question is treated as timed out.
     pub clarify_timeout_min: u32,
+    /// Daily token budget for one project; 0 disables the budget guard.
+    pub project_daily_budget: u64,
     /// Shell used by agent commands: `auto`, `git_bash`, `powershell`, or a
     /// custom executable path. Independent of the terminal panel shell.
     pub shell: String,
@@ -165,6 +170,7 @@ impl Default for AgentsConfig {
             compact_percent: COMPACT_PERCENT_DEFAULT,
             clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
             clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
+            project_daily_budget: PROJECT_DAILY_BUDGET_DEFAULT,
             shell: copie_desktop_model::terminal_shell::AUTO.into(),
             personal_model: String::new(),
             project_model: String::new(),
@@ -182,6 +188,7 @@ impl AgentsConfig {
         self.compact_percent = self.compact_percent.clamp(50, 95);
         self.clarify_rounds = self.clarify_rounds.clamp(1, CLARIFY_ROUNDS_DEFAULT);
         self.clarify_timeout_min = self.clarify_timeout_min.clamp(5, 240);
+        self.project_daily_budget = self.project_daily_budget.min(1_000_000_000);
         self.shell = self.shell.trim().to_string();
         if self.shell.is_empty() {
             self.shell = copie_desktop_model::terminal_shell::AUTO.into();
@@ -532,6 +539,7 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "compact_percent",
         "clarify_rounds",
         "clarify_timeout_min",
+        "project_daily_budget",
         "shell",
         "personal_model",
         "project_model",
@@ -1515,6 +1523,7 @@ mod tests {
         assert_eq!(defaults.agents.compact_percent, 80);
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
+        assert_eq!(defaults.agents.project_daily_budget, 0);
         assert_eq!(defaults.agents.shell, "auto");
         assert!(defaults.agents.personal_model.is_empty());
         assert!(defaults.agents.project_model.is_empty());
@@ -1545,6 +1554,7 @@ mod tests {
             compact_percent: 75,
             clarify_rounds: 2,
             clarify_timeout_min: 45,
+            project_daily_budget: 250_000,
             shell: "git_bash".into(),
             personal_model: "openai/gpt-5".into(),
             project_model: "anthropic/claude-sonnet".into(),
@@ -1560,6 +1570,7 @@ mod tests {
         assert_eq!(text.matches("personal_model =").count(), 1);
         assert_eq!(text.matches("project_model =").count(), 1);
         assert_eq!(text.matches("worker_model =").count(), 1);
+        assert_eq!(text.matches("project_daily_budget =").count(), 1);
         let parsed = super::parse(&text, true).unwrap();
         assert_eq!(parsed.agents, next);
         assert_eq!(parsed.appearance.theme, "pure_black");
@@ -1575,6 +1586,7 @@ mod tests {
             compact_percent: 10,
             clarify_rounds: 0,
             clarify_timeout_min: 1,
+            project_daily_budget: u64::MAX,
             ..super::AgentsConfig::default()
         }
         .normalized();
@@ -1582,6 +1594,7 @@ mod tests {
         assert_eq!(clamped.compact_percent, 50);
         assert_eq!(clamped.clarify_rounds, 1);
         assert_eq!(clamped.clarify_timeout_min, 5);
+        assert_eq!(clamped.project_daily_budget, 1_000_000_000);
         let zero = super::AgentsConfig {
             project_workers: 0,
             clarify_rounds: 9,

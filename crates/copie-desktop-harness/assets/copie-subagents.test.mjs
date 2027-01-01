@@ -515,6 +515,38 @@ async function scenarioCompactionHooks() {
   await worker.close();
 }
 
+async function scenarioCompactThreshold() {
+  const makeCtx = (tokens, contextWindow, onCompact) => ({
+    ...testContext("compact-session"),
+    getContextUsage: () => ({ tokens, contextWindow }),
+    compact: onCompact,
+  });
+
+  // The configured compact_percent controls when the extension compacts.
+  const configured = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => (method === "config" ? { result: configReply({ compact_percent: 50 }) } : { result: {} }),
+  });
+  let compacted = 0;
+  await configured.pi.emit("session_start");
+  await configured.pi.emit("agent_settled", {}, makeCtx(55, 100, () => { compacted += 1; }));
+  assert.equal(compacted, 1, "compact_percent=50 compacts at 55%");
+  await configured.close();
+
+  // The default 80% threshold leaves the same usage alone.
+  const defaulted = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  let defaultCompacted = 0;
+  await defaulted.pi.emit("session_start");
+  await defaulted.pi.emit("agent_settled", {}, makeCtx(55, 100, () => { defaultCompacted += 1; }));
+  assert.equal(defaultCompacted, 0, "default 80% threshold does not compact at 55%");
+  await defaulted.close();
+}
+
 async function scenarioToolCalls() {
   const { pi, calls, close } = await loadExtension({
     role: "personal",
@@ -790,6 +822,7 @@ const SCENARIOS = {
   "dynamic-sections": scenarioDynamicSections,
   "task-segment": scenarioTaskSegment,
   "compaction-hooks": scenarioCompactionHooks,
+  "compact-threshold": scenarioCompactThreshold,
   "tool-calls": scenarioToolCalls,
   "integrity-checks": scenarioIntegrityChecks,
   "status-output-cap": scenarioStatusOutputCap,

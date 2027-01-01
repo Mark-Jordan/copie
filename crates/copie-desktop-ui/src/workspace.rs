@@ -8708,6 +8708,24 @@ impl Workspace {
                     next
                 },
             ))
+            .child(choice(
+                "settings-project-budget",
+                "Project daily token budget",
+                match agents.project_daily_budget {
+                    0 => crate::i18n::tr("Off").to_string(),
+                    value if value >= 1_000_000 => format!("{}M", value / 1_000_000),
+                    value => format!("{}k", value / 1_000),
+                },
+                |mut next| {
+                    let choices = crate::config::PROJECT_DAILY_BUDGET_CHOICES;
+                    next.project_daily_budget = choices
+                        .iter()
+                        .position(|value| *value == next.project_daily_budget)
+                        .map(|index| choices[(index + 1) % choices.len()])
+                        .unwrap_or(choices[0]);
+                    next
+                },
+            ))
             .child(self.render_agent_model_row(
                 "personal",
                 "Personal model",

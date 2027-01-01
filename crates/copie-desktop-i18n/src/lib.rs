@@ -773,6 +773,7 @@ zh_hans_table! {
     "The Personal Assistant forks into this directory and stays pinned above every project." => "个人助理将派生到该目录，并固定在所有项目上方。",
     "The Personal Assistant opens at startup and pins above your projects; it routes work to one Project Lead per project." => "个人助理在启动时打开并固定在项目上方；它为每个项目分配一个项目总管。",
     "Background wake lets the Personal Assistant resume an idle Project Lead for results, questions and blocked reports." => "后台唤醒让个人助理可以恢复空闲的项目总管，以取回结果、问题和阻塞报告。",
+    "Project daily token budget" => "项目每日 token 预算",
     "Personal model" => "个人助理模型",
     "Project Lead model" => "项目总管模型",
     "Worker model" => "子代理模型",

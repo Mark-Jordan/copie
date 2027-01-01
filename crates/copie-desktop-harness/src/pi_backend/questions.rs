@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const CLARIFY_ROUND_MAX: u32 = 3;
+pub const CLARIFY_TIMEOUT_MIN: u32 = 5;
+pub const CLARIFY_TIMEOUT_MAX: u32 = 240;
+pub const CLARIFY_TIMEOUT_DEFAULT_MIN: u32 = 30;
 pub const CLARIFY_MAX_QUESTIONS: usize = 4;
 pub const CLARIFY_MAX_CHARS: usize = 400;
 pub const CARD_MAX_CHARS: usize = 600;
@@ -412,8 +415,19 @@ impl QuestionStore {
         record
     }
 
-    /// Count one Personal -> Project clarify round. The fourth round is refused.
+    /// Count one Personal -> Project clarify round, using the contract default.
     pub fn begin_clarify(&self, question_id: &str, now: i64) -> Result<(QuestionRecord, u32), String> {
+        self.begin_clarify_with_limit(question_id, now, CLARIFY_ROUND_MAX)
+    }
+
+    /// Count one clarify round up to the configured limit (clamped 1..=3).
+    pub fn begin_clarify_with_limit(
+        &self,
+        question_id: &str,
+        now: i64,
+        max_rounds: u32,
+    ) -> Result<(QuestionRecord, u32), String> {
+        let max_rounds = max_rounds.clamp(1, CLARIFY_ROUND_MAX);
         let mut record = self
             .get(question_id)
             .ok_or_else(|| format!("E_LIMIT: unknown question {question_id}"))?;
@@ -423,9 +437,9 @@ impl QuestionStore {
                 record.state
             ));
         }
-        if record.round >= CLARIFY_ROUND_MAX {
+        if record.round >= max_rounds {
             return Err(format!(
-                "E_LIMIT: question {question_id} already used {CLARIFY_ROUND_MAX} clarify rounds"
+                "E_LIMIT: question {question_id} already used {max_rounds} clarify rounds"
             ));
         }
         record.round += 1;
@@ -433,6 +447,20 @@ impl QuestionStore {
         record.updated_at_ms = now;
         self.put(record.clone());
         Ok((record.clone(), record.round))
+    }
+
+    /// Set (or refresh) the question deadline from the configured timeout.
+    pub fn set_timeout(
+        &self,
+        question_id: &str,
+        timeout_min: u32,
+        now: i64,
+    ) -> Option<QuestionRecord> {
+        let mut record = self.get(question_id)?;
+        let timeout_min = timeout_min.clamp(CLARIFY_TIMEOUT_MIN, CLARIFY_TIMEOUT_MAX);
+        record.expires_at_ms = now.saturating_add(i64::from(timeout_min) * 60_000);
+        self.put(record.clone());
+        Some(record)
     }
 
     /// Only `ask_user` may move a question to `awaiting_user`; a Project Lead's
@@ -714,5 +742,20 @@ mod tests {
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].state, STATE_TIMED_OUT);
         assert!(store.begin_clarify(&record.question_id, 600).is_err());
+    }
+
+    #[test]
+    fn configured_clarify_rounds_and_timeout_are_enforced() {
+        let (_directory, store) = store();
+        let record = store.record_question("proj-1", "msg-1", "q", "", vec![], "", false, 1_000);
+        let timed = store.set_timeout(&record.question_id, 5, 1_000).unwrap();
+        assert_eq!(timed.expires_at_ms, 1_000 + 5 * 60_000);
+        assert_eq!(store.get(&record.question_id).unwrap().expires_at_ms, timed.expires_at_ms);
+
+        store.begin_clarify_with_limit(&record.question_id, 1_100, 1).unwrap();
+        let error = store.begin_clarify_with_limit(&record.question_id, 1_200, 1).unwrap_err();
+        assert!(error.contains("1 clarify rounds"), "{error}");
+        assert!(store.begin_clarify_with_limit(&record.question_id, 1_300, 0).is_err());
+        assert!(store.begin_clarify_with_limit(&record.question_id, 1_300, 99).is_ok());
     }
 }

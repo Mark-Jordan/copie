@@ -303,7 +303,7 @@ pub worker_function: Option<String>,  // dev|verify|review|research|docs|general
 侧栏约定（C 消费，不改语义）：
 - 分组：Personal 行按 `role=personal` 单独置顶，不挂任何子行、不进项目组；`role=project` 作为自己项目组（`row.project` 用项目根/名）的 root 行，**不嵌套到 Personal 下**；worker 按 `parent_session_id` 嵌套在项目总管下（缩进/间距，不用左竖线/树轨/装饰状态点）。
 - 配色（语义 token 派生，带文字 pill）：Personal `accent_personal`；用户项目组默认；Agent 创建项目组（`project_origin=agent`）`accent_agent` + pill「Agent 创建」；项目总管 `accent_lead` + pill「项目总管」；worker `dev`=blue / `verify`=green / `research`=amber / `review`=rose / `docs|general`=slate + 对应文字 pill。浅/深主题各自校验对比度（AA）。旧 Personal 会话保留在历史、不置顶、不挂子行。
-- 开关（`[agents]`，C 在 `config.rs` 加，默认值冻结）：`personal = true`（默认开启）、`background_wake = true`、`project_workers = 3`（1..=4）、`compact_percent = 80`（Personal 推荐 75）、可选 `clarify_rounds = 3`、`clarify_timeout_min = 30`。现有 `subagents`/`swarm` 保留。**v21 模型分层**：新增 `personal_model` / `project_model` / `worker_model`（默认空字符串 = 继承当前模型；值格式 `provider/id`）；Bridge 在 `base_options`（新会话/恢复）、`spawn_child_inner`（显式 `model` 参数优先）、`relocate_personal` 与 `apply_tier_model`（运行中会话下一回合）应用；只接受 Providers 中已启用且已配置的模型，失效/禁用时回退当前模型并记录 stderr。
+- 开关（`[agents]`，C 在 `config.rs` 加，默认值冻结）：`personal = true`（默认开启）、`background_wake = true`、`project_workers = 3`（1..=4）、`compact_percent = 80`（Personal 推荐 75）、可选 `clarify_rounds = 3`、`clarify_timeout_min = 30`。现有 `subagents`/`swarm` 保留。**v21 模型分层**：新增 `personal_model` / `project_model` / `worker_model`（默认空字符串 = 继承当前模型；值格式 `provider/id`）；Bridge 在 `base_options`（新会话/恢复）、`spawn_child_inner`（显式 `model` 参数优先）、`relocate_personal` 与 `apply_tier_model`（运行中会话下一回合）应用；只接受 Providers 中已启用且已配置的模型，失效/禁用时回退当前模型并记录 stderr。**v22 投递与预算接线**：`deliver_to_parent` 仅在 `DeliveryPolicy` 允许 wake 时才向 live 父会话注入，progress/notice 只入 pending；progress 在合并窗口内替换旧 pending，`flush_pending` 将多条 pending 合并为一条提示。`compact_percent`/`clarify_rounds`/`clarify_timeout_min` 从配置读取并生效（问题创建/刷新时写入 `expires_at_ms`，控制 RPC 边界调用 `expire_stale` 并释放等待项目）。新增 `project_daily_budget`（默认 0 = 关闭，u64）：`~/.copie/usage/<day>.json` 持久化每日 token（总量/项目/session/角色），`prompt_dynamic` 注入 `copie_budget`；项目达到 hard 100% 时 `project_send(dispatch)` 与 `spawn_child_inner` 返回 `E_BUDGET`。
 
 ## 6. 文件 ownership 矩阵（同一文件同一时间只有一个 owner）
 
@@ -350,7 +350,7 @@ pub fn audit_test_integrity(entry: &serde_json::Value);         // 追加 ~/.cop
 A 在 `mod.rs` 的 `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantStore`/策略引擎，并把 `memory_*`/`memory_candidates|promote|reject|feedback|demote` RPC 分支转发给 B 的 `memory.rs`（caller 由 A 从会话/记录绑定后传入）。A 负责 `E_TEST_*` 字段校验与 `test_integrity.jsonl` 调用（调 B 的 `audit_test_integrity`）。
 
 **B 的扩展（`copie-subagents.js`）依赖 A 的契约：**
-- `control("config")` 返回 `{subagents, swarm, personal, background_wake, project_workers, compact_percent, clarify_rounds, clarify_timeout_min, personal_model, project_model, worker_model}`。
+- `control("config")` 返回 `{subagents, swarm, personal, background_wake, project_workers, compact_percent, clarify_rounds, clarify_timeout_min, project_daily_budget, personal_model, project_model, worker_model}`。
 - 环境变量 `COPIE_AGENT_ROLE`/`COPIE_PROJECT_ID`/`COPIE_WORKER_FUNCTION`（A 在 spawn/resume 时设置）。
 - 所有新增 control RPC 名与参数见 §2；错误载荷见 §2.3。
 - 静态 system 由 A 在 `base_options` 用 B 的 `static_system()` 拼；B 只负责资产与 `before_agent_start` 动态段、工具矩阵（`syncTools`）、任务段校验/注入、压缩钩子、跨项目路径策略（工具层检查 + `E_SCOPE_AUTH_REQUIRED` 提示）、测试真实性字段透传。
@@ -358,7 +358,7 @@ A 在 `mod.rs` 的 `BridgeContext` 持有 `ProjectStore`/`QuestionStore`/`GrantS
 **C 依赖的冻结项（不依赖 A/B 实现细节）：**
 - `SessionInfo` 4 个新字段（§5）、`Command::RelocatePersonal { working_dir, request_id? }`、`Update::PersonalRelocated { session: SessionInfo, previous_session_id: String }`。
 - `[agents]` 配置字段与默认值（§5）。
-- 侧栏配色/分组语义（§5）；`config.rs` 的 `AgentsConfig` 新增字段 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`personal_model`/`project_model`/`worker_model`（全部 `#[serde(default)]`，`personal` 默认 true，三个模型字段默认空字符串）。
+- 侧栏配色/分组语义（§5）；`config.rs` 的 `AgentsConfig` 新增字段 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`project_daily_budget`/`personal_model`/`project_model`/`worker_model`（全部 `#[serde(default)]`，`personal` 默认 true，`project_daily_budget` 默认 0，三个模型字段默认空字符串）。
 - 截图 fixture：`scripts/screenshot.py` 构造带 `role/project_id/project_origin/worker_function` 的离线会话元数据。
 
 ## 8. 实施时最容易冲突的点

@@ -56,12 +56,21 @@
 | Clarify rounds | `clarify_rounds` | `3` | 每个问题的澄清轮数上限，范围 1..=3（Bridge 硬上限仍是 3） |
 | Clarify timeout (minutes) | `clarify_timeout_min` | `30` | 等待问题超时时间，范围 5..=240 分钟 |
 | Compact at (%) | `compact_percent` | `80` | 扩展触发上下文压缩的阈值，范围 50..=95（Personal 推荐 75） |
+| Project daily token budget | `project_daily_budget` | `0`（Off） | 每个项目每日 token 预算；0 关闭。80% 在 `copie_budget` 提醒降级，100% 拒绝新的自动派发和新 worker |
 | Personal model | `personal_model` | 空（跟随当前模型） | 个人助理绑定的模型路由 `provider/id`；点开从已启用且已配置的模型中选择 |
 | Project Lead model | `project_model` | 空（跟随当前模型） | 项目总管绑定的模型路由；留空继承当前模型 |
 | Worker model | `worker_model` | 空（跟随当前模型） | 所有 worker 绑定的模型路由；留空继承当前模型 |
 
 - 所有开关与数值改动立即写入 `[agents]` 并生效（Bridge 每回合读同一份 `config.toml`），
   重启后保持；越界数值在读取和保存时都会被夹到上述范围。
+- 投递纪律：progress/notice 永不唤醒空闲父会话（即使父会话进程在线），只进 pending；同一窗口内
+  progress 会替换旧 pending，下次打开/发消息时多条 pending 合并成一条提示。终态/问题类回报才按
+  冷却和每日上限唤醒父会话。
+- 澄清轮数与超时现在真正生效：超时问题转为 `timed_out` 并释放等待中的项目；`compact_percent`
+  由扩展每回合从 `control("config")` 读取。
+- token 用量按 UTC 日持久化到 `~/.copie/usage/<day>.json`（总量/项目/session/角色），
+  Personal 与项目总管每回合收到 `copie_budget` 动态段；设置项目日预算后，达到 hard 上限会拒绝
+  新的 `project_dispatch` 与 worker spawn（`E_BUDGET`），已发出的结果/问题仍可送达。
 - 开关是 pill 行：左边是名称，右边显示 `On` / `Off` 或当前数值；点一下切换（数值按档循环）。
 - 模型行点开后列出已启用且已配置的模型路由（加 Default）：选择后只绑定该层级，新绑定在下一回合/新会话生效；清空绑定在会话下次启动或恢复时回到默认模型。默认空值表示所有层级继承同一个当前模型，单模型用户无需改动。只有启用的层级模型会通过 `--model` 或运行中 `set_model` 应用；已失效/禁用的配置会回退到当前模型而不是让会话起不来。
 

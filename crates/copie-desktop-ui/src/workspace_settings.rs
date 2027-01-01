@@ -1035,6 +1035,7 @@ mod tests {
             ("agents", "settings-clarify-rounds"),
             ("agents", "settings-clarify-timeout"),
             ("agents", "settings-compact-percent"),
+            ("agents", "settings-project-budget"),
             ("agents", "settings-personal-model"),
             ("agents", "settings-project-model"),
             ("agents", "settings-worker-model"),

@@ -7,7 +7,7 @@
 
 use super::rpc::PiSpawnOptions;
 use super::{
-    grants, messages, projects, prompts, questions,
+    grants, messages, projects, prompts, questions, usage,
 };
 use super::*;
 
@@ -65,6 +65,8 @@ pub struct AgentsConfig {
     pub clarify_rounds: u32,
     /// Minutes before a waiting question is treated as timed out.
     pub clarify_timeout_min: u32,
+    /// Daily token budget for one project; 0 disables the budget guard.
+    pub project_daily_budget: u64,
     /// Optional model route (`provider/id`) bound to the Personal Assistant.
     pub personal_model: String,
     /// Optional model route bound to Project Leads.
@@ -84,6 +86,7 @@ impl Default for AgentsConfig {
             compact_percent: 80,
             clarify_rounds: questions::CLARIFY_ROUND_MAX,
             clarify_timeout_min: 30,
+            project_daily_budget: 0,
             personal_model: String::new(),
             project_model: String::new(),
             worker_model: String::new(),
@@ -136,6 +139,13 @@ fn config_at(path: &Path) -> AgentsConfig {
             .and_then(|value| u32::try_from(value).ok())
             .unwrap_or(default)
     };
+    let number_u64 = |key: &str, default: u64| {
+        table
+            .get(key)
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u64::try_from(value).ok())
+            .unwrap_or(default)
+    };
     let text = |key: &str| {
         table
             .get(key)
@@ -161,10 +171,17 @@ fn config_at(path: &Path) -> AgentsConfig {
         },
         project_workers: number("project_workers", default.project_workers)
             .clamp(1, MAX_PROJECT_WORKERS as u32),
-        compact_percent: number("compact_percent", default.compact_percent).clamp(30, 95),
+        compact_percent: number("compact_percent", default.compact_percent).clamp(50, 95),
         clarify_rounds: number("clarify_rounds", default.clarify_rounds)
             .clamp(1, questions::CLARIFY_ROUND_MAX),
-        clarify_timeout_min: number("clarify_timeout_min", default.clarify_timeout_min),
+        clarify_timeout_min: number("clarify_timeout_min", default.clarify_timeout_min).clamp(
+            questions::CLARIFY_TIMEOUT_MIN,
+            questions::CLARIFY_TIMEOUT_MAX,
+        ),
+        project_daily_budget: number_u64(
+            "project_daily_budget",
+            default.project_daily_budget,
+        ),
         personal_model: text("personal_model"),
         project_model: text("project_model"),
         worker_model: text("worker_model"),
@@ -826,6 +843,29 @@ impl SubagentStore {
             .entry(parent_session_id.to_string())
             .or_insert_with(|| read_pending_from(&self.directory, parent_session_id));
         queue.push_back(content);
+        let _ = write_pending_to(&self.directory, parent_session_id, queue);
+    }
+
+    /// Replace a queued report when the policy merged a newer progress update
+    /// into it; if the old report was already delivered, queue the new one.
+    pub(super) fn replace_pending(
+        &self,
+        parent_session_id: &str,
+        previous: &str,
+        content: String,
+    ) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let queue = pending
+            .entry(parent_session_id.to_string())
+            .or_insert_with(|| read_pending_from(&self.directory, parent_session_id));
+        if let Some(index) = queue.iter().rposition(|item| item == previous) {
+            queue[index] = content;
+        } else {
+            queue.push_back(content);
+        }
         let _ = write_pending_to(&self.directory, parent_session_id, queue);
     }
 
@@ -1583,6 +1623,7 @@ pub(super) fn handle_rpc(
     method: &str,
     params: &Value,
 ) -> Result<Value, String> {
+    expire_questions(ctx);
     match method {
         "config" => {
             let config = config();
@@ -1595,6 +1636,7 @@ pub(super) fn handle_rpc(
                 "compact_percent": config.compact_percent,
                 "clarify_rounds": config.clarify_rounds,
                 "clarify_timeout_min": config.clarify_timeout_min,
+                "project_daily_budget": config.project_daily_budget,
                 "personal_model": config.personal_model,
                 "project_model": config.project_model,
                 "worker_model": config.worker_model,
@@ -1833,6 +1875,12 @@ fn spawn_child_inner(
     let parent_meta = ensure_root_parent(ctx, parent_id)?;
     let parent_file = parent_meta.path.clone();
     let parent_caller = resolve_caller(ctx, parent_id);
+    if let Some(project_id) = parent_caller.project_id.as_deref() {
+        let budget = project_budget_status(ctx, project_id);
+        if let Some(reason) = budget_block_reason(project_id, &budget) {
+            return Err(reason);
+        }
+    }
     let _spawn_guard = ctx.subagents.lock_spawn();
     ctx.subagents.ensure_spawn_allowed(
         parent_id,
@@ -2416,6 +2464,10 @@ fn report_to_parent(
                         needs_user.unwrap_or(false),
                         now,
                     );
+                    let record = ctx
+                        .questions
+                        .set_timeout(&record.question_id, config().clarify_timeout_min, now)
+                        .unwrap_or(record);
                     question_id = Some(record.question_id.clone());
                     ctx.projects.update(&project_id, |project| {
                         project.status = projects::STATUS_WAITING_AGENT.into();
@@ -2614,6 +2666,9 @@ fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Va
             .unwrap_or_default();
         if !memory.trim().is_empty() {
             sections.insert("copie_memory".into(), json!(memory));
+        }
+        if let Some(budget) = budget_section(ctx, &caller) {
+            sections.insert("copie_budget".into(), json!(budget));
         }
     }
     if caller.role == "personal" {
@@ -2818,6 +2873,10 @@ fn project_send(
     let now = now_ms();
     match kind.as_str() {
         "dispatch" => {
+            let budget = project_budget_status(ctx, &project_id);
+            if let Some(reason) = budget_block_reason(&project_id, &budget) {
+                return Err(reason);
+            }
             let task_id = projects::new_id("task");
             let message_id = projects::new_id("msg");
             // A dispatch must carry a completed IntentBrief: the project lead
@@ -2932,6 +2991,26 @@ fn project_send(
     }
 }
 
+/// Mark questions past their configured deadline as timed out and release a
+/// project that was waiting on them. Called at every control RPC boundary.
+fn expire_questions(ctx: &BridgeContext) {
+    let expired = ctx.questions.expire_stale(now_ms());
+    for record in expired {
+        if record.project_id.is_empty() {
+            continue;
+        }
+        ctx.projects.update(&record.project_id, |project| {
+            if matches!(
+                project.status.as_str(),
+                projects::STATUS_WAITING_AGENT | projects::STATUS_WAITING_USER
+            ) {
+                project.status = projects::STATUS_IDLE.into();
+                project.last_summary = format!("question {} timed out", record.question_id);
+            }
+        });
+    }
+}
+
 fn project_clarify(
     ctx: &BridgeContext,
     caller_session_id: &str,
@@ -2956,7 +3035,11 @@ fn project_clarify(
         return Err("E_SCOPE_DENIED: that question belongs to another project".into());
     }
     let now = now_ms();
-    let (_, round) = ctx.questions.begin_clarify(&question_id, now)?;
+    let (_, round) = ctx.questions.begin_clarify_with_limit(
+        &question_id,
+        now,
+        config().clarify_rounds,
+    )?;
     let mut lines = vec![format!(
         "[Message from {}] (clarify round {round})",
         personal_display_name()
@@ -3119,6 +3202,13 @@ fn ask_user(
         &recommendation,
         now,
     )?;
+    if let Some(refreshed) = ctx.questions.set_timeout(
+        &record.question_id,
+        config().clarify_timeout_min,
+        now,
+    ) {
+        record = refreshed;
+    }
     if let Some(project_id) = &project_id {
         ctx.projects.update(project_id, |project| {
             project.status = projects::STATUS_WAITING_USER.into();
@@ -3413,6 +3503,12 @@ fn swarm_spawn(
                 .into(),
         );
     }
+    if let Some(project_id) = caller.project_id.as_deref() {
+        let budget = project_budget_status(ctx, project_id);
+        if let Some(reason) = budget_block_reason(project_id, &budget) {
+            return Err(reason);
+        }
+    }
     let worker_function = param_string(params, "worker_function")
         .unwrap_or_else(|| "general".to_string());
     if prompts::WorkerFunction::parse(&worker_function).is_none() {
@@ -3645,6 +3741,7 @@ pub(super) fn deliver_to_parent(
         kind: kind.to_string(),
         to_session_id: parent_session_id.to_string(),
         summary: content.clone(),
+        body: Some(content.clone()),
         ..Default::default()
     };
     let decision = ctx
@@ -3655,22 +3752,29 @@ pub(super) fn deliver_to_parent(
     if decision.duplicate {
         return;
     }
-    let command = PiSessionCommand::Inject {
-        content: content.clone(),
-        mode: InjectMode::FollowUp,
-        display: true,
-        reply: None,
-        trigger: RunTrigger::ParentMessage,
-    };
-    if route(&ctx.workers, parent_session_id, command) {
-        ctx.policy
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .note_delivered(parent_session_id, now);
-        return;
-    }
-    if decision.wake
-        && inject_to_worker(
+    let content = decision
+        .message
+        .body
+        .clone()
+        .unwrap_or_else(|| decision.message.summary.clone());
+    // Only a policy-approved wake may start a turn. A live but idle parent is
+    // still idle: progress/notice reports wait in pending instead of waking it.
+    if decision.wake {
+        let command = PiSessionCommand::Inject {
+            content: content.clone(),
+            mode: InjectMode::FollowUp,
+            display: true,
+            reply: None,
+            trigger: RunTrigger::ParentMessage,
+        };
+        if route(&ctx.workers, parent_session_id, command) {
+            ctx.policy
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .note_delivered(parent_session_id, now);
+            return;
+        }
+        if inject_to_worker(
             ctx,
             parent_session_id,
             content.clone(),
@@ -3678,10 +3782,17 @@ pub(super) fn deliver_to_parent(
             true,
         )
         .is_ok()
-    {
-        return;
+        {
+            return;
+        }
     }
-    ctx.subagents.push_pending(parent_session_id, content);
+    if let Some(previous) = decision.replaces {
+        let previous_content = previous.body.unwrap_or(previous.summary);
+        ctx.subagents
+            .replace_pending(parent_session_id, &previous_content, content);
+    } else {
+        ctx.subagents.push_pending(parent_session_id, content);
+    }
 }
 
 #[cfg(test)]
@@ -3837,6 +3948,31 @@ mod tests {
     }
 
     #[test]
+    fn project_daily_budget_parses_and_usage_feeds_copie_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        fs::write(&path, "[agents]\nproject_daily_budget = 1000\n").unwrap();
+        assert_eq!(config_at(&path).project_daily_budget, 1000);
+
+        let (ctx, _project) = personal_and_project(directory.path());
+        record_token_usage(&ctx, "personal-1", 600);
+        record_token_usage(&ctx, "lead-1", 450);
+        let personal = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        let budget = personal["sections"]["copie_budget"].as_str().unwrap();
+        assert!(budget.contains("总计 1050"), "{budget}");
+        assert!(budget.contains("Personal 600"), "{budget}");
+        assert!(budget.contains("项目总管 450"), "{budget}");
+
+        // Budget state is pure: soft at 80%, hard at 100%.
+        assert_eq!(usage::budget_state(799, 1000).level, usage::BudgetLevel::Ok);
+        assert_eq!(usage::budget_state(800, 1000).level, usage::BudgetLevel::Soft);
+        let hard = usage::budget_state(1000, 1000);
+        assert_eq!(hard.level, usage::BudgetLevel::Hard);
+        assert!(budget_block_reason("proj-1", &hard).unwrap().starts_with("E_BUDGET:"));
+        assert!(budget_block_reason("proj-1", &usage::budget_state(999, 1000)).is_none());
+    }
+
+    #[test]
     fn config_without_agents_section_keeps_the_personal_agent_on() {
         // Existing users have a config with only [workspace]/[appearance].
         let directory = tempfile::tempdir().unwrap();
@@ -3853,6 +3989,7 @@ mod tests {
         assert_eq!(config.compact_percent, 80);
         assert_eq!(config.clarify_rounds, 3);
         assert_eq!(config.clarify_timeout_min, 30);
+        assert_eq!(config.project_daily_budget, 0);
         assert!(config.personal_model.is_empty());
         assert!(config.project_model.is_empty());
         assert!(config.worker_model.is_empty());
@@ -3921,6 +4058,44 @@ mod tests {
         store.push_pending("parent", "two".into());
         assert_eq!(store.take_pending("parent"), vec!["one", "two"]);
         assert!(store.take_pending("parent").is_empty());
+    }
+
+    #[test]
+    fn progress_never_wakes_a_live_parent_and_merges_in_pending() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        ctx.subagents.put(record("child", "parent-a", "running"));
+        let (parent_tx, parent_rx) = channel();
+        lock_workers(&ctx.workers).insert("parent-a".into(), parent_tx);
+
+        deliver_to_parent(&ctx, "parent-a", messages::KIND_PROGRESS, "step 1".into());
+        assert!(parent_rx.try_recv().is_err(), "progress must not start a turn");
+        deliver_to_parent(&ctx, "parent-a", messages::KIND_PROGRESS, "step 2".into());
+        assert!(parent_rx.try_recv().is_err(), "merged progress must not start a turn");
+        let pending = ctx.subagents.take_pending("parent-a");
+        assert_eq!(pending, vec!["step 2".to_string()]);
+
+        deliver_to_parent(&ctx, "parent-a", messages::KIND_NOTICE, "fyi".into());
+        assert!(parent_rx.try_recv().is_err(), "notice must not start a turn");
+        assert_eq!(ctx.subagents.take_pending("parent-a"), vec!["fyi".to_string()]);
+
+        deliver_to_parent(&ctx, "parent-a", messages::KIND_RESULT, "done".into());
+        let PiSessionCommand::Inject { content, .. } = parent_rx.try_recv().unwrap() else {
+            panic!("expected a result wake");
+        };
+        assert_eq!(content, "done");
+    }
+
+    #[test]
+    fn queued_progress_replaces_the_previous_progress() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        store.push_pending("parent", "step 1".into());
+        store.replace_pending("parent", "step 1", "step 2".into());
+        assert_eq!(store.take_pending("parent"), vec!["step 2".to_string()]);
+        store.push_pending("parent", "other".into());
+        store.replace_pending("parent", "missing", "new".into());
+        assert_eq!(store.take_pending("parent"), vec!["other".to_string(), "new".to_string()]);
     }
 
     #[test]
@@ -4985,11 +5160,14 @@ mod tests {
         assert_eq!(result["status"], "pending");
         assert!(result["pending_id"].as_str().unwrap().starts_with("req-"));
         assert_eq!(ctx.grants.pending_requests().len(), 1);
-        // Personal is told a request is waiting; a worker cannot ask.
-        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
-            panic!("expected a notice to Personal");
-        };
-        assert!(content.contains("cross-project request"), "{content}");
+        // Personal is told a request is waiting; a notice never wakes it.
+        assert!(
+            personal_rx.try_recv().is_err(),
+            "notice must wait in pending instead of starting a Personal turn"
+        );
+        let pending = ctx.subagents.take_pending("personal-1");
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].contains("cross-project request"), "{:?}", pending);
         ctx.subagents.put(record("w1", "lead-1", "running"));
         let error = handle_rpc(
             &ctx,

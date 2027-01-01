@@ -15,6 +15,7 @@ mod questions;
 mod rpc;
 mod sessions;
 pub(crate) mod subagents;
+mod usage;
 #[cfg(test)]
 mod e2e_tests;
 
@@ -471,12 +472,24 @@ fn unwatch_session(workers: &SharedWorkers, session_id: &str) {
 }
 
 /// Deliver reports queued for an idle session when it is opened or messaged.
+/// Multiple reports are batched into one prompt so they cost one parent turn.
 fn flush_pending(ctx: &BridgeContext, session_id: &str) {
-    for content in ctx.subagents.take_pending(session_id) {
-        if subagents::inject_to_worker(ctx, session_id, content, InjectMode::FollowUp, true)
-            .is_err()
-        {
-            break;
+    let pending = ctx.subagents.take_pending(session_id);
+    if pending.is_empty() {
+        return;
+    }
+    let content = if pending.len() == 1 {
+        pending[0].clone()
+    } else {
+        format!(
+            "[{} queued agent reports]\n\n{}",
+            pending.len(),
+            pending.join("\n\n---\n\n")
+        )
+    };
+    if subagents::inject_to_worker(ctx, session_id, content, InjectMode::FollowUp, true).is_err() {
+        for item in pending {
+            ctx.subagents.push_pending(session_id, item);
         }
     }
 }
@@ -1954,6 +1967,11 @@ impl WorkerState {
                         .effective_context_window()
                         .map(|window| window as usize),
                 });
+                subagents::record_token_usage(
+                    &self.ctx,
+                    &self.session_id,
+                    input + output + cache_read + cache_write,
+                );
             }
         }
     }
@@ -2528,14 +2546,18 @@ mod tests {
             ctx.clone(),
         );
         state.handle_event(json!({"type": "agent_settled"}));
-        let PiSessionCommand::Inject { content, .. } = personal_rx.try_recv().unwrap() else {
-            panic!("expected one reminder notice");
-        };
-        assert!(content.contains(&record.question_id), "{content}");
-        assert!(content.contains("Which token format?"), "{content}");
+        assert!(
+            personal_rx.try_recv().is_err(),
+            "a reminder notice waits in pending instead of waking Personal"
+        );
+        let pending = ctx.subagents.take_pending("personal-1");
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].contains(&record.question_id), "{:?}", pending);
+        assert!(pending[0].contains("Which token format?"), "{:?}", pending);
         // The same question is never reminded twice.
         state.handle_event(json!({"type": "agent_settled"}));
         assert!(personal_rx.try_recv().is_err());
+        assert!(ctx.subagents.take_pending("personal-1").is_empty());
         // Answering closes it; nothing is reminded afterwards.
         ctx.questions
             .answer(&record.question_id, "B", "personal", None, subagents::now_ms())
