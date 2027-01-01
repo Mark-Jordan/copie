@@ -1052,6 +1052,8 @@ pub(super) struct BridgeContext {
     pub memory_store: Arc<memory::MemoryStore>,
     /// Advisory file-touch table for sessions sharing a project root.
     pub coordination: Arc<coordination::FileTouches>,
+    /// Short write leases so concurrent `edit`/`write` tools run one at a time.
+    pub leases: Arc<coordination::FileLeases>,
     /// Where `personal.json` lives (the state directory; tests redirect it).
     pub personal_dir: PathBuf,
     /// Where audit files are appended (tests redirect it).
@@ -1084,6 +1086,7 @@ impl BridgeContext {
             memory_turn: Arc::new(Mutex::new(HashMap::new())),
             memory_store: Arc::new(memory::MemoryStore::at_default()),
             coordination: Arc::new(coordination::FileTouches::new()),
+            leases: Arc::new(coordination::FileLeases::new()),
             personal_dir: state.clone(),
             audit_dir: state.join("audit"),
         }
@@ -1780,6 +1783,9 @@ pub(super) fn handle_rpc(
         }
         "file_check" => file_check_rpc(ctx, caller_session_id, params),
         "file_touch" => file_touch_rpc(ctx, caller_session_id, params),
+        "file_seen" => file_seen_rpc(ctx, caller_session_id, params),
+        "file_lease" => file_lease_rpc(ctx, caller_session_id, params),
+        "file_release" => file_release_rpc(ctx, caller_session_id, params),
         "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id, params),
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
@@ -3144,6 +3150,131 @@ fn file_touch_rpc(
     }))
 }
 
+/// Record that a session read a file, so a later write can tell whether a peer
+/// changed it in between. Only a successful `read` tool reports this.
+fn file_seen_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    if !config().coordination {
+        return Ok(json!({"ok": true}));
+    }
+    let caller = resolve_caller(ctx, caller_session_id);
+    let Some(root) = caller_root(&caller) else {
+        return Ok(json!({"ok": true}));
+    };
+    let Some(raw_path) = param_string(params, "path") else {
+        return Ok(json!({"ok": true}));
+    };
+    let Some((path_key, _)) = coordination::normalize_touch_path(&root, &raw_path) else {
+        return Ok(json!({"ok": true}));
+    };
+    ctx.coordination.mark_seen(caller_session_id, &path_key, now_ms());
+    Ok(json!({"ok": true}))
+}
+
+/// Take the short exclusive write lease for one file. The call blocks until an
+/// earlier session releases it, the wait window runs out, or the session ends.
+/// The caller identity always comes from the token, never from `params`.
+fn file_lease_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let noop = || {
+        json!({
+            "granted": true,
+            "lease_id": null,
+            "stale": false,
+            "waited_ms": 0,
+        })
+    };
+    if !config().coordination {
+        return Ok(noop());
+    }
+    let caller = resolve_caller(ctx, caller_session_id);
+    let Some(root) = caller_root(&caller) else {
+        return Ok(noop());
+    };
+    let Some(raw_path) = param_string(params, "path") else {
+        return Ok(noop());
+    };
+    let Some((path_key, display_path)) = coordination::normalize_touch_path(&root, &raw_path)
+    else {
+        return Ok(noop());
+    };
+    let wait_ms = params
+        .get("wait_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(coordination::DEFAULT_LEASE_WAIT_MS);
+    let now = now_ms();
+    match ctx
+        .leases
+        .acquire(caller_session_id, &path_key, wait_ms, now)
+    {
+        coordination::LeaseOutcome::Granted {
+            lease_id,
+            waited_ms,
+        } => {
+            let peer = ctx
+                .coordination
+                .stale_peer(caller_session_id, &root, &path_key, now);
+            let reason = peer
+                .as_ref()
+                .map(|peer| coordination::format_stale_notice(peer, now));
+            let mut value = json!({
+                "granted": true,
+                "lease_id": lease_id,
+                "waited_ms": waited_ms,
+                "stale": reason.is_some(),
+                "path": display_path,
+            });
+            if let Some(reason) = reason {
+                value["reason"] = json!(reason);
+            }
+            Ok(value)
+        }
+        coordination::LeaseOutcome::TimedOut {
+            holder,
+            waiters_ahead,
+        } => {
+            let holder_label = holder
+                .as_deref()
+                .map(|session_id| session_label(ctx, session_id))
+                .filter(|label| !label.trim().is_empty());
+            let notice = coordination::format_lease_timeout_notice(
+                holder_label.as_deref(),
+                &display_path,
+            );
+            Ok(json!({
+                "granted": false,
+                "timeout": true,
+                "holder": holder_label,
+                "waiters_ahead": waiters_ahead,
+                "path": display_path,
+                "notice": notice,
+            }))
+        }
+    }
+}
+
+/// Release a lease by id. A repeated or foreign release is ignored.
+fn file_release_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let lease_id = param_string(params, "lease_id").unwrap_or_default();
+    let released = ctx.leases.release(caller_session_id, &lease_id);
+    Ok(json!({"ok": true, "released": released}))
+}
+
+fn session_label(ctx: &BridgeContext, session_id: &str) -> String {
+    let caller = resolve_caller(ctx, session_id);
+    caller_label(ctx, &caller)
+}
+
 /// Tell each session which peers share its working tree and what they last
 /// edited. Omitted when alone so the prompt prefix stays stable.
 fn parallel_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
@@ -3209,7 +3340,7 @@ fn parallel_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
         lines.push(format!("- {label} ({status}){last}"));
     }
     Some(format!(
-        "# Parallel sessions in this project\nOther sessions share this working tree:\n{}\nBefore editing a shared file, read the latest content and coordinate; file-activity notices are advisory, not locks.",
+        "# Parallel sessions in this project\nOther sessions share this working tree:\n{}\nBefore editing a shared file, read the latest content and coordinate. Writes to one file are serialized by a short lease (first come, first served); a write after a peer changed the file is refused until you re-read it.",
         lines.join("\n")
     ))
 }
@@ -6581,13 +6712,112 @@ mod tests {
     }
 
     #[test]
+    fn write_leases_block_a_second_session_and_refuse_a_stale_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let root = projects::canonical_root(directory.path());
+        ctx.subagents.put(SubagentRecord {
+            cwd: Some(root.clone()),
+            project_id: Some("proj-1".into()),
+            status: "running".into(),
+            ..record("w1", "lead-1", "running")
+        });
+        ctx.subagents.put(SubagentRecord {
+            cwd: Some(root.clone()),
+            project_id: Some("proj-1".into()),
+            status: "running".into(),
+            ..record("w2", "lead-1", "running")
+        });
+
+        // w2 reads the file first.
+        handle_rpc(&ctx, "w2", "file_seen", &json!({"path": "src/lib.rs"})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+
+        // w1 holds the lease while its edit runs.
+        let first = handle_rpc(
+            &ctx,
+            "w1",
+            "file_lease",
+            &json!({"path": "src/lib.rs", "wait_ms": 0}),
+        )
+        .unwrap();
+        assert_eq!(first["granted"], true);
+        assert_eq!(first["stale"], false);
+        let lease = first["lease_id"].as_str().unwrap().to_string();
+
+        // w2 waits and times out while w1 holds it.
+        let blocked = handle_rpc(
+            &ctx,
+            "w2",
+            "file_lease",
+            &json!({"path": "src/lib.rs", "wait_ms": 30}),
+        )
+        .unwrap();
+        assert_eq!(blocked["granted"], false);
+        assert_eq!(blocked["timeout"], true);
+        assert_eq!(blocked["holder"], "label-w1");
+        assert!(blocked["notice"].as_str().unwrap().contains("without the write lease"));
+
+        // w1 finishes its edit, reports it, then releases the lease.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        handle_rpc(
+            &ctx,
+            "w1",
+            "file_touch",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        handle_rpc(&ctx, "w1", "file_release", &json!({"lease_id": lease})).unwrap();
+
+        // w2 now gets the lease, but the file changed since its read: stale.
+        let second = handle_rpc(
+            &ctx,
+            "w2",
+            "file_lease",
+            &json!({"path": "src/lib.rs", "wait_ms": 0}),
+        )
+        .unwrap();
+        assert_eq!(second["granted"], true);
+        assert_eq!(second["stale"], true);
+        let reason = second["reason"].as_str().unwrap();
+        assert!(reason.contains("label-w1"), "{reason}");
+        assert!(reason.contains("after you last read it"), "{reason}");
+        let lease2 = second["lease_id"].as_str().unwrap().to_string();
+
+        // Another session cannot release a lease it does not hold.
+        let foreign = handle_rpc(&ctx, "w1", "file_release", &json!({"lease_id": lease2})).unwrap();
+        assert_eq!(foreign["released"], false);
+
+        // Reading again clears the staleness once the lease is released.
+        handle_rpc(&ctx, "w2", "file_release", &json!({"lease_id": lease2})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        handle_rpc(&ctx, "w2", "file_seen", &json!({"path": "src/lib.rs"})).unwrap();
+        let third = handle_rpc(
+            &ctx,
+            "w2",
+            "file_lease",
+            &json!({"path": "src/lib.rs", "wait_ms": 0}),
+        )
+        .unwrap();
+        assert_eq!(third["granted"], true);
+        assert_eq!(third["stale"], false);
+        handle_rpc(
+            &ctx,
+            "w2",
+            "file_release",
+            &json!({"lease_id": third["lease_id"].as_str().unwrap()}),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn parallel_section_lists_peers_and_is_omitted_when_alone() {
         let directory = tempfile::tempdir().unwrap();
         let (ctx, _project) = personal_and_project(directory.path());
         let dynamic = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
         let parallel = dynamic["sections"]["copie_parallel"].as_str().unwrap();
         assert!(parallel.contains("project-proj-1 (idle)"), "{parallel}");
-        assert!(parallel.contains("advisory, not locks"), "{parallel}");
+        assert!(parallel.contains("serialized by a short lease"), "{parallel}");
 
         // A lone project lead sees no peers (Personal lives in a different root).
         let lone_dir = directory.path().join("lone");

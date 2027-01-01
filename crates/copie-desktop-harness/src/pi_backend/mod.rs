@@ -2553,6 +2553,10 @@ fn session_worker(
     // id it actually owns. The creation closures only know the id they were
     // handed, which leaves `live_personal` pointing at a dead worker.
     sessions::clear_personal_live(&current);
+    // A worker that dies mid-write or mid-wait must not keep a lease, its
+    // stale-read marks, or a queue slot alive for the rest of the TTL.
+    context.coordination.clear_session(&current);
+    context.leases.clear_session(&current);
 }
 
 /// A string field of a pi record, empty when absent.

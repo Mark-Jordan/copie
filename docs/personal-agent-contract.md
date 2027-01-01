@@ -231,6 +231,9 @@ struct TaskBrief {
 - `config`：返回增加 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`project_daily_budget`/`task_token_budget`/`compact_strategy`/`coordination`/三个层级模型字段供扩展 `syncTools` 使用。
 - `file_check`：参数 `{session_id, path, op}`；返回 `{notice, path, op, peers}`。只在 `coordination=true` 时返回同项目根其它会话最近 30 分钟对同一文件的修改提示；不阻断。
 - `file_touch`：参数 `{session_id, path, op}`；成功修改后调用。记录触达并通知最近改过同一文件的同项目 peer（运行中 steer，空闲 pending）；返回 `{ok, notified, notice, path}`。
+- `file_seen`：参数 `{path}`；成功的 `read` 工具调用后上报。记录该会话最近一次读到该文件的时间，用于后续判断“陈旧读”。
+- `file_lease`：参数 `{path, op?, wait_ms?}`；`write`/`edit` 的 `tool_call` 在工具执行前调用。按会话 FIFO 授予同一文件的短期独占租约；持有者未释放时请求阻塞等待（上限 `max(wait_ms, 30s)`；默认 10s）。返回 `{granted, lease_id, waited_ms, stale, path, reason?}`；超时返回 `{granted:false, timeout:true, holder?, waiters_ahead, notice}`。`stale=true` 表示本会话上次读之后有其他会话改过该文件，调用方应阻止本次写入并提示先重读。`coordination=false` 时直接放行（`granted:true`）。
+- `file_release`：参数 `{lease_id}`；`tool_result`/`tool_execution_end` 释放租约，重复或他人租约 id 被忽略；返回 `{ok, released}`。
 
 ### 2.3 错误码
 

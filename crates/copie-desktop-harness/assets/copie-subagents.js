@@ -449,10 +449,15 @@ function buildFreshCompaction(preparation, messages) {
   return { summary: lines.join("\n"), tokensBefore: Number(preparation?.tokensBefore) || 0 };
 }
 
+function toolArgs(event) {
+  const args = event?.input || event?.args || {};
+  return args && typeof args === "object" ? args : {};
+}
+
 function toolTouchPath(event) {
   const op = String(event?.toolName || "").toLowerCase();
   if (op !== "edit" && op !== "write" && op !== "apply_patch") return "";
-  const input = event?.input || {};
+  const input = toolArgs(event);
   const raw =
     typeof input.path === "string"
       ? input.path
@@ -461,6 +466,21 @@ function toolTouchPath(event) {
         : "";
   return raw.trim();
 }
+
+function toolReadPath(event) {
+  if (String(event?.toolName || "").toLowerCase() !== "read") return "";
+  const input = toolArgs(event);
+  return typeof input.path === "string" ? input.path.trim() : "";
+}
+
+// tool_call and tool_result both carry toolCallId; tool_execution_end does too.
+function leaseKey(event, path) {
+  const callId = typeof event?.toolCallId === "string" ? event.toolCallId : "";
+  return `${callId || event?.toolName || "tool"}|${path}`;
+}
+
+// How long a modifying tool waits behind an earlier session's write lease.
+const LEASE_WAIT_MS = 10000;
 
 let contextCompactionPending = false;
 let lastContextCompactionTokens = null;
@@ -621,6 +641,21 @@ export default function copieSubagents(pi) {
     }
   });
 
+  const pendingLeases = new Map();
+
+  async function releaseHeldLease(event) {
+    const path = toolTouchPath(event) || toolReadPath(event);
+    const key = leaseKey(event, path);
+    const leaseId = pendingLeases.get(key);
+    if (!leaseId) return;
+    pendingLeases.delete(key);
+    try {
+      await control("file_release", { lease_id: leaseId });
+    } catch {
+      // The Bridge reclaims an unreleased lease on session end or after TTL.
+    }
+  }
+
   pi.on("tool_call", async (event, ctx) => {
     if (!coordinationEnabled) return;
     const path = toolTouchPath(event);
@@ -641,21 +676,77 @@ export default function copieSubagents(pi) {
     } catch {
       // Coordination is advisory; a failed check never blocks the tool.
     }
+    // Short write lease: the first writer runs, a later writer waits in line,
+    // and a write based on a stale read is refused so the model re-reads first.
+    try {
+      const lease = await control("file_lease", {
+        path,
+        op: event.toolName,
+        wait_ms: LEASE_WAIT_MS,
+      });
+      if (lease?.granted) {
+        if (lease.stale) {
+          if (lease.lease_id) {
+            try {
+              await control("file_release", { lease_id: lease.lease_id });
+            } catch {
+              // Ignore: the lease lapses on its own.
+            }
+          }
+          return {
+            block: true,
+            reason:
+              (typeof lease.reason === "string" && lease.reason.trim()) ||
+              `File activity: ${path} changed after you last read it. Read it again, then retry.`,
+          };
+        }
+        if (lease.lease_id) pendingLeases.set(leaseKey(event, path), lease.lease_id);
+      } else if (lease?.timeout) {
+        const notice = typeof lease.notice === "string" ? lease.notice.trim() : "";
+        if (notice && typeof pi.sendMessage === "function") {
+          pi.sendMessage(
+            { customType: "copie-file-activity", content: notice, display: true },
+            { deliverAs: "steer", triggerTurn: false },
+          );
+        }
+      }
+    } catch {
+      // A lease is best effort here; a Bridge hiccup must never block the edit.
+    }
   });
 
   pi.on("tool_result", async (event, ctx) => {
-    if (!coordinationEnabled || event?.isError) return;
-    const path = toolTouchPath(event);
-    if (!path) return;
-    try {
-      await control("file_touch", {
-        session_id: contextSessionId(ctx),
-        path,
-        op: event.toolName,
-      });
-    } catch {
-      // Advisory only.
+    if (!coordinationEnabled) return;
+    const readPath = toolReadPath(event);
+    if (readPath && !event?.isError) {
+      try {
+        await control("file_seen", { path: readPath });
+      } catch {
+        // Losing a seen mark only costs a stale warning later.
+      }
     }
+    if (!event?.isError) {
+      const path = toolTouchPath(event);
+      if (path) {
+        try {
+          await control("file_touch", {
+            session_id: contextSessionId(ctx),
+            path,
+            op: event.toolName,
+          });
+        } catch {
+          // Advisory only.
+        }
+      }
+    }
+    await releaseHeldLease(event);
+  });
+
+  // A blocked or aborted call never fires tool_result; release on the
+  // execution end event too so the lease cannot outlive the attempt.
+  pi.on("tool_execution_end", async (event) => {
+    if (!coordinationEnabled) return;
+    await releaseHeldLease(event);
   });
 
   pi.on("session_before_compact", async (event, ctx) => {

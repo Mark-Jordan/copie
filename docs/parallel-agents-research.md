@@ -386,3 +386,12 @@ struct FileTouches {
 
 **结论**：§5.2 不是「调研里最好的单一方案」，而是针对 copie 默认共享工作树这一产品形态的最优组合中的关键一层；行业最强的单一方案是 worktree 隔离，但它要求改变用户工作方式且仍有合并成本。
 
+### 5.4 实施状态（2027-01-02）
+
+阶段 2A（短租约 + FIFO 等待 + 陈旧读检查）已落地：
+
+- `coordination.rs`：`FileLeases`（FIFO 票据、10s 默认等待 / 30s 上限、60s TTL、`clear_session`）、`FileTouches::mark_seen` / `stale_peer`。
+- `subagents.rs`：`file_seen` / `file_lease` / `file_release` 三个 RPC（身份只用 token 绑定的 caller），`parallel_section` 文案改为说明写入会串行化。
+- `assets/copie-subagents.js`：`tool_call` 取租约（陈旧时 block 要求重读），`tool_result` 先 `file_touch` 再 `file_release`，`tool_execution_end` 兜底释放；`read` 成功后 `file_seen`。
+- 未做：跨 copie 进程的磁盘租约、worktree 可选参数、`bash` 写入拦截。
+

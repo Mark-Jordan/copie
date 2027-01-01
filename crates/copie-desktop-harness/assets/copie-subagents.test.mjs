@@ -980,6 +980,109 @@ async function scenarioStatusOutputCap() {
   await close();
 }
 
+async function scenarioWriteLease() {
+  const replies = [
+    { granted: true, lease_id: "lease-1", stale: false, waited_ms: 0 },
+    {
+      granted: true,
+      lease_id: "lease-2",
+      stale: true,
+      reason:
+        "File activity: worker edited src/b.rs (just now). It changed after you last read it; read it again, then retry this edit.",
+    },
+    {
+      granted: false,
+      timeout: true,
+      notice:
+        "File activity: waited for worker to finish writing src/c.rs, then continued without the write lease.",
+    },
+  ];
+  let reply = 0;
+  const { pi, calls, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "file_check") return { result: { notice: null } };
+      if (method === "file_lease") return { result: replies[reply++] };
+      if (method === "file_touch" || method === "file_seen" || method === "file_release") {
+        return { result: { ok: true, released: true } };
+      }
+      return { result: {} };
+    },
+  });
+  await pi.emit("session_start");
+
+  // A granted lease is released after the edit, and only after the touch lands.
+  await pi.emit(
+    "tool_call",
+    { toolCallId: "call-1", toolName: "edit", input: { path: "src/a.rs" } },
+    testContext("lead-1"),
+  );
+  const leaseCall = calls.find((call) => call.method === "file_lease");
+  assert.ok(leaseCall, "edit asks for a write lease");
+  assert.equal(leaseCall.params.path, "src/a.rs");
+  assert.equal(typeof leaseCall.params.wait_ms, "number");
+  assert.equal(leaseCall.params.session_id, undefined, "identity comes from the token, not params");
+  await pi.emit(
+    "tool_result",
+    { toolCallId: "call-1", toolName: "edit", input: { path: "src/a.rs" }, isError: false },
+    testContext("lead-1"),
+  );
+  const order = calls
+    .map((call) => call.method)
+    .filter((method) => method === "file_touch" || method === "file_release");
+  assert.deepEqual(order, ["file_touch", "file_release"], "touch before release");
+  assert.equal(
+    calls.find((call) => call.method === "file_release").params.lease_id,
+    "lease-1",
+  );
+
+  // A stale grant blocks the write and immediately gives the lease back.
+  const blocked = await pi.emit(
+    "tool_call",
+    { toolCallId: "call-2", toolName: "write", input: { path: "src/b.rs" } },
+    testContext("lead-1"),
+  );
+  assert.equal(blocked?.block, true, "a write after a stale read is refused");
+  assert.ok(blocked.reason.includes("read it again"), blocked.reason);
+  const releases = calls.filter((call) => call.method === "file_release");
+  assert.equal(releases.at(-1).params.lease_id, "lease-2", "the stale lease is released");
+  await pi.emit(
+    "tool_execution_end",
+    { toolCallId: "call-2", toolName: "write", args: { path: "src/b.rs" }, isError: true },
+    testContext("lead-1"),
+  );
+
+  // A timeout never blocks; the tool runs and the model is told why.
+  const sentBefore = pi.sent.length;
+  const timedOut = await pi.emit(
+    "tool_call",
+    { toolCallId: "call-3", toolName: "edit", input: { path: "src/c.rs" } },
+    testContext("lead-1"),
+  );
+  assert.equal(timedOut, undefined, "a wait timeout fails open");
+  assert.equal(pi.sent.length, sentBefore + 1);
+  assert.ok(pi.sent.at(-1).message.content.includes("without the write lease"));
+  await pi.emit(
+    "tool_execution_end",
+    { toolCallId: "call-3", toolName: "edit", args: { path: "src/c.rs" }, isError: false },
+    testContext("lead-1"),
+  );
+
+  // A successful read reports file_seen so a later change counts as stale.
+  await pi.emit(
+    "tool_result",
+    { toolCallId: "read-1", toolName: "read", input: { path: "src/a.rs" }, isError: false },
+    testContext("lead-1"),
+  );
+  assert.ok(
+    calls.some((call) => call.method === "file_seen" && call.params.path === "src/a.rs"),
+    "a successful read reports file_seen",
+  );
+  await close();
+}
+
 const SCENARIOS = {
   "personal-tools": scenarioPersonalTools,
   "project-tools": scenarioProjectTools,
@@ -991,6 +1094,7 @@ const SCENARIOS = {
   "compact-threshold": scenarioCompactThreshold,
   "compact-fresh": scenarioCompactFresh,
   "file-touch": scenarioFileTouch,
+  "write-lease": scenarioWriteLease,
   "tool-calls": scenarioToolCalls,
   "integrity-checks": scenarioIntegrityChecks,
   "status-output-cap": scenarioStatusOutputCap,
