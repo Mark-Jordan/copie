@@ -33,6 +33,11 @@ use jcode_sdk::{
 };
 use serde_json::{Value, json};
 
+/// Public read-only memory health summary for Desktop Settings.
+pub(crate) fn memory_health_summary() -> Value {
+    memory::MemoryStore::health_summary()
+}
+
 use crate::harness::{Bridge, Command, SessionOperation, Update, UpdateSender};
 pub(crate) use launch::PiLaunch;
 use rpc::PiRpc;

@@ -49,6 +49,11 @@ else:
     })
 }
 
+/// Read-only memory health summary for Settings → Agents.
+pub fn memory_health_summary() -> serde_json::Value {
+    crate::pi_backend::memory_health_summary()
+}
+
 /// Record the Desktop display version reported in SDK client names and the
 /// managed-cloud user agent. The UI calls this when each hot-reloaded
 /// generation activates, since build metadata lives in the UI's build script.

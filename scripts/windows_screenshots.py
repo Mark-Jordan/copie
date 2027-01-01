@@ -36,6 +36,7 @@ STATES = {
     "changelog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_CHANGELOG": "1"}, "warm-neutral", False),
     "settings": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings"}, "warm-neutral", True),
     "providers": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "providers"}, "warm-neutral", True),
+    "agents": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "agents"}, "warm-neutral", True),
     "lan": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "remote-access"}, "warm-neutral", True),
     "providers-catalog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "providers"}, "warm-neutral", True),
     "error-state": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_PREVIEW_STATE": "disconnected"}, "warm-neutral", True),

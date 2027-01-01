@@ -887,6 +887,8 @@ pub struct Workspace {
     sidebar_view: SidebarView,
     settings_open: bool,
     settings_section: SettingsSection,
+    /// Latest read-only memory health summary for Settings → Agents.
+    memory_health: Option<serde_json::Value>,
     providers_ui: provider_settings::ProviderState,
     skills_ui: skill_settings::SkillState,
     settings_return_view: Option<SidebarView>,
@@ -1273,6 +1275,7 @@ impl Workspace {
             sidebar_view: SidebarView::Sessions,
             settings_open: false,
             settings_section: SettingsSection::default(),
+            memory_health: None,
             providers_ui: provider_settings::ProviderState::new(cx),
             skills_ui: skill_settings::SkillState::new(),
             settings_return_view: None,
@@ -1618,6 +1621,9 @@ impl Workspace {
                         "skills" => SettingsSection::Skills,
                         _ => SettingsSection::Providers,
                     };
+                    if workspace.settings_section == SettingsSection::Agents {
+                        workspace.refresh_memory_health(cx);
+                    }
                 }
             }
         } else if requested_session.is_none() {
@@ -1735,6 +1741,7 @@ impl Workspace {
             sidebar_view: SidebarView::Sessions,
             settings_open: false,
             settings_section: SettingsSection::default(),
+            memory_health: None,
             settings_return_view: None,
             agent_model_picker: None,
             lan: lan_access::State::default(),
@@ -8573,6 +8580,37 @@ impl Workspace {
         column.into_any_element()
     }
 
+    /// Recompute the read-only memory health summary shown in Settings → Agents.
+    pub(super) fn refresh_memory_health(&mut self, cx: &mut Context<Self>) {
+        self.memory_health = Some(copie_desktop_harness::memory_health_summary());
+        cx.notify();
+    }
+
+    fn memory_health_label(&self) -> String {
+        let Some(report) = self.memory_health.as_ref() else {
+            return crate::i18n::tr("Check memory health").to_string();
+        };
+        let issues = report["issues"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0);
+        let entries = report["summary"]["entries_scanned"]
+            .as_u64()
+            .unwrap_or(0);
+        let pending = report["summary"]["pending_candidates"]
+            .as_u64()
+            .unwrap_or(0);
+        let status = if issues == 0 {
+            crate::i18n::tr("Healthy").to_string()
+        } else {
+            crate::i18n::tr_fmt("{} issue(s)", &[&issues.to_string()])
+        };
+        crate::i18n::tr_fmt(
+            "{} · {} entries · {} pending candidates",
+            &[&status, &entries.to_string(), &pending.to_string()],
+        )
+    }
+
     /// Built-in pi agents. The pi backend reads the same config file before
     /// each turn, so toggling this takes effect on the next turn. The Personal
     /// Agent is on by default; the assistant limits clamp to the ranges the
@@ -8709,6 +8747,15 @@ impl Workspace {
                     next
                 },
             ))
+            .child(toggle(
+                "settings-memory-auto-recall",
+                "Automatic memory recall",
+                agents.memory_auto_recall,
+                |mut next| {
+                    next.memory_auto_recall = !next.memory_auto_recall;
+                    next
+                },
+            ))
             .child(choice(
                 "settings-project-workers",
                 "Workers per project",
@@ -8818,6 +8865,40 @@ impl Workspace {
                     next
                 },
             ))
+            .child(
+                div()
+                    .id("settings-memory-health")
+                    .debug_selector(|| "settings-memory-health".into())
+                    .px_3()
+                    .py_2()
+                    .rounded_full()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .bg(Theme::global().PANEL_BG)
+                    .hover(|el| el.bg(Theme::global().TOOL_BG))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.refresh_memory_health(cx)),
+                    )
+                    .child(crate::i18n::tr("Memory health"))
+                    .child(
+                        div()
+                            .text_color(
+                                if self
+                                    .memory_health
+                                    .as_ref()
+                                    .is_some_and(|report| report["ok"].as_bool().unwrap_or(false))
+                                {
+                                    Theme::global().ACCENT
+                                } else {
+                                    Theme::global().TEXT
+                                },
+                            )
+                            .child(self.memory_health_label()),
+                    ),
+            )
             .child(self.render_agent_model_row(
                 "personal",
                 "Personal model",
@@ -8886,6 +8967,22 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
                         "Advisory file-activity notices let parallel sessions in the same project tree see who edited a shared file before overwriting it.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Surfaces a few relevant saved memories for the current request within a small token budget. Off keeps only the stable core memory.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Memory health checks metadata, stale indexes, expired entries, secrets and pending candidates.",
                     )),
             )
             .child(

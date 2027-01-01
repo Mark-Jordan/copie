@@ -35,6 +35,9 @@ impl Workspace {
         self.skills_ui.loaded = false;
         self.refresh_skills(cx);
         self.reload_provider_settings(cx);
+        if self.settings_section == SettingsSection::Agents {
+            self.refresh_memory_health(cx);
+        }
         if !self.single_panel {
             self.show_sidebar = true;
             self.compact_sidebar_open =
@@ -147,6 +150,9 @@ impl Workspace {
                             }
                             if item == SettingsSection::Providers {
                                 this.reload_provider_settings(cx);
+                            }
+                            if item == SettingsSection::Agents {
+                                this.refresh_memory_health(cx);
                             }
                             cx.notify();
                         }),
@@ -1041,6 +1047,8 @@ mod tests {
             ("agents", "settings-task-budget"),
             ("agents", "settings-compact-strategy"),
             ("agents", "settings-coordination"),
+            ("agents", "settings-memory-auto-recall"),
+            ("agents", "settings-memory-health"),
             ("agents", "settings-personal-model"),
             ("agents", "settings-project-model"),
             ("agents", "settings-worker-model"),
@@ -1058,6 +1066,48 @@ mod tests {
                 "missing {selector} in the {section} section"
             );
         }
+    }
+
+    #[gpui::test]
+    fn settings_memory_recall_toggle_and_health_summary(cx: &mut gpui::TestAppContext) {
+        struct RestoreAgents(crate::config::AgentsConfig);
+        impl Drop for RestoreAgents {
+            fn drop(&mut self) {
+                let _ = crate::config::set_agents(self.0.clone());
+            }
+        }
+        let _restore = RestoreAgents(crate::config::agents());
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.push_test_panel("settings-memory-test", cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        crate::workspace::tests::click_sidebar_navigation(&workspace, vcx, "sidebar-settings-tab");
+        vcx.run_until_parked();
+        let agents = vcx.debug_bounds("settings-section-agents").unwrap();
+        vcx.simulate_click(agents.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("settings-memory-auto-recall").is_some());
+        assert!(vcx.debug_bounds("settings-memory-health").is_some());
+        let before = crate::config::agents().memory_auto_recall;
+        let toggle = vcx.debug_bounds("settings-memory-auto-recall").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert_eq!(
+            crate::config::agents().memory_auto_recall,
+            !before,
+            "memory auto recall pill toggles the shared agent config"
+        );
+        let health = vcx.debug_bounds("settings-memory-health").unwrap();
+        vcx.simulate_click(health.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |workspace, _| {
+            assert!(
+                workspace.memory_health.is_some(),
+                "memory health row computes and stores a summary"
+            );
+        });
     }
 
     #[gpui::test]

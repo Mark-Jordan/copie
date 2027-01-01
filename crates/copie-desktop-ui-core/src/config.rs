@@ -183,6 +183,9 @@ pub struct AgentsConfig {
     pub compact_strategy: String,
     /// Advisory file-touch notices across sessions sharing a project root.
     pub coordination: bool,
+    /// Surface a few relevant saved memories for each prompt within a small
+    /// token budget; off keeps only the stable core memory section.
+    pub memory_auto_recall: bool,
     /// Shell used by agent commands: `auto`, `git_bash`, `powershell`, or a
     /// custom executable path. Independent of the terminal panel shell.
     pub shell: String,
@@ -210,6 +213,7 @@ impl Default for AgentsConfig {
             task_token_budget: TASK_TOKEN_BUDGET_DEFAULT,
             compact_strategy: COMPACT_STRATEGY_DEFAULT.into(),
             coordination: true,
+            memory_auto_recall: true,
             shell: copie_desktop_model::terminal_shell::AUTO.into(),
             personal_model: String::new(),
             project_model: String::new(),
@@ -659,6 +663,7 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "task_token_budget",
         "compact_strategy",
         "coordination",
+        "memory_auto_recall",
         "shell",
         "personal_model",
         "project_model",
@@ -1646,6 +1651,7 @@ mod tests {
         assert_eq!(defaults.agents.task_token_budget, 0);
         assert_eq!(defaults.agents.compact_strategy, "summary");
         assert!(defaults.agents.coordination);
+        assert!(defaults.agents.memory_auto_recall);
         assert_eq!(defaults.agents.shell, "auto");
         assert!(defaults.agents.personal_model.is_empty());
         assert!(defaults.agents.project_model.is_empty());
@@ -1680,6 +1686,7 @@ mod tests {
             task_token_budget: 100_000,
             compact_strategy: "fresh".into(),
             coordination: false,
+            memory_auto_recall: false,
             shell: "git_bash".into(),
             personal_model: "openai/gpt-5".into(),
             project_model: "anthropic/claude-sonnet".into(),
@@ -1699,6 +1706,7 @@ mod tests {
         assert_eq!(text.matches("task_token_budget =").count(), 1);
         assert_eq!(text.matches("compact_strategy =").count(), 1);
         assert_eq!(text.matches("coordination =").count(), 1);
+        assert_eq!(text.matches("memory_auto_recall =").count(), 1);
         let parsed = super::parse(&text, true).unwrap();
         assert_eq!(parsed.agents, next);
         assert_eq!(parsed.appearance.theme, "pure_black");

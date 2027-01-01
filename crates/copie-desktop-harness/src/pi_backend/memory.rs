@@ -1749,6 +1749,27 @@ impl MemoryStore {
         }))
     }
 
+    /// Read-only summary for Settings → Agents. Scans global and all project
+    /// scopes and reports issue/pending counts without mutating memory.
+    pub(crate) fn health_summary() -> Value {
+        Self::health_summary_for(&MemoryStore::at_default())
+    }
+
+    pub(crate) fn health_summary_for(store: &MemoryStore) -> Value {
+        let caller = MemoryCaller::personal("desktop-settings");
+        store.doctor(&caller, Some("all")).unwrap_or_else(|error| {
+            json!({
+                "ok": false,
+                "issues": [{"kind": "doctor_failed", "message": error.to_string()}],
+                "summary": {
+                    "scopes_scanned": 0,
+                    "entries_scanned": 0,
+                    "pending_candidates": 0,
+                },
+            })
+        })
+    }
+
     /// Deterministic maintenance ("sleep-time" without an LLM): reports and,
     /// with `apply=true`, marks expired entries and stale pending candidates as
     /// `expired`. Never deletes content; every write is backed up and audited,
@@ -7666,6 +7687,56 @@ mod tests {
         assert_eq!(empty_pass, empty_queries, "all negative queries must stay empty");
         assert!(avg_tokens <= 180.0, "avg recall tokens too high: {avg_tokens}");
         assert!(max_tokens <= MEMORY_RECALL_BUDGET_TOKENS);
+    }
+
+    #[test]
+    fn health_summary_reports_issues_and_pending_candidates() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-health");
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "正常记忆".into(),
+                    topic: Some("general".into()),
+                    title: Some("正常".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let clean = MemoryStore::health_summary_for(&store);
+        assert_eq!(clean["ok"], true);
+        assert_eq!(clean["summary"]["entries_scanned"], 1);
+        assert_eq!(clean["summary"]["pending_candidates"], 0);
+
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "过期但未标记".into(),
+                    topic: Some("temporary".into()),
+                    title: Some("临时".into()),
+                    expires_at_ms: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .record_summary(&personal, "## 待保存事实\n- [lesson] 迁移前先备份")
+            .unwrap();
+        let report = MemoryStore::health_summary_for(&store);
+        assert_eq!(report["ok"], false);
+        assert!(report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["kind"] == "expired_unmarked"));
+        assert!(
+            report["summary"]["pending_candidates"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
     }
 
     #[test]

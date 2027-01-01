@@ -371,6 +371,14 @@ zh_hans_table! {
 
     // Agent settings.
     "Agents" => "智能体",
+    "Automatic memory recall" => "自动记忆召回",
+    "Surfaces a few relevant saved memories for the current request within a small token budget. Off keeps only the stable core memory." => "按当前请求在少量 token 预算内自动带入相关记忆。关闭后只保留稳定的核心记忆。",
+    "Memory health" => "记忆健康",
+    "Check memory health" => "检查记忆健康",
+    "Healthy" => "健康",
+    "{} issue(s)" => "{} 个问题",
+    "{} · {} entries · {} pending candidates" => "{} · {} 条记忆 · {} 条待审候选",
+    "Memory health checks metadata, stale indexes, expired entries, secrets and pending candidates." => "记忆健康检查元数据、陈旧索引、过期条目、疑似密钥与待审候选。",
     "Built-in subagents" => "内置子代理",
     "Subagents run as real child pi sessions under the parent session." => "子代理作为真实子 pi 会话运行在父会话下。",
     "Swarm mode" => "集群模式",
