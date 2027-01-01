@@ -18,9 +18,10 @@ pub(super) const COMPOSER_BOTTOM_INSET: f32 = 22.;
 const VOICE_INSET: f32 = 8.;
 /// Height of the soft ramp above the floating composer.
 const DOCK_FADE: f32 = 28.;
-/// Opacity of the veil behind the composer. High enough that history behind
-/// the controls is a quiet hint, never competing with the draft.
-const DOCK_VEIL_ALPHA: f32 = 0.86;
+/// Opacity of the fill behind the composer controls. Opaque so history passing
+/// beneath the floating composer never shows through the pill row, the bottom
+/// inset or the input. Only the ramp above fades out.
+const DOCK_VEIL_ALPHA: f32 = 1.0;
 /// Right padding reserves room for both the attachment and voice buttons.
 /// Extra space for the attachment pill includes the gap between controls.
 const ATTACHMENT_SPACE: f32 = TAB_HEIGHT + 4.;
@@ -399,10 +400,10 @@ impl Panel {
     }
 
     /// The ordinary composer, floating over the bottom of the transcript.
-    /// History scrolls beneath a translucent veil instead of stopping at a
-    /// hard edge. The veil eases from clear to mostly opaque so text behind
-    /// the controls reads as a soft, frosted hint rather than competing ink.
-    /// Its measured height pads the list so the live end clears it.
+    /// History scrolls beneath the dock instead of stopping at a hard edge.
+    /// Its backing masks transcript ink so nothing prints across the controls,
+    /// and the ramp above eases into the transcript. Its measured height pads
+    /// the list so the live end clears it.
     pub(super) fn render_composer_dock(
         &mut self,
         input_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -410,28 +411,8 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = Theme::global();
-        let background = theme.panel_background(self.surface_focused);
-        // A translucent palette paints one glass layer for the whole window.
-        // Painting the veil on top of it adds a second alpha layer, and
-        // Windows accumulates destination alpha, so the dock turned into an
-        // opaque dark band against the glass around it. Leave the glass
-        // showing there instead.
-        let translucent = theme.is_translucent();
-        let veil = move |alpha: f32| {
-            if translucent {
-                gpui::Rgba {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 0.,
-                }
-            } else {
-                gpui::Rgba {
-                    a: alpha,
-                    ..background
-                }
-            }
-        };
+        let focused = self.surface_focused;
+        let veil = move |alpha: f32| dock_mask(theme, focused, alpha);
         let panel = cx.entity().downgrade();
         div()
             .debug_selector(|| "composer-dock".into())
@@ -638,6 +619,19 @@ impl Panel {
     }
 }
 
+/// Color behind the composer controls at `alpha`. The dock covers transcript
+/// rows, so its fill stays opaque in every theme: a translucent or clear
+/// backing lets conversation ink print across the composer, and glass panes
+/// already carry the window's one translucent layer (Windows accumulates
+/// destination alpha across painted layers). The ramp above the controls
+/// fades this color to clear.
+fn dock_mask(theme: &Theme, focused: bool, alpha: f32) -> gpui::Rgba {
+    gpui::Rgba {
+        a: alpha,
+        ..Theme::opaque(theme.panel_background(focused))
+    }
+}
+
 pub(super) fn composer_pill(id: &'static str) -> gpui::Stateful<gpui::Div> {
     let theme = Theme::global();
     div()
@@ -755,6 +749,7 @@ pub(super) fn remote_location_label(path: &str) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::ThemePreset;
 
     #[test]
     fn model_tab_uses_pretty_names_and_effort() {
@@ -900,6 +895,33 @@ mod tests {
                 assert!(
                     input.right() - location.right() < px(12.),
                     "location hugs the right edge at {width}: {location:?} {input:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn composer_backing_masks_transcript_in_every_theme() {
+        for preset in [
+            ThemePreset::WarmNeutral,
+            ThemePreset::NeutralDark,
+            ThemePreset::Glass,
+            ThemePreset::LiquidGlass,
+            ThemePreset::LightGlass,
+        ] {
+            let theme = Theme::preview(preset);
+            for focused in [false, true] {
+                let mask = dock_mask(theme, focused, DOCK_VEIL_ALPHA);
+                assert_eq!(
+                    mask.a, 1.0,
+                    "{} (focused={focused}): composer backing lets transcript show through",
+                    preset.id()
+                );
+                assert_eq!(
+                    mask,
+                    Theme::opaque(theme.panel_background(focused)),
+                    "{} (focused={focused}): backing must match the pane tint",
+                    preset.id()
                 );
             }
         }

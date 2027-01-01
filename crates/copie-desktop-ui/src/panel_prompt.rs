@@ -774,7 +774,9 @@ impl Panel {
         let Item::User(text) = item else {
             return None;
         };
-        let background = Theme::global().panel_background(self.surface_focused);
+        // The pinned prompt covers scrolled transcript rows, so its backing
+        // stays opaque even in glass themes where the pane tint is translucent.
+        let background = Theme::opaque(Theme::global().panel_background(self.surface_focused));
         let viewport_height = self.transcript_list.viewport_bounds().size.height;
         let max_height = if viewport_height > px(0.) {
             self.offscreen_prompt_clip
