@@ -35,6 +35,7 @@ STATES = {
     "account-menu": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_ACCOUNT_MENU": "1"}, "warm-neutral", True),
     "changelog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_CHANGELOG": "1"}, "warm-neutral", False),
     "settings": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings"}, "warm-neutral", True),
+    "providers": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "providers"}, "warm-neutral", True),
     "error-state": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_PREVIEW_STATE": "disconnected"}, "warm-neutral", True),
     # Caption acceptance: hovers, real maximize/restore click, and drag.
     "caption": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all"}, "warm-neutral", True),
@@ -479,6 +480,31 @@ def capture(name, binary, out_dir, timeout):
         config.write_text(
             f'[appearance]\nlayout_mode = "folder_tabs"\ntheme = "{theme}"\nlanguage = "{language}"\n'
         )
+        if name == "providers":
+            agent = root / "home" / ".copie" / "agent"
+            agent.mkdir(parents=True)
+            (agent / "models.json").write_text(json.dumps({
+                "providers": {
+                    "deepseek": {
+                        "name": "My DeepSeek",
+                        "models": [
+                            {"id": "deepseek-chat", "name": "DeepSeek Chat Renamed", "contextWindow": 128000},
+                        ],
+                    },
+                    "acme-local": {
+                        "name": "Acme Local",
+                        "baseUrl": "http://127.0.0.1:11434/v1",
+                        "api": "openai-completions",
+                        "models": [
+                            {"id": "acme-chat", "name": "Acme Chat", "contextWindow": 200000, "maxTokens": 32000},
+                            {"id": "acme-reasoner", "name": "Acme Reasoner", "reasoning": True},
+                        ],
+                    },
+                }
+            }, indent=2), encoding="utf-8")
+            (agent / "auth.json").write_text(json.dumps({
+                "deepseek": {"type": "api_key", "key": "sk-screenshot"},
+            }, indent=2), encoding="utf-8")
         env = {key: os.environ[key] for key in ("SystemRoot", "SystemDrive", "WINDIR", "PATH", "PATHEXT",
                                                   "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
                if key in os.environ}

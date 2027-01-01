@@ -3908,6 +3908,140 @@ mod tests {
     }
 
     #[gpui::test]
+    fn editing_provider_and_model_names_through_the_settings_ui_updates_composer_and_picker(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = open_providers(cx);
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1400.), px(1000.)));
+        vcx.run_until_parked();
+        let dir = tempfile::tempdir().unwrap();
+        providers::add_model_at(
+            dir.path(),
+            "deepseek",
+            NewModel {
+                id: "deepseek-chat".into(),
+                name: "DeepSeek Chat".into(),
+                context_window: None,
+                max_tokens: None,
+                reasoning: false,
+                vision: false,
+                api: None,
+            },
+        )
+        .unwrap();
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.dir = dir.path().to_path_buf();
+            workspace.reload_provider_settings(cx);
+        });
+        vcx.run_until_parked();
+
+        let search = vcx.debug_bounds("provider-search-field").unwrap();
+        vcx.simulate_click(search.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_input("deepseek");
+        vcx.run_until_parked();
+        let item = vcx.debug_bounds("provider-item-deepseek").unwrap();
+        vcx.simulate_click(item.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        let toggle = vcx.debug_bounds("provider-advanced-toggle").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let name = vcx.debug_bounds("provider-name-field-field").unwrap();
+        vcx.simulate_click(name.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_input("My DeepSeek");
+        vcx.run_until_parked();
+        let save = vcx.debug_bounds("provider-advanced-save").unwrap();
+        vcx.simulate_click(save.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(provider.name, "My DeepSeek");
+        let panel = workspace.read_with(vcx, |workspace, _| workspace.test_panel(0).unwrap());
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "My DeepSeek"
+        );
+
+        // Collapse the endpoint editor so the model list is inside the viewport,
+        // then rename the model from its own edit form and verify the persisted
+        // name and the panel's configured model map both update.
+        let toggle = vcx.debug_bounds("provider-advanced-toggle").unwrap();
+        vcx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let edit = vcx.debug_bounds("provider-model-edit-deepseek-chat").unwrap();
+        vcx.simulate_click(edit.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        assert!(
+            workspace.read_with(vcx, |workspace, _| workspace.providers_ui.add_model_open),
+            "clicking Edit must open the model form"
+        );
+        let detail = vcx.debug_bounds("provider-detail").unwrap();
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: detail.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-400.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Started,
+        });
+        vcx.run_until_parked();
+        let model_name = vcx.debug_bounds("provider-model-name-field-field").unwrap();
+        vcx.simulate_click(model_name.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_input("DeepSeek Chat Renamed");
+        vcx.run_until_parked();
+        let save_model = vcx.debug_bounds("provider-model-save").unwrap();
+        vcx.simulate_click(save_model.center(), gpui::Modifiers::default());
+        vcx.run_until_parked();
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        let model = provider
+            .models
+            .iter()
+            .find(|model| model.id == "deepseek-chat")
+            .unwrap();
+        assert_eq!(model.name, "DeepSeek Chat Renamed");
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| {
+                panel.model_display_name("deepseek/deepseek-chat").map(str::to_owned)
+            }),
+            Some("DeepSeek Chat Renamed".to_owned())
+        );
+
+        // Clearing the provider name restores the catalog default.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.providers_ui.inputs.provider_name.update(cx, |input, cx| {
+                input.set_content(String::new(), cx);
+            });
+            workspace.save_provider_advanced(cx);
+        });
+        vcx.run_until_parked();
+        let settings = providers::load_at(dir.path());
+        let provider = settings
+            .providers
+            .iter()
+            .find(|provider| provider.id == "deepseek")
+            .unwrap();
+        assert_eq!(provider.name, "DeepSeek");
+        assert_eq!(
+            panel.read_with(vcx, |panel, _| panel.provider_display_name("deepseek")),
+            "DeepSeek"
+        );
+    }
+
+    #[gpui::test]
     fn provider_page_starts_without_preset_models(cx: &mut gpui::TestAppContext) {
         let (_workspace, vcx) = open_providers(cx);
         assert!(vcx.debug_bounds("provider-settings").is_some());

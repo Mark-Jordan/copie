@@ -1578,6 +1578,20 @@ impl Workspace {
                 };
                 workspace.show_sidebar = true;
                 workspace.compact_sidebar_open = true;
+                if let Ok(section) = std::env::var("JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION") {
+                    workspace.settings_section = match section.as_str() {
+                        "workspace" => SettingsSection::Workspace,
+                        "appearance" => SettingsSection::Appearance,
+                        "language" => SettingsSection::Language,
+                        "shortcuts" => SettingsSection::Shortcuts,
+                        "sound" => SettingsSection::Sound,
+                        "terminal" => SettingsSection::Terminal,
+                        "voice" => SettingsSection::Voice,
+                        "agents" => SettingsSection::Agents,
+                        "skills" => SettingsSection::Skills,
+                        _ => SettingsSection::Providers,
+                    };
+                }
             }
         } else if requested_session.is_none() {
             // A direct launch needs no draft. A configured remote default
@@ -5098,7 +5112,28 @@ impl Workspace {
             self.layout_mode, self.sidebar_view
         );
         let navigation = self.navigation_state(window, cx);
-        let contents = format!("{line}\n{coach}\n{appearance}{suffix}\nnavigation={navigation}\n");
+        let providers = if self.settings_open {
+            let configured = self
+                .providers_ui
+                .settings
+                .providers
+                .iter()
+                .filter(|provider| provider.configured || provider.custom)
+                .map(|provider| {
+                    format!("{}={} ({} models)", provider.id, provider.name, provider.models.len())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "\nproviders section={} selected={} filter={:?} configured=[{configured}]",
+                self.settings_section.id(),
+                self.providers_ui.selected.as_deref().unwrap_or("-"),
+                self.providers_ui.filter,
+            )
+        } else {
+            String::new()
+        };
+        let contents = format!("{line}\n{coach}\n{appearance}{suffix}\nnavigation={navigation}\n{providers}");
         // Frames mostly repeat the last state. Skipping identical writes keeps
         // the file syscalls out of the frame loop the harness is measuring.
         thread_local! {

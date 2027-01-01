@@ -884,7 +884,7 @@ impl Panel {
         cx.notify();
     }
 
-    fn model_display_name(&self, model: &str) -> Option<&str> {
+    pub(crate) fn model_display_name(&self, model: &str) -> Option<&str> {
         self.configured_model_names
             .get(model)
             .or_else(|| self.model_display_names.get(model))
