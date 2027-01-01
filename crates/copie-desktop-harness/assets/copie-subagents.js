@@ -589,6 +589,7 @@ export default function copieSubagents(pi) {
       "copie_project_state",
       "copie_budget",
       "copie_parallel",
+      "copie_memory_recall",
     ]) {
       const value = typeof data?.[name] === "string" ? data[name].trim() : "";
       if (value) sections[name] = value;

@@ -405,11 +405,13 @@ async function scenarioDynamicSections() {
       if (method === "config") return { result: configReply() };
       if (method === "prompt_dynamic") {
         assert.equal(params.role, "personal");
+        assert.equal(params.prompt, "你好");
         return {
           result: {
             sections: {
               copie_projects: "- proj-a [idle] auth",
               copie_memory: "### 核心记忆\n回答先给结论",
+              copie_memory_recall: "## 自动召回\n- 发布前先跑 smoke 测试",
               copie_budget: "",
             },
           },
@@ -422,6 +424,7 @@ async function scenarioDynamicSections() {
   await pi.emit("before_agent_start", event, testContext());
   assert.equal(sections.copie_projects, "- proj-a [idle] auth");
   assert.equal(sections.copie_memory, "### 核心记忆\n回答先给结论");
+  assert.equal(sections.copie_memory_recall, "## 自动召回\n- 发布前先跑 smoke 测试");
   assert.ok(!("copie_budget" in sections), "empty section must be removed");
   assert.ok(calls.some((call) => call.method === "prompt_dynamic"));
 

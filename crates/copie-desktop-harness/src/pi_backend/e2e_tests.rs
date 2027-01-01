@@ -2076,6 +2076,28 @@ fn memory_behavior(request: &MockRequest) -> MockReply {
     if role == "user" && last.contains("E2E_MEMORY_RECALL") {
         return MockReply::Text("E2E_MEMORY_RECALLED".into());
     }
+    if role == "user" && last.contains("E2E_MEMORY_TOPIC_SAVE") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "memory_save".into(),
+                arguments: json!({
+                    "text": "发布前必须先跑 smoke 测试",
+                    "scope": "global",
+                    "topic": "deployment",
+                    "title": "部署约定",
+                    "kind": "decision",
+                    "key": "deploy-smoke"
+                }),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("topics/deployment.md") {
+        return MockReply::Text("E2E_MEMORY_TOPIC_SAVED".into());
+    }
+    if role == "user" && last.contains("E2E_MEMORY_AUTO_RECALL") {
+        return MockReply::Text("E2E_MEMORY_AUTO_RECALLED".into());
+    }
     MockReply::Text("FALLBACK_MEMORY".into())
 }
 
@@ -2137,6 +2159,52 @@ fn scenario_memory_save_and_recall() -> Result<(), String> {
     }
     if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_RECALLED", E2E_TIMEOUT) {
         return Err("memory recall turn did not finish".into());
+    }
+
+    // A non-core topic entry is automatically recalled for a matching prompt
+    // without an explicit memory_search call.
+    send_prompt(&bridge, &session, "E2E_MEMORY_TOPIC_SAVE 记住发布前要跑 smoke 测试");
+    let topic_saved = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool" && request.last_text().contains("topics/deployment.md")
+    });
+    if topic_saved.is_none() {
+        return Err(format!(
+            "topic memory_save did not reach topics/deployment.md: {:?}",
+            tool_result_texts(&server)
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_TOPIC_SAVED", E2E_TIMEOUT) {
+        return Err("topic memory save turn did not finish".into());
+    }
+    let topic_memory = subagents::state_dir()
+        .join("memory")
+        .join("topics")
+        .join("deployment.md");
+    let stored_topic = std::fs::read_to_string(&topic_memory)
+        .map_err(|error| format!("topics/deployment.md missing: {error}"))?;
+    if !stored_topic.contains("发布前必须先跑 smoke 测试") {
+        return Err(format!("topic memory was not persisted: {stored_topic}"));
+    }
+    send_prompt(
+        &bridge,
+        &session,
+        "E2E_MEMORY_AUTO_RECALL 这次发布前需要做什么 smoke 检查？",
+    );
+    let auto_recall = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_MEMORY_AUTO_RECALL")
+    })
+    .ok_or("auto recall request was not recorded")?;
+    if !auto_recall.all_text().contains("自动召回")
+        || !auto_recall.all_text().contains("发布前必须先跑 smoke 测试")
+    {
+        return Err(format!(
+            "auto recall section did not include the topic memory: {}",
+            auto_recall.all_text()
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_AUTO_RECALLED", E2E_TIMEOUT) {
+        return Err("auto recall turn did not finish".into());
     }
     let _ = env;
     Ok(())

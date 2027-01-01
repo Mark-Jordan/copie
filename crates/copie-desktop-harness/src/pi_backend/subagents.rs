@@ -74,6 +74,8 @@ pub struct AgentsConfig {
     pub compact_strategy: String,
     /// Advisory file-touch notices across sessions sharing a project root.
     pub coordination: bool,
+    /// Inject a small per-turn automatic recall section for the current prompt.
+    pub memory_auto_recall: bool,
     /// Optional model route (`provider/id`) bound to the Personal Assistant.
     pub personal_model: String,
     /// Optional model route bound to Project Leads.
@@ -97,6 +99,7 @@ impl Default for AgentsConfig {
             task_token_budget: 0,
             compact_strategy: "summary".into(),
             coordination: true,
+            memory_auto_recall: true,
             personal_model: String::new(),
             project_model: String::new(),
             worker_model: String::new(),
@@ -206,6 +209,11 @@ fn config_at(path: &Path) -> AgentsConfig {
             flag("coordination")
         } else {
             default.coordination
+        },
+        memory_auto_recall: if has("memory_auto_recall") {
+            flag("memory_auto_recall")
+        } else {
+            default.memory_auto_recall
         },
         personal_model: text("personal_model"),
         project_model: text("project_model"),
@@ -1700,6 +1708,7 @@ pub(super) fn handle_rpc(
                 "task_token_budget": config.task_token_budget,
                 "compact_strategy": config.compact_strategy,
                 "coordination": config.coordination,
+                "memory_auto_recall": config.memory_auto_recall,
                 "personal_model": config.personal_model,
                 "project_model": config.project_model,
                 "worker_model": config.worker_model,
@@ -1746,7 +1755,7 @@ pub(super) fn handle_rpc(
         }
         "file_check" => file_check_rpc(ctx, caller_session_id, params),
         "file_touch" => file_touch_rpc(ctx, caller_session_id, params),
-        "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id),
+        "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id, params),
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
             if caller.role != "personal" {
@@ -2816,8 +2825,14 @@ fn resolve_memory_grant(
     Ok(resolved)
 }
 
-/// `before_agent_start` dynamic context (`copie_memory`, `copie_projects`).
-fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Value, String> {
+/// `before_agent_start` dynamic context (`copie_memory`, `copie_memory_recall`,
+/// `copie_projects`). The stable core section stays unchanged; automatic recall
+/// is emitted as a separate section so the prompt-cache prefix is preserved.
+fn prompt_dynamic_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
     // Each new turn gets a fresh memory tool budget.
     ctx.memory_turn
         .lock()
@@ -2826,11 +2841,21 @@ fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Va
     let caller = resolve_caller(ctx, caller_session_id);
     let mut sections = serde_json::Map::new();
     if matches!(caller.role.as_str(), "personal" | "project") {
-        let memory = memory_caller(ctx, caller_session_id)
-            .map(|caller| memory::inject_block_at(&ctx.memory_store, &caller))
-            .unwrap_or_default();
-        if !memory.trim().is_empty() {
-            sections.insert("copie_memory".into(), json!(memory));
+        if let Ok(memory_caller) = memory_caller(ctx, caller_session_id) {
+            let memory = memory::inject_block_at(&ctx.memory_store, &memory_caller);
+            if !memory.trim().is_empty() {
+                sections.insert("copie_memory".into(), json!(memory));
+            }
+            let prompt = params.get("prompt").and_then(Value::as_str).unwrap_or("");
+            if config().memory_auto_recall && !prompt.trim().is_empty() {
+                if let Ok(recall_caller) = memory_caller.to_memory_caller() {
+                    if let Ok(recall) = ctx.memory_store.auto_recall(&recall_caller, prompt) {
+                        if !recall.trim().is_empty() {
+                            sections.insert("copie_memory_recall".into(), json!(recall));
+                        }
+                    }
+                }
+            }
         }
     }
     if let Some(budget) = budget_section(ctx, &caller) {
@@ -6105,6 +6130,28 @@ mod tests {
         .unwrap();
         assert_eq!(promoted["file"], "topics/lessons.md");
 
+        // Auto recall is injected for a matching prompt without an explicit search.
+        let dynamic = handle_rpc(
+            &ctx,
+            "personal-1",
+            "prompt_dynamic",
+            &json!({"prompt": "事件总线通信方案怎么定"}),
+        )
+        .unwrap();
+        let recall = dynamic["sections"]["copie_memory_recall"]
+            .as_str()
+            .unwrap_or("");
+        assert!(recall.contains("架构决策"), "{recall}");
+        assert!(recall.contains("事件总线"), "{recall}");
+        let no_recall = handle_rpc(
+            &ctx,
+            "personal-1",
+            "prompt_dynamic",
+            &json!({"prompt": "继续"}),
+        )
+        .unwrap();
+        assert!(no_recall["sections"].get("copie_memory_recall").is_none());
+
         // Read-only doctor is exposed to Personal/Project and reports healthy memory.
         let doctor = handle_rpc(
             &ctx,
@@ -6152,12 +6199,13 @@ mod tests {
         let path = directory.path().join("config.toml");
         fs::write(
             &path,
-            "[agents]\ncompact_strategy = \"fresh_window\"\ncoordination = false\ntask_token_budget = 50000\n",
+            "[agents]\ncompact_strategy = \"fresh_window\"\ncoordination = false\nmemory_auto_recall = false\ntask_token_budget = 50000\n",
         )
         .unwrap();
         let config = config_at(&path);
         assert_eq!(config.compact_strategy, "fresh");
         assert!(!config.coordination);
+        assert!(!config.memory_auto_recall);
         assert_eq!(config.task_token_budget, 50_000);
         fs::write(&path, "[agents]\ncompact_strategy = \"nonsense\"\n").unwrap();
         let config = config_at(&path);

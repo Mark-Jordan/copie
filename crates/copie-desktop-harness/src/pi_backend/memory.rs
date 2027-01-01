@@ -42,6 +42,9 @@ pub const MEMORY_SEARCH_MAX_LIMIT: usize = 20;
 pub const MEMORY_SEARCH_MAX_TOKENS: usize = 1200;
 pub const MEMORY_SEARCH_MAX_PER_TURN: usize = 3;
 pub const MEMORY_READ_MAX_PER_TURN: usize = 2;
+/// Per-turn automatic recall budget (outside the stable core memory section).
+pub const MEMORY_RECALL_BUDGET_TOKENS: usize = 320;
+pub const MEMORY_RECALL_MAX_HITS: usize = 3;
 pub const MEMORY_ARCHIVE_MAX_FILES: usize = 20;
 pub const MEMORY_ARCHIVE_MESSAGE_MAX_CHARS: usize = 20_000;
 pub const MEMORY_READ_MAX_TOKENS: usize = 1500;
@@ -2003,6 +2006,105 @@ impl MemoryStore {
         }
     }
 
+    /// Low-cost automatic recall for the current user prompt. Deterministic
+    /// lexical match over active L2/project entries, excluding the files already
+    /// injected in the stable core section. Returns an empty string when nothing
+    /// is relevant; never calls an LLM and never consumes memory tool budget.
+    pub fn auto_recall(&self, caller: &MemoryCaller, prompt: &str) -> Result<String, MemoryError> {
+        if caller.role == AgentRole::Worker {
+            return Ok(String::new());
+        }
+        let terms = recall_terms(prompt);
+        if terms.is_empty() {
+            return Ok(String::new());
+        }
+        let now = now_ms();
+        let scopes: Vec<MemoryScope> = match caller.role {
+            AgentRole::Personal => self.search_scopes(caller, Some("all"))?,
+            AgentRole::Project => {
+                let mut scopes = self.search_scopes(caller, None)?;
+                for scope in self.search_scopes(caller, Some("global"))? {
+                    if !scopes.iter().any(|existing| existing.key() == scope.key()) {
+                        scopes.push(scope);
+                    }
+                }
+                scopes
+            }
+            AgentRole::Worker => return Ok(String::new()),
+        };
+        let mut candidates: Vec<(f64, IndexEntry)> = Vec::new();
+        for scope in scopes {
+            let dir = self.scope_dir(&scope, caller)?;
+            let meta = ScopeMeta {
+                scope: scope.key(),
+                project_id: match &scope {
+                    MemoryScope::Project(id) => Some(id.clone()),
+                    _ => None,
+                },
+            };
+            let index = self.load_index(&dir, &meta)?;
+            for entry in index.entries {
+                if !entry.active(now) {
+                    continue;
+                }
+                if entry.status == "probation" {
+                    continue;
+                }
+                if entry.confidence.is_some_and(|confidence| confidence < 0.25) {
+                    continue;
+                }
+                // Core files are already in the stable injection section.
+                if matches!(entry.file.as_str(), "USER.md" | "RULES.md" | "MEMORY.md")
+                    || entry.file == "active-work.md"
+                    || entry.file.ends_with("/active-work.md")
+                {
+                    continue;
+                }
+                if entry.kind == "summary"
+                    && entry.source_session.as_deref() == Some(caller.session_id.as_str())
+                {
+                    continue;
+                }
+                let Some(score) = score_recall_entry(&entry, &terms, now) else {
+                    continue;
+                };
+                candidates.push((score, entry));
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(String::new());
+        }
+        candidates.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.1.importance.cmp(&a.1.importance))
+                .then_with(|| a.1.id.cmp(&b.1.id))
+        });
+        candidates.truncate(MEMORY_RECALL_MAX_HITS);
+        let mut output = String::from("## 自动召回（按当前请求检索，仅作上下文；按需 memory_read 展开）");
+        let mut tokens = estimate_tokens_line(&output);
+        let mut added = 0usize;
+        for (_, entry) in candidates {
+            let summary = truncate_chars(&entry.summary, 160);
+            let line = format!(
+                "- [{}] {}（{}:{}）：{}",
+                entry.scope, entry.heading, entry.file, entry.line, summary
+            );
+            let cost = estimate_tokens_line(&line);
+            if tokens + cost > MEMORY_RECALL_BUDGET_TOKENS {
+                break;
+            }
+            output.push('\n');
+            output.push_str(&line);
+            tokens += cost;
+            added += 1;
+        }
+        if added == 0 {
+            return Ok(String::new());
+        }
+        Ok(truncate_to_tokens(&output, MEMORY_RECALL_BUDGET_TOKENS).0)
+    }
+
     /// Render a memory file for injection: structured entries drop deprecated,
     /// superseded, removed or expired sections and never expose metadata lines.
     fn read_memory_file(&self, path: &Path, budget: usize, truncated: &mut bool) -> String {
@@ -3667,6 +3769,129 @@ fn message_text(message: &Value) -> String {
         Some(other) => other.to_string(),
         None => message.to_string(),
     }
+}
+
+/// Build meaningful retrieval terms from a user prompt without an LLM.
+/// Filters common conversational stop words and keeps ASCII words plus CJK
+/// bigrams, capped so long prompts stay cheap.
+fn recall_terms(prompt: &str) -> Vec<String> {
+    const STOP_WORDS: &[&str] = &[
+        "the", "and", "for", "with", "this", "that", "from", "have", "what", "when",
+        "where", "which", "please", "help", "need", "should", "could", "would", "about",
+        "into", "then", "than", "just", "some", "more", "very", "can", "will", "are",
+        "was", "were", "has", "not", "but", "you", "your", "our", "let", "make", "use",
+        "using", "does", "did", "how", "why", "who", "all", "any", "one", "two", "also",
+        "only", "like", "get", "got", "new", "old", "see", "look", "check", "run", "fix",
+        "add", "update", "continue", "memory", "e2e", "auto", "recall",
+        "我们", "你们", "他们", "这个", "那个", "这次", "一下", "一个", "可以", "需要",
+        "应该", "怎么", "如何", "什么", "为什么", "现在", "然后", "还是", "或者", "但是",
+        "如果", "因为", "所以", "继续", "帮我", "请你", "请帮", "看看", "是否", "有没有",
+        "进行", "处理", "问题", "情况", "时候", "东西", "一些", "这里", "那里", "已经",
+        "可能", "不能", "不要", "没有", "就是", "不是", "只是", "还有", "并且", "关于",
+        "对于", "通过", "使用", "实现", "要做", "做什",
+    ];
+    let lower: String = prompt.chars().take(2000).collect::<String>().to_lowercase();
+    let mut terms: Vec<String> = Vec::new();
+    let mut ascii = String::new();
+    let mut wide: Vec<char> = Vec::new();
+    let flush_ascii = |word: &mut String, terms: &mut Vec<String>| {
+        if word.len() >= 2
+            && !word.chars().all(|ch| ch.is_ascii_digit())
+            && !STOP_WORDS.contains(&word.as_str())
+            && !terms.iter().any(|existing| existing == word)
+        {
+            terms.push(word.clone());
+        }
+        word.clear();
+    };
+    let flush_wide = |run: &mut Vec<char>, terms: &mut Vec<String>| {
+        if run.len() >= 2 {
+            for pair in run.windows(2) {
+                let term: String = pair.iter().collect();
+                if !STOP_WORDS.contains(&term.as_str())
+                    && !terms.iter().any(|existing| existing == &term)
+                {
+                    terms.push(term);
+                }
+                if terms.len() >= 24 {
+                    break;
+                }
+            }
+        }
+        run.clear();
+    };
+    for ch in lower.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            flush_wide(&mut wide, &mut terms);
+            if ch != '_' && ch != '-' {
+                ascii.push(ch);
+            } else {
+                flush_ascii(&mut ascii, &mut terms);
+            }
+        } else if !ch.is_ascii() && ch.is_alphanumeric() {
+            flush_ascii(&mut ascii, &mut terms);
+            wide.push(ch);
+        } else {
+            flush_ascii(&mut ascii, &mut terms);
+            flush_wide(&mut wide, &mut terms);
+        }
+        if terms.len() >= 24 {
+            break;
+        }
+    }
+    flush_ascii(&mut ascii, &mut terms);
+    flush_wide(&mut wide, &mut terms);
+    terms.truncate(24);
+    terms
+}
+
+fn score_recall_entry(entry: &IndexEntry, terms: &[String], now: i64) -> Option<f64> {
+    let heading = entry.heading.to_lowercase();
+    let summary = entry.summary.to_lowercase();
+    let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
+    let mut score = 0.0f64;
+    let mut matched = 0usize;
+    let mut strong = false;
+    for term in terms {
+        if heading.contains(term) {
+            score += 2.0;
+            matched += 1;
+            strong = true;
+        } else if tags.iter().any(|tag| tag == term || tag.contains(term)) {
+            score += 1.8;
+            matched += 1;
+            strong = true;
+        } else if entry.keywords.iter().any(|keyword| keyword == term) {
+            score += 1.2;
+            matched += 1;
+            strong = true;
+        } else if summary.contains(term) {
+            score += 1.0;
+            matched += 1;
+        }
+    }
+    if matched == 0 {
+        return None;
+    }
+    // A single weak summary match is too noisy for unattended injection; require
+    // either a strong field match or more than one matched term.
+    if matched == 1 && !strong {
+        return None;
+    }
+    score += f64::from(entry.importance) * 0.4;
+    if entry.pinned {
+        score += 0.8;
+    }
+    if let Some(confidence) = entry.confidence {
+        score += (confidence.clamp(0.0, 1.0) - 0.5) * 1.5;
+    }
+    score -= f64::from(entry.neg_streak.min(3)) * 0.25;
+    if entry.use_count > 0 {
+        score += ((1.0 + f64::from(entry.use_count)).ln() * 0.2).min(0.6);
+    }
+    let age_days = ((now - entry.updated_at_ms).max(0) as f64) / 86_400_000.0;
+    score += (1.0 - age_days / 30.0).max(0.0) * 0.5;
+    Some(score)
 }
 
 fn query_terms(query: &str) -> Vec<String> {
@@ -6245,6 +6470,129 @@ mod tests {
             .unwrap()
             .iter()
             .any(|issue| issue["kind"] == "invalid_meta"));
+    }
+
+    #[test]
+    fn auto_recall_benchmark_finds_topics_within_budget_and_isolates_projects() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project_a = MemoryCaller::project("lead-a", "proj-a");
+        let project_b = MemoryCaller::project("lead-b", "proj-b");
+
+        // Core USER.md entries are already injected; auto recall must not duplicate them.
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "回答先给结论".into(),
+                    topic: Some("user".into()),
+                    title: Some("回答风格".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // Filler topics push the relevant topic out of the 20-title index hint.
+        for index in 0..24 {
+            store
+                .save(
+                    &personal,
+                    SaveRequest {
+                        text: format!("填充记录 {index}"),
+                        topic: Some(format!("filler{index}")),
+                        title: Some(format!("填充{index:02}")),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "发布前必须先跑 smoke 测试".into(),
+                    topic: Some("deployment".into()),
+                    title: Some("部署约定".into()),
+                    tags: vec!["deploy".into(), "release".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "数据库迁移前先备份".into(),
+                    topic: Some("database".into()),
+                    title: Some("数据库迁移".into()),
+                    tags: vec!["db".into(), "backup".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .save(
+                &project_a,
+                SaveRequest {
+                    text: "登录接口兼容旧 token".into(),
+                    topic: Some("interfaces".into()),
+                    title: Some("登录接口".into()),
+                    tags: vec!["auth".into(), "api".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .save(
+                &project_b,
+                SaveRequest {
+                    text: "设置页使用胶囊按钮".into(),
+                    topic: Some("ui".into()),
+                    title: Some("设置页".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let hint = store
+            .index_hint(&personal, MemoryScope::Global, MEMORY_INDEX_HINT_BUDGET_TOKENS)
+            .unwrap();
+        assert!(!hint.contains("部署约定"), "index hint is truncated by filler titles");
+
+        let recall = store
+            .auto_recall(&personal, "发布前 smoke 测试需要做什么")
+            .unwrap();
+        assert!(recall.contains("部署约定"), "{recall}");
+        assert!(recall.contains("发布前必须先跑 smoke 测试"), "{recall}");
+        assert!(!recall.contains("数据库迁移"), "{recall}");
+        assert!(!recall.contains("回答风格"), "{recall}");
+        assert!(
+            estimate_tokens_line(&recall) <= MEMORY_RECALL_BUDGET_TOKENS,
+            "recall exceeds budget: {} tokens",
+            estimate_tokens_line(&recall)
+        );
+
+        let db = store
+            .auto_recall(&personal, "数据库迁移注意什么")
+            .unwrap();
+        assert!(db.contains("数据库迁移"), "{db}");
+        assert!(!db.contains("部署约定"), "{db}");
+
+        let project_recall = store
+            .auto_recall(&project_a, "登录接口 token 兼容")
+            .unwrap();
+        assert!(project_recall.contains("登录接口"), "{project_recall}");
+        assert!(!project_recall.contains("设置页"), "{project_recall}");
+
+        // Project isolation: project B's topic is never auto-recalled for project A.
+        let isolated = store.auto_recall(&project_a, "设置页胶囊按钮").unwrap();
+        assert!(!isolated.contains("设置页"), "{isolated}");
+
+        // Greetings / continuations with no meaningful terms do not inject noise.
+        assert!(store.auto_recall(&personal, "继续").unwrap().is_empty());
+        assert!(store
+            .auto_recall(&personal, "回答先给结论")
+            .unwrap()
+            .is_empty());
     }
 
 }
