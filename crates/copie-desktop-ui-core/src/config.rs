@@ -78,6 +78,7 @@ pub struct DesktopConfig {
     pub voice: VoiceConfig,
     pub agents: AgentsConfig,
     pub display: DisplayConfig,
+    pub lan: LanConfig,
 }
 
 /// Background microphone access and physical input devices require explicit opt-in.
@@ -113,6 +114,29 @@ impl Default for VoiceConfig {
 #[serde(default)]
 pub struct SoundsConfig {
     pub enabled: bool,
+}
+
+/// LAN access is off until the user turns it on in Settings.
+///
+/// A paired phone is another attachment on the local runtime, so this stores
+/// only the switch, the port, and hashed device tokens: never a password and
+/// never a transcript.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct LanConfig {
+    pub enabled: bool,
+    pub port: u16,
+    pub devices: Vec<copie_desktop_lan::Device>,
+}
+
+impl Default for LanConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: copie_desktop_lan::DEFAULT_PORT,
+            devices: Vec::new(),
+        }
+    }
 }
 
 /// Built-in pi agents. `subagents` and `swarm` are off until the user enables
@@ -312,6 +336,7 @@ impl Default for DesktopConfig {
             voice: VoiceConfig::default(),
             agents: AgentsConfig::default(),
             display: DisplayConfig::default(),
+            lan: LanConfig::default(),
         }
     }
 }
@@ -412,6 +437,12 @@ impl DesktopConfig {
             self.terminal.shell = copie_desktop_model::terminal_shell::AUTO.into();
         }
         self.agents = self.agents.normalized();
+        self.lan.port = copie_desktop_lan::normalize_port(self.lan.port);
+        self.lan
+            .devices
+            .retain(|device| !device.id.is_empty() && !device.token_hash.is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.lan.devices.retain(|device| seen.insert(device.id.clone()));
         self
     }
 
@@ -492,6 +523,8 @@ static DISPLAY: OnceLock<std::sync::RwLock<DisplayConfig>> = OnceLock::new();
 
 static VOICE: OnceLock<std::sync::RwLock<VoiceConfig>> = OnceLock::new();
 
+static LAN: OnceLock<std::sync::RwLock<LanConfig>> = OnceLock::new();
+
 static AGENTS: OnceLock<std::sync::RwLock<AgentsConfig>> = OnceLock::new();
 
 static TERMINAL_SHELL: OnceLock<std::sync::RwLock<String>> = OnceLock::new();
@@ -535,6 +568,69 @@ pub fn set_voice(enabled: bool, model: &str) -> Result<VoiceConfig, String> {
     }
     *state = next.clone();
     Ok(next)
+}
+
+/// Live LAN access settings, so a Settings toggle starts or stops the gateway
+/// without restarting the app.
+pub fn lan() -> LanConfig {
+    LAN.get_or_init(|| std::sync::RwLock::new(get().lan.clone()))
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+fn lan_state() -> &'static std::sync::RwLock<LanConfig> {
+    LAN.get_or_init(|| std::sync::RwLock::new(get().lan.clone()))
+}
+
+/// Persist the switch and port, then publish them to the running UI.
+pub fn set_lan(enabled: bool, port: u16) -> Result<LanConfig, String> {
+    let state = lan_state();
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let next = LanConfig {
+        enabled,
+        port: copie_desktop_lan::normalize_port(port),
+        ..state.clone()
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        for (key, value) in [
+            ("enabled", enabled.to_string()),
+            ("port", next.port.to_string()),
+        ] {
+            persist_value_at(&path(), true, "lan", key, &value).map_err(|error| {
+                crate::i18n::tr_fmt("Could not save LAN access: {}", &[&error.to_string()])
+            })?;
+        }
+    }
+    *state = next.clone();
+    Ok(next)
+}
+
+/// Persist the paired-device table. Tokens are already hashed by the gateway.
+pub fn set_lan_devices(devices: &[copie_desktop_lan::Device]) -> Result<(), String> {
+    let state = lan_state();
+    let mut state = state
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut next = state.clone();
+    next.devices = devices.to_vec();
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let value = toml::Value::try_from(devices).map_err(|error| error.to_string())?;
+        persist_value_at(&path(), true, "lan", "devices", &value.to_string()).map_err(
+            |error| {
+                crate::i18n::tr_fmt(
+                    "Could not save paired devices: {}",
+                    &[&error.to_string()],
+                )
+            },
+        )?;
+    }
+    *state = next;
+    Ok(())
 }
 
 /// Live built-in agent preferences. The pi backend reads the same file for

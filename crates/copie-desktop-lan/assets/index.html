@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+    />
+    <meta name="theme-color" content="#111214" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>copie</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div id="app" class="app" hidden>
+      <header class="topbar">
+        <button id="back" class="icon-button" aria-label="Back" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+        </button>
+        <div class="titles">
+          <h1 id="title">Sessions</h1>
+          <p id="subtitle"></p>
+        </div>
+        <button id="files" class="icon-button" aria-label="Files" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+        </button>
+        <button id="menu" class="icon-button" aria-label="More" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.6" />
+            <circle cx="12" cy="12" r="1.6" />
+            <circle cx="19" cy="12" r="1.6" />
+          </svg>
+        </button>
+      </header>
+
+      <div id="banner" class="banner" hidden></div>
+
+      <main id="view" class="view"></main>
+
+      <form id="composer" class="composer" hidden>
+        <textarea
+          id="input"
+          rows="1"
+          placeholder="Message the agent"
+          enterkeyhint="send"
+          autocomplete="off"
+          autocapitalize="sentences"
+        ></textarea>
+        <button id="stop" class="pill ghost" type="button" hidden>Stop</button>
+        <button id="send" class="pill accent" type="submit">Send</button>
+      </form>
+    </div>
+
+    <div id="gate" class="gate">
+      <div class="gate-card">
+        <div class="mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32">
+            <rect x="5" y="5" width="9" height="9" rx="2.5" />
+            <rect x="18" y="5" width="9" height="9" rx="2.5" />
+            <rect x="5" y="18" width="9" height="9" rx="2.5" />
+            <rect x="18" y="18" width="9" height="9" rx="2.5" opacity="0.35" />
+          </svg>
+        </div>
+        <h2 id="gate-title">Pair this device</h2>
+        <p id="gate-text" class="dim">
+          Scan the QR code in copie Settings → LAN access on the computer.
+        </p>
+        <form id="pair-form" class="gate-form">
+          <input
+            id="code"
+            inputmode="text"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="12"
+            placeholder="AB12CD"
+            aria-label="Pairing code"
+          />
+          <button class="pill accent" type="submit">Connect</button>
+        </form>
+        <p id="gate-error" class="error" hidden></p>
+      </div>
+    </div>
+
+    <div id="sheet" class="sheet" hidden>
+      <div class="sheet-card">
+        <h3 id="sheet-title"></h3>
+        <div id="sheet-body" class="sheet-body"></div>
+        <div class="sheet-actions">
+          <button id="sheet-cancel" class="pill ghost" type="button">Cancel</button>
+          <button id="sheet-confirm" class="pill danger" type="button">Remove</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="lightbox" class="lightbox" hidden><img id="lightbox-image" alt="" /></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

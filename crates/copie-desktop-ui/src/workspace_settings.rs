@@ -266,6 +266,7 @@ impl Workspace {
     ) -> gpui::AnyElement {
         match section {
             SettingsSection::Workspace => self.render_workspace_settings_section(cx),
+            SettingsSection::RemoteAccess => self.render_lan_settings(cx),
             SettingsSection::Appearance => self.render_appearance_settings_section(cx),
             SettingsSection::Language => div()
                 .flex()

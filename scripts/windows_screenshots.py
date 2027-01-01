@@ -36,6 +36,7 @@ STATES = {
     "changelog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_CHANGELOG": "1"}, "warm-neutral", False),
     "settings": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings"}, "warm-neutral", True),
     "providers": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "providers"}, "warm-neutral", True),
+    "lan": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "remote-access"}, "warm-neutral", True),
     "providers-catalog": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_SIDEBAR_VIEW": "settings", "JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION": "providers"}, "warm-neutral", True),
     "error-state": ({"JCODE_DESKTOP_SCREENSHOT_TRANSCRIPT": "all", "JCODE_DESKTOP_SCREENSHOT_PREVIEW_STATE": "disconnected"}, "warm-neutral", True),
     # Caption acceptance: hovers, real maximize/restore click, and drag.
@@ -509,6 +510,11 @@ def capture(name, binary, out_dir, timeout):
         config.write_text(
             f'[appearance]\nlayout_mode = "folder_tabs"\ntheme = "{theme}"\nlanguage = "{language}"\n'
         )
+        if name == "lan":
+            # The section only shows its QR and device rows while enabled. The
+            # listener binds and then closes with this isolated process.
+            with config.open("a") as handle:
+                handle.write('[lan]\nenabled = true\nport = 26743\n')
         if name == "providers":
             agent = root / "home" / ".copie" / "agent"
             agent.mkdir(parents=True)

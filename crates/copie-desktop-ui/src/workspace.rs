@@ -35,6 +35,8 @@ mod single_panel;
 mod mobile_close;
 #[path = "workspace_terminal.rs"]
 mod terminal_settings;
+#[path = "workspace_lan.rs"]
+mod lan_access;
 
 #[path = "workspace_global_voice.rs"]
 mod global_voice;
@@ -415,6 +417,7 @@ enum SidebarView {
 enum SettingsSection {
     #[default]
     Workspace,
+    RemoteAccess,
     Appearance,
     Language,
     Shortcuts,
@@ -427,8 +430,9 @@ enum SettingsSection {
 }
 
 impl SettingsSection {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Workspace,
+        Self::RemoteAccess,
         Self::Appearance,
         Self::Language,
         Self::Shortcuts,
@@ -443,6 +447,7 @@ impl SettingsSection {
     fn id(self) -> &'static str {
         match self {
             Self::Workspace => "workspace",
+            Self::RemoteAccess => "remote-access",
             Self::Appearance => "appearance",
             Self::Language => "language",
             Self::Shortcuts => "shortcuts",
@@ -458,6 +463,7 @@ impl SettingsSection {
     fn label(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace",
+            Self::RemoteAccess => "LAN access",
             Self::Appearance => "Appearance",
             Self::Language => "Language",
             Self::Shortcuts => "Shortcuts",
@@ -886,6 +892,8 @@ pub struct Workspace {
     settings_return_view: Option<SidebarView>,
     /// Which per-tier agent model picker is expanded in Settings.
     agent_model_picker: Option<&'static str>,
+    /// LAN access: the gateway and pairing state behind its settings panel.
+    lan: lan_access::State,
     /// Track bounds for the settings background-opacity slider, filled by its
     /// canvas so pointer events map to the current slider width.
     background_opacity_slider_bounds:
@@ -1117,6 +1125,20 @@ impl Workspace {
                         .spawn(async { crate::memory::trim() })
                         .detach();
                 }
+                // The LAN gateway runs on its own threads; this tick only reads
+                // its status and applies what it handed back.
+                if this
+                    .update(cx, |workspace: &mut Workspace, cx| {
+                        let mut changed = workspace.apply_lan_requests();
+                        changed |= workspace.tick_lan(cx);
+                        if changed {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
                 let update_state = updates::current();
                 let release_state = updates::release_status();
                 let check_visible = updates::user_check_visible();
@@ -1255,6 +1277,7 @@ impl Workspace {
             skills_ui: skill_settings::SkillState::new(),
             settings_return_view: None,
             agent_model_picker: None,
+            lan: lan_access::State::default(),
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
@@ -1361,6 +1384,9 @@ impl Workspace {
             _performance_task: performance_task,
             _live_profile_task: crate::live_profile::spawn(window, cx),
         };
+        // LAN access is off unless the user enabled it, so this normally binds
+        // nothing.
+        workspace.start_lan(cx);
         // A direct session launch should show the conversation, not the
         // optional welcome demo. Don't dismiss it for ordinary launches.
         if requested_session.is_some() {
@@ -1581,6 +1607,7 @@ impl Workspace {
                 if let Ok(section) = std::env::var("JCODE_DESKTOP_SCREENSHOT_SETTINGS_SECTION") {
                     workspace.settings_section = match section.as_str() {
                         "workspace" => SettingsSection::Workspace,
+                        "remote-access" => SettingsSection::RemoteAccess,
                         "appearance" => SettingsSection::Appearance,
                         "language" => SettingsSection::Language,
                         "shortcuts" => SettingsSection::Shortcuts,
@@ -1710,6 +1737,7 @@ impl Workspace {
             settings_section: SettingsSection::default(),
             settings_return_view: None,
             agent_model_picker: None,
+            lan: lan_access::State::default(),
             providers_ui: provider_settings::ProviderState::new_for_test(cx),
             skills_ui: skill_settings::SkillState::new_for_test(),
             background_opacity_slider_bounds: Default::default(),
@@ -10050,6 +10078,9 @@ impl Render for Workspace {
         updates::ensure_release_check();
         let _render_scope = crate::render_stats::scope("Workspace");
         Theme::sync_window_background(window, &mut self.window_background);
+        // A phone can remove a session; closing its desktop panel needs a
+        // window, which only exists here.
+        self.drain_lan_window_actions(window, cx);
         if self.show_sidebar || self.sidebar_hover_open {
             self.refresh_sidebar_panel_metadata(cx);
         }

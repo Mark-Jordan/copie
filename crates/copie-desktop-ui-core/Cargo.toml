@@ -21,6 +21,7 @@ test-support = ["copie-desktop-i18n/test-support"]
 
 [dependencies]
 copie-desktop-model.workspace = true
+copie-desktop-lan.workspace = true
 copie-desktop-i18n.workspace = true
 gpui.workspace = true
 copie-desktop-api.workspace = true

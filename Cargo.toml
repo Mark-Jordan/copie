@@ -6,6 +6,7 @@ members = [
     "crates/copie-desktop-api",
     "crates/copie-desktop-harness",
     "crates/copie-desktop-i18n",
+    "crates/copie-desktop-lan",
     "crates/copie-desktop-model",
     "crates/copie-desktop-motion",
     "crates/copie-desktop-sys",
@@ -38,6 +39,7 @@ copie-desktop-accounts-ui = { path = "crates/copie-desktop-accounts-ui" }
 copie-desktop-api = { path = "crates/copie-desktop-api" }
 copie-desktop-harness = { path = "crates/copie-desktop-harness" }
 copie-desktop-i18n = { path = "crates/copie-desktop-i18n" }
+copie-desktop-lan = { path = "crates/copie-desktop-lan" }
 copie-desktop-model = { path = "crates/copie-desktop-model" }
 copie-desktop-motion = { path = "crates/copie-desktop-motion" }
 copie-desktop-sys = { path = "crates/copie-desktop-sys" }

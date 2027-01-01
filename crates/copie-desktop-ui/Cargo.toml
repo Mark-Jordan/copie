@@ -19,6 +19,7 @@ copie-desktop-harness.workspace = true
 copie-desktop-model.workspace = true
 copie-desktop-motion.workspace = true
 copie-desktop-ui-core.workspace = true
+copie-desktop-lan.workspace = true
 copie-desktop-updater.workspace = true
 copie-desktop-voice.workspace = true
 jcode-sdk = { path = "../../third_party/jcode/crates/jcode-sdk" }

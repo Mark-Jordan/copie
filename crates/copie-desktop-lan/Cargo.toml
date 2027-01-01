@@ -1,0 +1,32 @@
+[package]
+name = "copie-desktop-lan"
+version = "0.9.4"
+edition.workspace = true
+license.workspace = true
+description = "copie desktop's LAN gateway: a paired phone browser streams sessions over WebSocket to the local harness"
+
+# Split out of copie-desktop-ui so the gateway recompiles and tests in about a
+# second instead of rebuilding the 160k-line UI crate. Linked statically into
+# the UI cdylib like every other dependency, so hot reload is unchanged. No
+# GPUI here: the desktop supplies sidebar state and actions through `Desktop`.
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+jcode-harness-api = { path = "../../third_party/jcode/crates/jcode-harness-api" }
+jcode-transport = { path = "../../third_party/jcode/crates/jcode-transport" }
+base64 = "0.22"
+getrandom = "0.3"
+# Only the module matrix: the settings panel does its own drawing, so no
+# image or SVG encoder is pulled into the gateway.
+qrcode = { version = "0.14.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.151"
+sha1 = "0.10"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
