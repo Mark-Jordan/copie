@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -224,6 +225,68 @@ class ForegroundAppTests(unittest.TestCase):
             self.assertTrue(all(call.args[0] == 123 for call in native.SetWindowPos.call_args_list))
             self.assertEqual(native.SetWindowPos.call_args_list[-1].args[1], -2)
             native.PostMessageW.assert_not_called()
+
+
+class DisplayModeRestorationTests(unittest.TestCase):
+    @staticmethod
+    def mode(width, height):
+        mode = NATIVE.DEVMODE()
+        mode.dmSize = ctypes.sizeof(NATIVE.DEVMODE)
+        mode.dmPelsWidth = width
+        mode.dmPelsHeight = height
+        mode.dmBitsPerPel = 32
+        mode.dmDisplayFrequency = 144
+        return mode
+
+    def run_main(self, original, resolution, capture, calls=None):
+        calls = [] if calls is None else calls
+
+        def change(mode_ref, flags):
+            mode = mode_ref._obj
+            calls.append((mode.dmPelsWidth, mode.dmPelsHeight, mode.dmFields))
+            return 0
+
+        fake = SimpleNamespace(
+            SetProcessDpiAwarenessContext=lambda _: True,
+            GetSystemMetrics=lambda _: (original.dmPelsWidth, original.dmPelsHeight),
+            ChangeDisplaySettingsW=change,
+            EnumDisplaySettingsW=lambda *_: 1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'copie.exe'
+            binary.write_bytes(b'')
+            out_dir = Path(directory) / 'out'
+            argv = ['windows_screenshots.py', str(binary), str(out_dir), '--states', 'chat',
+                    '--resolution', resolution]
+            with patch.object(NATIVE, 'user32', fake), \
+                 patch.object(NATIVE, 'current_display_mode', side_effect=lambda: self.mode(
+                     original.dmPelsWidth, original.dmPelsHeight)), \
+                 patch.object(NATIVE, 'capture', side_effect=capture), \
+                 patch.object(sys, 'argv', argv), \
+                 patch('builtins.print'):
+                NATIVE.main()
+        return calls
+
+    def test_restores_original_mode_in_finally_after_failure(self):
+        def fail(*_):
+            raise KeyboardInterrupt
+
+        calls = []
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_main(self.mode(1920, 1080), '1440x900', fail, calls)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][:2], (1440, 900))
+        self.assertEqual(calls[1][:2], (1920, 1080))
+
+    def test_restores_original_mode_when_capture_finishes(self):
+        calls = self.run_main(self.mode(1920, 1080), '1440x900', lambda *_: None)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][:2], (1440, 900))
+        self.assertEqual(calls[1][:2], (1920, 1080))
+
+    def test_leaves_matching_resolution_untouched(self):
+        calls = self.run_main(self.mode(1920, 1080), '1920x1080', lambda *_: None)
+        self.assertEqual(calls, [])
 
 
 class WindowWaitTests(unittest.TestCase):

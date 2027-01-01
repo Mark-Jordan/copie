@@ -79,30 +79,58 @@ VK_ESCAPE = 0x1B
 KEYEVENTF_KEYUP = 0x2
 
 
-def set_resolution(width, height):
-    """Best effort: hosted runners start at 1024x768."""
-    class DEVMODE(ctypes.Structure):
-        _fields_ = [("dmDeviceName", wintypes.WCHAR * 32), ("dmSpecVersion", wintypes.WORD),
-                    ("dmDriverVersion", wintypes.WORD), ("dmSize", wintypes.WORD),
-                    ("dmDriverExtra", wintypes.WORD), ("dmFields", wintypes.DWORD),
-                    ("dmPositionX", wintypes.LONG), ("dmPositionY", wintypes.LONG),
-                    ("dmDisplayOrientation", wintypes.DWORD), ("dmDisplayFixedOutput", wintypes.DWORD),
-                    ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short),
-                    ("dmYResolution", ctypes.c_short), ("dmTTOption", ctypes.c_short),
-                    ("dmCollate", ctypes.c_short), ("dmFormName", wintypes.WCHAR * 32),
-                    ("dmLogPixels", wintypes.WORD), ("dmBitsPerPel", wintypes.DWORD),
-                    ("dmPelsWidth", wintypes.DWORD), ("dmPelsHeight", wintypes.DWORD),
-                    ("dmDisplayFlags", wintypes.DWORD), ("dmDisplayFrequency", wintypes.DWORD),
-                    ("dmICMMethod", wintypes.DWORD), ("dmICMIntent", wintypes.DWORD),
-                    ("dmMediaType", wintypes.DWORD), ("dmDitherType", wintypes.DWORD),
-                    ("dmReserved1", wintypes.DWORD), ("dmReserved2", wintypes.DWORD),
-                    ("dmPanningWidth", wintypes.DWORD), ("dmPanningHeight", wintypes.DWORD)]
+class DEVMODE(ctypes.Structure):
+    _fields_ = [("dmDeviceName", wintypes.WCHAR * 32), ("dmSpecVersion", wintypes.WORD),
+                ("dmDriverVersion", wintypes.WORD), ("dmSize", wintypes.WORD),
+                ("dmDriverExtra", wintypes.WORD), ("dmFields", wintypes.DWORD),
+                ("dmPositionX", wintypes.LONG), ("dmPositionY", wintypes.LONG),
+                ("dmDisplayOrientation", wintypes.DWORD), ("dmDisplayFixedOutput", wintypes.DWORD),
+                ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short),
+                ("dmYResolution", ctypes.c_short), ("dmTTOption", ctypes.c_short),
+                ("dmCollate", ctypes.c_short), ("dmFormName", wintypes.WCHAR * 32),
+                ("dmLogPixels", wintypes.WORD), ("dmBitsPerPel", wintypes.DWORD),
+                ("dmPelsWidth", wintypes.DWORD), ("dmPelsHeight", wintypes.DWORD),
+                ("dmDisplayFlags", wintypes.DWORD), ("dmDisplayFrequency", wintypes.DWORD),
+                ("dmICMMethod", wintypes.DWORD), ("dmICMIntent", wintypes.DWORD),
+                ("dmMediaType", wintypes.DWORD), ("dmDitherType", wintypes.DWORD),
+                ("dmReserved1", wintypes.DWORD), ("dmReserved2", wintypes.DWORD),
+                ("dmPanningWidth", wintypes.DWORD), ("dmPanningHeight", wintypes.DWORD)]
+
+
+def current_display_mode():
+    """Return the current desktop DEVMODE, or None if it cannot be read."""
     mode = DEVMODE()
     mode.dmSize = ctypes.sizeof(DEVMODE)
     if not user32.EnumDisplaySettingsW(None, -1, ctypes.byref(mode)):
+        return None
+    return mode
+
+
+def set_resolution(width, height):
+    """Best effort: hosted runners start at 1024x768.
+
+    Callers on a real desktop must capture the original mode first and restore
+    it in a finally block; ChangeDisplaySettingsW(..., 0) is temporary and
+    would otherwise leave the user's display at the test resolution.
+    """
+    mode = current_display_mode()
+    if mode is None:
         return False
     mode.dmPelsWidth, mode.dmPelsHeight = width, height
     mode.dmFields = 0x80000 | 0x100000  # DM_PELSWIDTH | DM_PELSHEIGHT
+    return user32.ChangeDisplaySettingsW(ctypes.byref(mode), 0) == 0
+
+
+def restore_display_mode(mode):
+    """Restore a mode previously returned by current_display_mode()."""
+    if mode is None:
+        return False
+    # Restore the original size, colour depth and refresh rate together when
+    # possible so 16:9 panels do not keep a test mode's letterboxing.
+    mode.dmFields = 0x40000 | 0x80000 | 0x100000 | 0x400000  # bits | width | height | frequency
+    if user32.ChangeDisplaySettingsW(ctypes.byref(mode), 0) == 0:
+        return True
+    mode.dmFields = 0x80000 | 0x100000
     return user32.ChangeDisplaySettingsW(ctypes.byref(mode), 0) == 0
 
 
@@ -588,7 +616,8 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--states", default="all", help="comma-separated subset of: " + ", ".join(STATES))
-    parser.add_argument("--resolution", default="1920x1080")
+    parser.add_argument("--resolution", default="1920x1080",
+                        help="desktop resolution to use during capture; restored afterwards")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     names = list(STATES) if args.states.strip() in ("", "all") else [s.strip() for s in args.states.split(",")]
@@ -597,18 +626,34 @@ def main():
         parser.error(f"unknown states: {unknown}")
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor v2, so bounds are physical pixels
     width, height = (int(n) for n in args.resolution.split("x"))
-    print(f"set resolution {width}x{height}: {set_resolution(width, height)}")
+    original_mode = current_display_mode()
+    original_size = None
+    changed_resolution = False
+    if original_mode is not None:
+        original_size = (int(original_mode.dmPelsWidth), int(original_mode.dmPelsHeight))
+        if original_size == (width, height):
+            print(f"resolution already {width}x{height}; leaving display unchanged")
+        else:
+            changed_resolution = set_resolution(width, height)
+            print(f"set resolution {width}x{height}: {changed_resolution} (original {original_size[0]}x{original_size[1]})")
+    else:
+        print(f"could not read current display mode; skipping set resolution {width}x{height}")
     print(f"screen is {user32.GetSystemMetrics(0)}x{user32.GetSystemMetrics(1)}")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     failures = []
-    for name in names:
-        try:
-            capture(name, args.binary.resolve(strict=True), args.out_dir, args.timeout)
-        except Exception as error:  # keep capturing the remaining states
-            failures.append(name)
-            print(f"FAILED {error}")
-            from PIL import ImageGrab
-            ImageGrab.grab(all_screens=True).save(args.out_dir / f"{name}.FAILED-desktop.png")
+    try:
+        for name in names:
+            try:
+                capture(name, args.binary.resolve(strict=True), args.out_dir, args.timeout)
+            except Exception as error:  # keep capturing the remaining states
+                failures.append(name)
+                print(f"FAILED {error}")
+                from PIL import ImageGrab
+                ImageGrab.grab(all_screens=True).save(args.out_dir / f"{name}.FAILED-desktop.png")
+    finally:
+        if changed_resolution:
+            restored = restore_display_mode(original_mode)
+            print(f"restore resolution {original_size[0]}x{original_size[1]}: {restored}")
     print(f"{len(names) - len(failures)}/{len(names)} states captured")
     if failures:
         raise SystemExit("failed states: " + ", ".join(failures))
