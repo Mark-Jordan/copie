@@ -399,6 +399,94 @@ impl TabLayout {
     }
 }
 
+/// Movement beyond this slop turns a tab press into a reorder drag, keeping a
+/// plain click on the same tab selection unchanged.
+const TAB_DRAG_SLOP: f32 = 4.0;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TabDrag {
+    key: u64,
+    origin_x: f32,
+    origin_y: f32,
+    pointer_x: f32,
+    pointer_y: f32,
+    pub(super) active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TabDropTarget {
+    row: usize,
+    /// Gap in the target row's current tab list, `0..=len`.
+    position: usize,
+    marker_x: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TabDropSlot {
+    left: f32,
+    right: f32,
+}
+
+#[derive(Clone, Debug)]
+struct TabDropRow {
+    row: usize,
+    left: f32,
+    right: f32,
+    tabs: Vec<TabDropSlot>,
+}
+
+#[derive(Default, Clone, Debug)]
+struct TabDropMap {
+    rows: Vec<TabDropRow>,
+}
+
+impl TabDropMap {
+    /// Resolve the pointer to a row and insertion gap. Ties and gaps between
+    /// workspace groups go to the nearest group, so a tab can be dragged into
+    /// another workspace's group as well as reordered beside its neighbours.
+    fn target_at(
+        &self,
+        x: f32,
+        y: f32,
+        bar_top: f32,
+        bar_bottom: f32,
+    ) -> Option<TabDropTarget> {
+        if self.rows.is_empty() || y < bar_top || y > bar_bottom {
+            return None;
+        }
+        let distance = |row: &TabDropRow| {
+            if x < row.left {
+                row.left - x
+            } else if x > row.right {
+                x - row.right
+            } else {
+                0.0
+            }
+        };
+        let row = self
+            .rows
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let position = row
+            .tabs
+            .iter()
+            .take_while(|tab| (tab.left + tab.right) * 0.5 < x)
+            .count();
+        let marker_x = if position == 0 {
+            row.tabs[0].left - 3.0
+        } else if position == row.tabs.len() {
+            row.tabs[position - 1].right + 3.0
+        } else {
+            (row.tabs[position - 1].right + row.tabs[position].left) * 0.5
+        };
+        Some(TabDropTarget {
+            row: row.row,
+            position,
+            marker_x,
+        })
+    }
+}
+
 struct TabTween {
     target: TabGeometry,
     left: AnimatedValue,
@@ -434,6 +522,15 @@ pub(super) struct TabMotion {
     pub(super) version_width: f32,
     /// Motion key of the tab under the pointer, popped out for inspection.
     hovered: Option<u64>,
+    /// Pending or active pointer reorder on the session tab row.
+    pub(super) drag: Option<TabDrag>,
+    drop_map: TabDropMap,
+    /// Window-space origin of the canvas and top inset, so pointer events can
+    /// be translated into the tab row's local coordinates.
+    pub(super) canvas_left: f32,
+    pub(super) top_inset: f32,
+    bar_top: f32,
+    bar_bottom: f32,
 }
 
 impl TabMotion {
@@ -473,6 +570,26 @@ impl TabMotion {
         self.tabs.values().any(|tab| {
             tab.left.is_animating() || tab.width.is_animating() || tab.height.is_animating()
         })
+    }
+
+    fn begin_drag(&mut self, key: u64, position: gpui::Point<gpui::Pixels>) {
+        let x = f32::from(position.x);
+        let y = f32::from(position.y);
+        self.drag = Some(TabDrag {
+            key,
+            origin_x: x,
+            origin_y: y,
+            pointer_x: x,
+            pointer_y: y,
+            active: false,
+        });
+    }
+
+    fn drag_target(&self) -> Option<TabDropTarget> {
+        let drag = self.drag.filter(|drag| drag.active)?;
+        let x = drag.pointer_x - self.canvas_left - self.header_offset;
+        self.drop_map
+            .target_at(x, drag.pointer_y, self.bar_top, self.bar_bottom)
     }
 
     #[cfg(test)]
@@ -654,6 +771,174 @@ impl Workspace {
 }
 
 impl Workspace {
+    pub(super) fn move_tab_drag(
+        &mut self,
+        event: &gpui::MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            if self.live_tabs.drag.take().is_some() {
+                self.live_tabs.hovered = None;
+                cx.notify();
+            }
+            return;
+        }
+        let x = f32::from(event.position.x);
+        let y = f32::from(event.position.y);
+        let mut notify = false;
+        if let Some(drag) = self.live_tabs.drag.as_mut() {
+            drag.pointer_x = x;
+            drag.pointer_y = y;
+            if !drag.active
+                && ((x - drag.origin_x).abs() > TAB_DRAG_SLOP
+                    || (y - drag.origin_y).abs() > TAB_DRAG_SLOP)
+            {
+                drag.active = true;
+            }
+            notify = drag.active;
+        }
+        if notify {
+            self.live_tabs.hovered = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_tab_drag(
+        &mut self,
+        event: &gpui::MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.live_tabs.drag.take() else {
+            return;
+        };
+        if !drag.active {
+            return;
+        }
+        let x = f32::from(event.position.x);
+        let y = f32::from(event.position.y);
+        self.live_tabs.hovered = None;
+        let target = self.live_tabs.drop_map.target_at(
+            x - self.live_tabs.canvas_left - self.live_tabs.header_offset,
+            y,
+            self.live_tabs.bar_top,
+            self.live_tabs.bar_bottom,
+        );
+        if let Some(target) = target {
+            self.reorder_panel_by_key(drag.key, target, cx);
+        }
+        cx.notify();
+    }
+
+    fn reorder_panel_by_key(
+        &mut self,
+        key: u64,
+        target: TabDropTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self
+            .slots
+            .iter()
+            .position(|slot| slot.panel.entity_id().as_u64() == key && !slot.closing)
+        else {
+            return;
+        };
+        let source_row = self.slots[source].row;
+        let source_position = self
+            .row_indices(source_row)
+            .position(|index| index == source)
+            .unwrap_or(0);
+        let same_row = source_row == target.row;
+        let insert_at = if same_row {
+            if target.position == source_position || target.position == source_position + 1 {
+                return;
+            }
+            if target.position > source_position {
+                target.position - 1
+            } else {
+                target.position
+            }
+        } else {
+            target.position
+        };
+        let viewport = self.last_canvas_width.unwrap_or(0.0);
+        let old_lefts: Vec<(u64, f32)> = if same_row && viewport > 0.0 {
+            self.row_indices(source_row)
+                .map(|index| {
+                    (
+                        self.slots[index].panel.entity_id().as_u64(),
+                        self.slot_left(index, viewport),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let active_key = self
+            .slots
+            .get(self.active)
+            .map(|slot| slot.panel.entity_id().as_u64());
+        let moved_panel_id = self.slots[source].panel.entity_id();
+        let mut slot = self.slots.remove(source);
+        slot.row = target.row;
+        let target_indices: Vec<usize> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.row == target.row)
+            .map(|(index, _)| index)
+            .collect();
+        let insert_absolute = if target_indices.is_empty() {
+            self.slots.len()
+        } else if insert_at < target_indices.len() {
+            target_indices[insert_at]
+        } else {
+            target_indices[target_indices.len() - 1] + 1
+        };
+        self.slots.insert(insert_absolute, slot);
+        if let Some(active_key) = active_key {
+            self.active = self
+                .slots
+                .iter()
+                .position(|slot| slot.panel.entity_id().as_u64() == active_key)
+                .unwrap_or(0);
+        }
+        if source_row != target.row && self.row_focus[source_row] == Some(moved_panel_id) {
+            self.row_focus[source_row] = None;
+        }
+        if active_key == Some(key) {
+            if source_row != target.row && self.last_canvas_width.is_some() {
+                self.begin_map_navigation(target.row);
+            }
+            self.active_row = target.row;
+            self.row_focus[target.row] = Some(moved_panel_id);
+        }
+        if same_row && viewport > 0.0 {
+            let denominator = (viewport - STRUT * 2.0).max(1.0);
+            let new_positions: Vec<(u64, f32, usize)> = self
+                .row_indices(target.row)
+                .map(|index| {
+                    (
+                        self.slots[index].panel.entity_id().as_u64(),
+                        self.slot_left(index, viewport),
+                        index,
+                    )
+                })
+                .collect();
+            for (panel_key, new_left, index) in new_positions {
+                if let Some((_, old_left)) = old_lefts.iter().find(|(k, _)| *k == panel_key) {
+                    let delta = *old_left - new_left;
+                    if delta.abs() > 0.5 {
+                        self.start_order_animation(index, delta.signum(), delta.abs() / denominator);
+                    }
+                }
+            }
+        }
+        self.retarget_camera();
+        cx.notify();
+    }
+
     pub(super) fn render_workspace_bar(
         &mut self,
         canvas_width: f32,
@@ -748,13 +1033,51 @@ impl Workspace {
                     .unwrap_or(u64::MAX - *row as u64)
             })
             .collect();
+        self.live_tabs.header_offset = version_width + status_width;
+        self.live_tabs.version_width = version_width;
+        let group_count = entries
+            .iter()
+            .filter(|(_, _, position)| *position == 0)
+            .count();
+        let label_width = group_label_width(available, group_count);
+        let mut drop_rows: Vec<TabDropRow> = Vec::new();
+        for (position, &(index, row, _)) in entries.iter().enumerate() {
+            let Some(_) = index else {
+                continue;
+            };
+            let tab = layout[position];
+            let slot = TabDropSlot {
+                left: tab.left,
+                right: tab.left + tab.width,
+            };
+            if let Some(group) = drop_rows.last_mut().filter(|group| group.row == row) {
+                group.right = slot.right;
+                group.tabs.push(slot);
+            } else {
+                drop_rows.push(TabDropRow {
+                    row,
+                    left: (tab.left - label_width).max(0.0),
+                    right: slot.right,
+                    tabs: vec![slot],
+                });
+            }
+        }
+        self.live_tabs.drop_map = TabDropMap { rows: drop_rows };
+        self.live_tabs.bar_top = self.live_tabs.top_inset + STRIP_PADDING_TOP - 4.0;
+        self.live_tabs.bar_bottom =
+            self.live_tabs.top_inset + STRIP_PADDING_TOP + FOLDER_CONTENT_INSET + 4.0;
+        let drag_state = self.live_tabs.drag.filter(|drag| drag.active);
+        let drag_target = self.live_tabs.drag_target();
         // The hovered tab pops out over its neighbours. Layout (hit targets,
         // coach space) still uses the resting geometry.
-        let hovered = self
-            .live_tabs
-            .hovered
-            .and_then(|key| keys.iter().position(|k| *k == key))
-            .filter(|&position| position != selected && entries[position].0.is_some());
+        let hovered = if drag_state.is_some() {
+            None
+        } else {
+            self.live_tabs
+                .hovered
+                .and_then(|key| keys.iter().position(|k| *k == key))
+                .filter(|&position| position != selected && entries[position].0.is_some())
+        };
         let focused_width = layout.get(selected).map_or(0.0, |tab| tab.width);
         let targets: Vec<_> = keys
             .iter()
@@ -806,8 +1129,46 @@ impl Workspace {
                 + TAB_NEXT_WORKSPACE_WIDTH
                 + TAB_CLOSE_WIDTH))
             .h(px(FOLDER_CONTENT_INSET));
-        self.live_tabs.header_offset = version_width + status_width;
-        self.live_tabs.version_width = version_width;
+        // Tab slots occlude their parent hitbox, so pointer tracking during a
+        // drag is registered directly on the window while the row is painted.
+        let workspace = cx.entity().downgrade();
+        tabs = tabs.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |_, _, window, cx| {
+                    let move_workspace = workspace.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Capture {
+                                return;
+                            }
+                            if let Some(workspace) = move_workspace.upgrade() {
+                                workspace.update(cx, |this, cx| {
+                                    this.move_tab_drag(event, window, cx)
+                                });
+                            }
+                        },
+                    );
+                    let up_workspace = workspace.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Capture
+                                || event.button != gpui::MouseButton::Left
+                            {
+                                return;
+                            }
+                            if let Some(workspace) = up_workspace.upgrade() {
+                                workspace.update(cx, |this, cx| {
+                                    this.finish_tab_drag(event, window, cx)
+                                });
+                            }
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
         self.live_tabs.hit_targets.clear();
         let paint_order = TabLayout::hover_paint_order(entries.len(), selected, hovered);
         let resting_slots = TabLayout::exposed_slots(&layout, selected, None);
@@ -823,6 +1184,7 @@ impl Workspace {
             let hot = index.is_some() && self.live_tabs.hovered == Some(keys[position]);
             let compact = row != self.active_row && !popped;
             let key = keys[position];
+            let dragging = drag_state.is_some_and(|drag| drag.key == key);
             let accent = Theme::global().workspace_accent(row);
             let background = Theme::global()
                 .panel_background(focused)
@@ -969,6 +1331,7 @@ impl Workspace {
                     .text_size(px(11.0))
                     .when(focused, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
                     .when(popped, |el| el.shadow_md())
+                    .when(dragging, |el| el.opacity(0.35))
                     .text_color(if focused || hot {
                         Theme::global().TEXT
                     } else {
@@ -1039,6 +1402,9 @@ impl Workspace {
                     })
                     .when(index.is_some(), |el| {
                         el.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if this.live_tabs.drag.is_some_and(|drag| drag.active) {
+                                return;
+                            }
                             let next = if *hovered {
                                 Some(key)
                             } else if this.live_tabs.hovered == Some(key) {
@@ -1055,13 +1421,14 @@ impl Workspace {
                     .when_some(index, |el, index| {
                         el.on_mouse_down(
                             gpui::MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 window.prevent_default();
                                 this.set_active(index, cx);
                                 this.overview = false;
                                 this.overview_progress.set(0.0, Instant::now());
                                 this.focus_active(window, cx);
+                                this.live_tabs.begin_drag(key, event.position);
                                 cx.notify();
                             }),
                         )
@@ -1071,11 +1438,6 @@ impl Workspace {
         // Workspace numbers belong behind the floating tab bodies. In
         // particular, a hovered tab may cover another workspace's label.
         // Keep interaction slots above both layers without repainting ink.
-        let group_count = entries
-            .iter()
-            .filter(|(_, _, position)| *position == 0)
-            .count();
-        let label_width = group_label_width(available, group_count);
         for (position, &(_, row, row_position)) in entries.iter().enumerate() {
             if row_position != 0 {
                 continue;
@@ -1133,6 +1495,72 @@ impl Workspace {
             );
         }
         tabs = tabs.children(tab_bodies).children(slots);
+        if let (Some(drag), Some(target)) = (drag_state, drag_target) {
+            let source = keys
+                .iter()
+                .position(|key| *key == drag.key)
+                .and_then(|position| {
+                    entries
+                        .get(position)
+                        .map(|entry| (position, entry.0, entry.1, entry.2))
+                });
+            let no_op = source.is_some_and(|(_, _, row, row_position)| {
+                row == target.row
+                    && (target.position == row_position || target.position == row_position + 1)
+            });
+            if !no_op {
+                let accent = Theme::global().workspace_accent(target.row);
+                tabs = tabs.child(
+                    div()
+                        .debug_selector(|| "live-session-tab-drop-indicator".into())
+                        .absolute()
+                        .left(px((target.marker_x - 1.5)
+                            .clamp(0.0, (available - 3.0).max(0.0))))
+                        .bottom(px(TAB_FLOAT_GAP))
+                        .w(px(3.0))
+                        .h(px(TAB_HEIGHT))
+                        .rounded_full()
+                        .bg(accent)
+                        .shadow_md(),
+                );
+            }
+            if let Some((position, Some(index), row, _)) = source {
+                let panel = self.slots[index].panel.read(cx);
+                let title = folder_session_title(&panel.session_id, panel.title.as_ref());
+                let accent = Theme::global().workspace_accent(row);
+                let width = layout[position]
+                    .width
+                    .clamp(120.0, 220.0)
+                    .min(available.max(1.0));
+                let pointer_x = drag.pointer_x
+                    - self.live_tabs.canvas_left
+                    - self.live_tabs.header_offset;
+                let left = (pointer_x - width / 2.0)
+                    .clamp(0.0, (available - width).max(0.0));
+                tabs = tabs.child(
+                    div()
+                        .debug_selector(|| "live-session-tab-drag-preview".into())
+                        .absolute()
+                        .left(px(left))
+                        .bottom(px(TAB_FLOAT_GAP))
+                        .w(px(width))
+                        .h(px(TAB_HEIGHT))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(accent)
+                        .bg(tab_surface(Theme::global().PANEL_BG.blend(accent.opacity(0.18))))
+                        .shadow_md()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(Theme::global().TEXT)
+                        .child(title),
+                );
+            }
+        }
         // Sample only on existing redraws, never wake an idle window for FPS.
         let fps = self
             .fps_counter
@@ -2781,5 +3209,157 @@ mod tests {
         assert!((popped_tab.right() - popped_close.right()).abs() <= px(10.0));
         assert!(popped_close.top() >= popped_tab.top());
         assert!(popped_close.bottom() <= popped_tab.bottom());
+    }
+
+    fn set_narrow_test_widths(workspace: &mut Workspace) {
+        for index in 0..workspace.slots.len() {
+            workspace.slots[index].width_fraction = 0.25;
+            workspace.slots[index].animated_width = AnimatedValue::new(0.25, Duration::ZERO);
+        }
+    }
+
+    #[gpui::test]
+    fn dragging_a_tab_reorders_its_panel_and_tab_position(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            w.show_sidebar = false;
+            for name in ["alpha", "beta", "gamma"] {
+                w.push_test_panel(name, cx);
+            }
+            set_narrow_test_widths(&mut w);
+            w.active = 0;
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1100.0), px(700.0)));
+        vcx.run_until_parked();
+        let first = vcx.debug_bounds("live-session-tab-0-slot").unwrap();
+        let third = vcx.debug_bounds("live-session-tab-2-slot").unwrap();
+        let start = first.center();
+        let end = gpui::point(third.right() - px(4.0), third.center().y);
+        let left = gpui::MouseButton::Left;
+        let modifiers = gpui::Modifiers::default();
+        vcx.simulate_mouse_move(start, None, modifiers);
+        vcx.run_until_parked();
+        vcx.simulate_mouse_down(start, left, modifiers);
+        vcx.simulate_mouse_move(start + gpui::point(px(12.0), px(0.0)), left, modifiers);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("live-session-tab-drag-preview").is_some());
+        vcx.simulate_mouse_move(end, left, modifiers);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("live-session-tab-drop-indicator").is_some());
+        vcx.simulate_mouse_up(end, left, modifiers);
+        vcx.run_until_parked();
+        let ids: Vec<_> = workspace.read_with(vcx, |w, cx| {
+            w.slots
+                .iter()
+                .map(|slot| slot.panel.read(cx).session_id.clone())
+                .collect()
+        });
+        assert_eq!(ids, vec!["beta", "gamma", "alpha"]);
+        workspace.read_with(vcx, |w, cx| {
+            assert_eq!(w.active, 2);
+            assert_eq!(w.slots[w.active].panel.read(cx).session_id, "alpha");
+            assert_eq!(w.active_row, 0);
+            assert!(w.live_tabs.drag.is_none());
+        });
+        workspace.update(vcx, |w, cx| {
+            w.live_tabs.settle();
+            for slot in &mut w.slots {
+                slot.order_offset = AnimatedValue::new(0.0, Duration::ZERO);
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let alpha_tab = vcx.debug_bounds("live-session-tab-2").unwrap();
+        let beta_tab = vcx.debug_bounds("live-session-tab-0").unwrap();
+        assert!(alpha_tab.left() > beta_tab.left());
+        let beta_panel = vcx.debug_bounds("panel-0").unwrap();
+        let gamma_panel = vcx.debug_bounds("panel-1").unwrap();
+        let alpha_panel = vcx.debug_bounds("panel-2").unwrap();
+        assert!(beta_panel.left() < gamma_panel.left());
+        assert!(gamma_panel.left() < alpha_panel.left());
+    }
+
+    #[gpui::test]
+    fn dragging_a_tab_into_another_workspace_group_moves_its_panel(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            w.show_sidebar = false;
+            w.push_test_panel("first", cx);
+            w.slots[0].row = 0;
+            w.push_test_panel("second", cx);
+            w.slots[1].row = 0;
+            w.push_test_panel("third", cx);
+            w.slots[2].row = 1;
+            set_narrow_test_widths(&mut w);
+            w.active = 0;
+            w.active_row = 0;
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1100.0), px(700.0)));
+        vcx.run_until_parked();
+        let from = vcx.debug_bounds("live-session-tab-1-slot").unwrap().center();
+        let third = vcx.debug_bounds("live-session-tab-2-slot").unwrap();
+        let to = gpui::point(third.right() - px(4.0), third.center().y);
+        let left = gpui::MouseButton::Left;
+        let modifiers = gpui::Modifiers::default();
+        vcx.simulate_mouse_move(from, None, modifiers);
+        vcx.run_until_parked();
+        vcx.simulate_mouse_down(from, left, modifiers);
+        vcx.simulate_mouse_move(from + gpui::point(px(10.0), px(0.0)), left, modifiers);
+        vcx.simulate_mouse_move(to, left, modifiers);
+        vcx.run_until_parked();
+        vcx.simulate_mouse_up(to, left, modifiers);
+        vcx.run_until_parked();
+        workspace.read_with(vcx, |w, cx| {
+            let row_ids = |row: usize| {
+                w.row_indices(row)
+                    .map(|index| w.slots[index].panel.read(cx).session_id.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(row_ids(0), vec!["first"]);
+            assert_eq!(row_ids(1), vec!["third", "second"]);
+            assert_eq!(w.active_row, 1);
+            assert_eq!(w.slots[w.active].panel.read(cx).session_id, "second");
+            assert!(w.live_tabs.drag.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_or_jittering_a_tab_does_not_reorder_it(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            w.show_sidebar = false;
+            for name in ["one", "two", "three"] {
+                w.push_test_panel(name, cx);
+            }
+            w.active = 0;
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1100.0), px(700.0)));
+        vcx.run_until_parked();
+        let slot = vcx.debug_bounds("live-session-tab-1-slot").unwrap().center();
+        let left = gpui::MouseButton::Left;
+        let modifiers = gpui::Modifiers::default();
+        vcx.simulate_mouse_move(slot, None, modifiers);
+        vcx.run_until_parked();
+        vcx.simulate_mouse_down(slot, left, modifiers);
+        vcx.simulate_mouse_move(slot + gpui::point(px(2.0), px(0.0)), left, modifiers);
+        vcx.simulate_mouse_up(slot + gpui::point(px(2.0), px(0.0)), left, modifiers);
+        vcx.run_until_parked();
+        let ids: Vec<_> = workspace.read_with(vcx, |w, cx| {
+            w.slots
+                .iter()
+                .map(|slot| slot.panel.read(cx).session_id.clone())
+                .collect()
+        });
+        assert_eq!(ids, vec!["one", "two", "three"]);
+        workspace.read_with(vcx, |w, _| {
+            assert_eq!(w.active, 1);
+            assert!(w.live_tabs.drag.is_none());
+        });
     }
 }

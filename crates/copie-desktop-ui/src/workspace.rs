@@ -10337,6 +10337,10 @@ impl Render for Workspace {
         // Reserve the shared version footer outside the session canvas.
         let viewport_h =
             (f32::from(viewport.height) - content_top_inset).max(0.0);
+        // Pointer tab drags are in window coordinates; remember where the
+        // canvas and its top inset begin so they can be mapped to the tab row.
+        self.live_tabs.canvas_left = sidebar_width + connector_width;
+        self.live_tabs.top_inset = content_top_inset;
 
         let now = Instant::now();
         let overview_was_animating = self.overview_progress.is_animating();
