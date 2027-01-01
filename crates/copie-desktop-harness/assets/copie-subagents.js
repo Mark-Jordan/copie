@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Built-in copie subagent bridge extension.
@@ -23,6 +23,144 @@ const WORKER_FUNCTION = (process.env.COPIE_WORKER_FUNCTION || "").trim().toLower
 const ROOT_ROLE = AGENT_ROLE || (PARENT_SESSION_ID ? "worker" : "root");
 const EFFECTIVE_FUNCTION =
   ROOT_ROLE === "worker" ? WORKER_FUNCTION || "general" : "";
+// Skills the dispatcher explicitly asked for (names or matching keywords).
+// The full skill bodies stay on disk; the system prompt only carries the
+// filtered <available_skills> catalog (progressive disclosure).
+const TASK_SKILLS = (() => {
+  const raw = (process.env.COPIE_TASK_SKILLS || "").trim();
+  if (!raw) return [];
+  const seen = new Set();
+  const out = [];
+  for (const part of raw.split(",")) {
+    const value = part.trim().toLowerCase();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+})();
+
+// Deterministic, role- and task-aware skill catalog filter. The extension
+// keeps only the skills relevant to this agent's identity/function (plus any
+// explicit dispatcher allowlist) so a worker does not carry ~100 unrelated
+// skill descriptions into every request. Skill bodies are still read on
+// demand by the model from the catalog's file paths.
+const SKILL_FILTERS = {
+  personal: {
+    cap: 4,
+    keywords: [
+      "memory", "memories", "memory-management", "planning", "plan", "research",
+      "writing", "verification", "verify", "记忆", "规划", "调研", "核实", "整理",
+    ],
+  },
+  project: {
+    cap: 6,
+    keywords: [
+      "planning", "plan", "review", "code-review", "verification", "verify",
+      "debug", "debugging", "architecture", "research", "spec", "audit",
+      "规划", "审查", "评审", "验收", "调试", "架构",
+    ],
+  },
+  worker: {
+    dev: {
+      cap: 6,
+      keywords: [
+        "test", "tests", "testing", "tdd", "debug", "debugging", "code", "coding",
+        "refactor", "frontend", "ui", "backend", "api", "review", "verification",
+        "verify", "performance", "security", "build", "开发", "测试", "调试",
+        "重构", "前端", "接口", "性能", "安全", "验证",
+      ],
+    },
+    verify: {
+      cap: 6,
+      keywords: [
+        "test", "testing", "tdd", "verification", "verify", "debug", "debugging",
+        "review", "playwright", "browser", "e2e", "测试", "验证", "验收", "调试", "浏览器",
+      ],
+    },
+    review: {
+      cap: 6,
+      keywords: [
+        "review", "code-review", "audit", "security", "quality", "test",
+        "verification", "审查", "评审", "审计", "安全", "质量",
+      ],
+    },
+    research: {
+      cap: 5,
+      keywords: [
+        "research", "search", "analysis", "analyze", "writing", "docs",
+        "references", "ripgrep", "调研", "检索", "分析", "写作", "文档",
+      ],
+    },
+    docs: {
+      cap: 5,
+      keywords: [
+        "docs", "documentation", "writing", "write", "readme", "changelog",
+        "文档", "写作", "说明",
+      ],
+    },
+    general: {
+      cap: 4,
+      keywords: [
+        "verification", "verify", "test", "research", "writing",
+        "验证", "测试", "调研", "写作",
+      ],
+    },
+  },
+};
+
+function skillFilterFor(role, workerFunction) {
+  if (role === "worker") {
+    const functions = SKILL_FILTERS.worker;
+    return functions[workerFunction] || functions.general;
+  }
+  return SKILL_FILTERS[role] || null;
+}
+
+function skillKeywordMatches(haystack, keyword) {
+  if (!keyword) return false;
+  // ASCII keywords match whole words (so "ui" does not match "build");
+  // non-ASCII keywords match as substrings.
+  if (/^[a-z0-9_-]+$/.test(keyword)) {
+    const pattern = new RegExp(`(^|[^a-z0-9_])${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9_]|$)`, "i");
+    return pattern.test(haystack);
+  }
+  return haystack.includes(keyword);
+}
+
+function selectSkills(skills, role, workerFunction) {
+  if (!Array.isArray(skills)) return skills;
+  const profile = skillFilterFor(role, workerFunction);
+  if (!profile) return skills;
+  const explicit = TASK_SKILLS;
+  const scored = [];
+  for (const skill of skills) {
+    const name = String(skill?.name || "");
+    const description = String(skill?.description || "");
+    const haystack = `${name} ${description}`.toLowerCase();
+    let explicitHit = false;
+    for (const token of explicit) {
+      if (skillKeywordMatches(haystack, token)) {
+        explicitHit = true;
+        break;
+      }
+    }
+    let score = 0;
+    for (const keyword of profile.keywords) {
+      if (skillKeywordMatches(haystack, keyword)) score += 1;
+    }
+    if (explicitHit) score += 100;
+    if (score > 0) scored.push({ skill, score, name });
+  }
+  if (scored.length === 0) return [];
+  scored.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score;
+    return left.name.localeCompare(right.name);
+  });
+  const explicitCount = scored.filter((entry) => entry.score >= 100).length;
+  const limit = Math.min(10, Math.max(profile.cap, explicitCount));
+  return scored.slice(0, limit).map((entry) => entry.skill);
+}
 
 const LEGACY_TOOLS = [
   "subagent",
@@ -380,6 +518,159 @@ function pruneRetainedImages(messages, keep) {
   return changed ? next : messages;
 }
 
+const TOOL_OVERFLOW_CHARS = 8000;
+const TOOL_SUMMARY_KEEP_TURNS = 4;
+const TOOL_SUMMARY_MIN_CHARS = 300;
+const TOOL_OVERFLOW_HEAD_CHARS = 600;
+const TOOL_OVERFLOW_TAIL_CHARS = 400;
+const TOOL_OVERFLOW_PREFIX = "[copie tool overflow]";
+const TOOL_SUMMARY_PREFIX = "[copie tool summary]";
+
+function toolResultText(message) {
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content;
+  if (!Array.isArray(message.content)) return "";
+  return message.content
+    .map((block) => {
+      if (typeof block === "string") return block;
+      if (block?.type === "text" && typeof block.text === "string") return block.text;
+      return "";
+    })
+    .join("\n");
+}
+
+function replaceToolResultText(message, text) {
+  const rest = Array.isArray(message.content)
+    ? message.content.filter((block) => !(block?.type === "text" || typeof block === "string"))
+    : [];
+  return { ...message, content: [{ type: "text", text }, ...rest] };
+}
+
+function safePathPart(value) {
+  return String(value || "unknown").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "unknown";
+}
+
+function toolOverflowDir(sessionId) {
+  const override = (process.env.COPIE_TOOL_OVERFLOW_DIR || "").trim();
+  const agentDir = (process.env.PI_CODING_AGENT_DIR || "").trim();
+  const root = override || (agentDir ? join(agentDir, "..", "tool-overflow") : "");
+  if (!root) return "";
+  return join(root, safePathPart(sessionId || "session"));
+}
+
+function writeToolOverflow(sessionId, callId, text) {
+  const directory = toolOverflowDir(sessionId);
+  if (!directory) return "";
+  try {
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, `${safePathPart(callId || "call")}.txt`);
+    writeFileSync(path, text, "utf8");
+    return path;
+  } catch {
+    return "";
+  }
+}
+
+function previewToolText(text, max) {
+  const flat = String(text || "").replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, max)}…`;
+}
+
+function toolArgsBrief(args) {
+  if (!args || typeof args !== "object") return "";
+  const parts = [];
+  for (const key of ["command", "path", "file_path", "pattern", "query", "url"]) {
+    if (typeof args[key] === "string" && args[key].trim()) {
+      parts.push(`${key}=${args[key].trim()}`);
+    }
+  }
+  if (parts.length === 0) {
+    try {
+      return previewToolText(JSON.stringify(args), 120);
+    } catch {
+      return "";
+    }
+  }
+  return previewToolText(parts.join(" "), 140);
+}
+
+// Deterministic context maintenance: save oversized tool results to disk and
+// replace old tool-result groups with a compact summary (command/exit/preview
+// + overflow pointer). No LLM call is made; the model can read the overflow
+// file on demand.
+function maintainToolContexts(messages, ctx, options) {
+  const keepTurns = options.keepTurns;
+  const overflowChars = options.overflowChars;
+  const sessionId = ctx?.sessionManager?.getSessionId?.() || "session";
+  const assistantIndexes = [];
+  const callArgs = new Map();
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message?.role === "assistant") {
+      assistantIndexes.push(index);
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        if (block?.type === "toolCall" && block.id) {
+          callArgs.set(block.id, { name: block.name || "", args: block.arguments });
+        }
+      }
+    }
+  }
+  const keepFrom =
+    keepTurns > 0 && assistantIndexes.length > keepTurns
+      ? assistantIndexes[assistantIndexes.length - keepTurns]
+      : keepTurns === 0
+        ? messages.length
+        : 0;
+  let changed = false;
+  const next = messages.map((message, index) => {
+    if (message?.role !== "toolResult") return message;
+    const text = toolResultText(message);
+    if (!text) return message;
+    if (text.startsWith(TOOL_OVERFLOW_PREFIX) || text.startsWith(TOOL_SUMMARY_PREFIX)) {
+      return message;
+    }
+    const callId = message.toolCallId || "";
+    const call = callArgs.get(callId) || {};
+    const toolName = message.toolName || call.name || "tool";
+    const isOld = index < keepFrom;
+    const lines = text.split(/\r?\n/).length;
+
+    if (text.length > overflowChars) {
+      const path = writeToolOverflow(sessionId, callId || `${toolName}-${index}`, text);
+      if (path) {
+        const head = text.slice(0, TOOL_OVERFLOW_HEAD_CHARS);
+        const tail = text.slice(Math.max(0, text.length - TOOL_OVERFLOW_TAIL_CHARS));
+        const replacement = [
+          `${TOOL_OVERFLOW_PREFIX} ${toolName} output saved to ${path} (${text.length} chars, ${lines} lines).`,
+          `head:\n${head}`,
+          `tail:\n${tail}`,
+          `Read or grep that file when the full output is needed.`,
+        ].join("\n");
+        changed = true;
+        return replaceToolResultText(message, replacement);
+      }
+    }
+
+    if (isOld && text.length > TOOL_SUMMARY_MIN_CHARS) {
+      const brief = toolArgsBrief(call.args);
+      const status = message.isError ? "error" : "ok";
+      const firstLine = String(text.split(/\r?\n/).find((line) => line.trim()) || "").trim();
+      const parts = [
+        `${TOOL_SUMMARY_PREFIX} ${toolName}${brief ? ` (${brief})` : ""} => ${status}`,
+        `${text.length} chars, ${lines} lines`,
+      ];
+      if (firstLine) parts.push(`first: ${previewToolText(firstLine, 140)}`);
+      if (message.details?.exitCode !== undefined) parts.push(`exit: ${message.details.exitCode}`);
+      const replacement = parts.join(" | ");
+      changed = true;
+      return replaceToolResultText(message, replacement);
+    }
+    return message;
+  });
+  return changed ? next : messages;
+}
+
 function compactionMessageText(message) {
   if (!message) return "";
   if (typeof message.content === "string") return message.content;
@@ -589,9 +880,21 @@ export default function copieSubagents(pi) {
 
   pi.on("context", async (event, ctx) => {
     const settings = contextSettings(ctx);
-    if (!Number.isInteger(settings.keep_recent_images)) return;
-    const messages = pruneRetainedImages(event.messages || [], settings.keep_recent_images);
-    if (messages !== event.messages) return { messages };
+    const original = event.messages || [];
+    let messages = original;
+    if (Number.isInteger(settings.keep_recent_images)) {
+      messages = pruneRetainedImages(messages, settings.keep_recent_images);
+    }
+    const overflowChars =
+      Number.isInteger(settings.tool_overflow_chars) && settings.tool_overflow_chars > 0
+        ? settings.tool_overflow_chars
+        : TOOL_OVERFLOW_CHARS;
+    const keepTurns =
+      Number.isInteger(settings.tool_summary_keep_turns) && settings.tool_summary_keep_turns >= 0
+        ? settings.tool_summary_keep_turns
+        : TOOL_SUMMARY_KEEP_TURNS;
+    messages = maintainToolContexts(messages, ctx, { overflowChars, keepTurns });
+    if (messages !== original) return { messages };
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
@@ -664,6 +967,16 @@ export default function copieSubagents(pi) {
   pi.on("before_agent_start", async (event, ctx) => {
     selfWorkFiles = new Set();
     selfWorkWrites = 0;
+    // Keep only the skills that fit this agent's identity/function (+ any
+    // explicit dispatcher allowlist); bodies load on demand when the model
+    // reads a catalog entry's file path.
+    if (ROOT_ROLE !== "root" && Array.isArray(event?.systemPromptOptions?.skills)) {
+      event.systemPromptOptions.skills = selectSkills(
+        event.systemPromptOptions.skills,
+        ROOT_ROLE,
+        EFFECTIVE_FUNCTION,
+      );
+    }
     await syncTools();
     await injectDynamicSections(event, ctx);
     // Task segment (L2): injected once as the first task context message when
@@ -996,6 +1309,7 @@ export default function copieSubagents(pi) {
       promptGuidelines: [
         "Use task_dispatch for scoped, unambiguous work (fix, small feature, verification, docs) that does not need a project lead's planning or independent acceptance; use project_dispatch for project-level work with multiple parts, design tradeoffs or high risk.",
         "Always pass cwd (the target project folder) or project_id, plus goal, scope_in, scope_out, acceptance_criteria and refs; the worker cannot see this conversation.",
+        "Infer the task from the goal before dispatching: write a short task_prompt (identity + required capabilities + task-specific rules) when the task needs expertise or standards beyond the generic function prompt, and pass a small skills list when a specific procedure matters; keep both concise and non-duplicative.",
         "After the worker reports, check its evidence (test_evidence, test_changes, diff) before telling the user it is done; reply with subagent_send when it asks something.",
       ],
       parameters: {
@@ -1024,6 +1338,24 @@ export default function copieSubagents(pi) {
           assumptions: { type: "array", items: {} },
           constraints: { type: "array", items: { type: "string" } },
           budget: { type: "string" },
+          task_prompt: {
+            type: "object",
+            description:
+              "Task-specific role overlay you write for this dispatch: {identity, capabilities?, rules?}. Concise, normative and applicable only to this task; appended after the fixed role prompt (identity <=80 chars, <=6 capabilities, <=4 rules).",
+            properties: {
+              identity: { type: "string", description: "Short role identity for this task." },
+              capabilities: { type: "array", items: { type: "string" } },
+              rules: { type: "array", items: { type: "string" } },
+            },
+            required: ["identity"],
+            additionalProperties: false,
+          },
+          skills: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Optional skills whitelist for this worker (names or keywords, <=8). Skill bodies are still loaded on demand (progressive disclosure).",
+          },
         },
         required: ["goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
         additionalProperties: false,
@@ -1494,6 +1826,7 @@ export default function copieSubagents(pi) {
       "Start a background subagent session to work on a task in parallel; returns immediately with its session id",
     promptGuidelines: [
       "Use subagent to delegate a self-contained task to a child pi session. The child runs in the background and reports back to this session automatically when it finishes.",
+      "Analyze the task first and give the worker a concise task_prompt (identity + required capabilities + task-specific rules) and optional skills list when a specific expertise or procedure decides the outcome; omit them for routine work.",
       "Use subagent_send to send new instructions or questions to a running child, subagent_status to check progress, and subagent_abort to stop it.",
       "When you receive a message from a subagent, decide whether to reply with subagent_send or continue your own work.",
       "Sessions sharing a project tree receive advisory file-activity notices; read the latest file and coordinate instead of overwriting.",
@@ -1515,6 +1848,24 @@ export default function copieSubagents(pi) {
           description:
             "Optional focus for this worker: dev (implement/fix), verify (prove it works), review (independent audit), research (read-only investigation), docs, general. It shapes the prompt and the sidebar tint; every function keeps the full toolset.",
         },
+        task_prompt: {
+          type: "object",
+          description:
+            "Optional task-specific role overlay for this worker: {identity, capabilities?, rules?}. Concise and normative, applicable only to this task; appended after the fixed role prompt (identity <=80 chars, <=6 capabilities, <=4 rules).",
+          properties: {
+            identity: { type: "string" },
+            capabilities: { type: "array", items: { type: "string" } },
+            rules: { type: "array", items: { type: "string" } },
+          },
+          required: ["identity"],
+          additionalProperties: false,
+        },
+        skills: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional skills whitelist for this worker (names or keywords, <=8); only the matching catalog entries are shown, bodies stay on demand.",
+        },
       },
       required: ["task"],
       additionalProperties: false,
@@ -1534,6 +1885,8 @@ export default function copieSubagents(pi) {
           task: params.task,
           label: params.label,
           worker_function: params.worker_function,
+          task_prompt: params.task_prompt,
+          skills: params.skills,
         },
         signal,
       );

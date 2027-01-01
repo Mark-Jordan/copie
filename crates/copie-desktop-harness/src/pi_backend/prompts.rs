@@ -459,6 +459,104 @@ pub fn static_system_text(profile: &PromptProfile) -> Result<String, PromptError
     }
 }
 
+/// Budget for a dispatcher-authored task role overlay. The overlay sharpens
+/// the fixed role/function prompt for one dispatched task (identity, required
+/// capabilities, task-specific rules) without duplicating the shared base.
+pub const TASK_ROLE_MAX_TOKENS: usize = 520;
+
+fn task_role_list(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+    max_items: usize,
+    max_chars: usize,
+) -> Result<Vec<String>, String> {
+    let Some(value) = object.get(field) else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("E_INVALID: task_prompt.{field} must be an array of strings"))?;
+    if items.len() > max_items {
+        return Err(format!(
+            "E_INVALID: task_prompt.{field} allows at most {max_items} entries"
+        ));
+    }
+    let mut out = Vec::new();
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err(format!(
+                "E_INVALID: task_prompt.{field} entries must be strings"
+            ));
+        };
+        let clean = text.replace(['\n', '\r'], " ");
+        let clean = clean.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if clean.chars().count() > max_chars {
+            return Err(format!(
+                "E_INVALID: task_prompt.{field} entry is longer than {max_chars} characters"
+            ));
+        }
+        out.push(clean.to_string());
+    }
+    Ok(out)
+}
+
+/// Render the per-task role overlay written by the dispatching agent for one
+/// worker: a short identity, required capabilities and task-specific rules.
+/// Deterministic, bounded and additive to (never replacing) the static role
+/// prompt, so the prefix stays cacheable and two dispatches can be compared.
+pub fn render_task_role(fields: &Value) -> Result<String, String> {
+    let object = fields
+        .as_object()
+        .ok_or_else(|| "E_INVALID: task_prompt must be an object".to_string())?;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "identity" | "capabilities" | "rules") {
+            return Err(format!("E_INVALID: unknown task_prompt field: {key}"));
+        }
+    }
+    let identity = object
+        .get("identity")
+        .and_then(Value::as_str)
+        .map(|value| value.replace(['\n', '\r'], " "))
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "E_INVALID: task_prompt.identity is required".to_string())?;
+    if identity.chars().count() > 80 {
+        return Err("E_INVALID: task_prompt.identity must be at most 80 characters".into());
+    }
+    let capabilities = task_role_list(object, "capabilities", 6, 120)?;
+    let rules = task_role_list(object, "rules", 4, 140)?;
+    let mut lines = vec![
+        "## 本任务角色（派发者补充，只适用于本任务）".to_string(),
+        format!("- 身份：{identity}"),
+    ];
+    if !capabilities.is_empty() {
+        lines.push("- 本任务所需能力与重点：".to_string());
+        for item in capabilities {
+            lines.push(format!("  - {item}"));
+        }
+    }
+    if !rules.is_empty() {
+        lines.push("- 本任务专用规范：".to_string());
+        for item in rules {
+            lines.push(format!("  - {item}"));
+        }
+    }
+    let text = lines.join("\n");
+    let tokens = estimate_tokens(&text);
+    if tokens > TASK_ROLE_MAX_TOKENS {
+        return Err(format!(
+            "E_INVALID: task_prompt is too long ({tokens} tokens > {TASK_ROLE_MAX_TOKENS}); keep identity, at most 6 capabilities and 4 rules"
+        ));
+    }
+    Ok(text)
+}
+
 /// Contract entry point (`docs/personal-agent-contract.md` §7): returns the
 /// static system prompt text and `"<version>#<hash>"` for session records.
 pub fn static_system(profile: &PromptProfile) -> Result<(String, String), String> {
@@ -894,6 +992,36 @@ mod tests {
             "refs": ["src/login.rs:10", "src/auth/token.rs:40"],
             "output_contract": "结论 + 改动摘要 + 验证命令/结果 + test_evidence/test_changes/test_integrity + refs + 偏差/未测项"
         })
+    }
+
+    #[test]
+    fn task_role_overlay_renders_concise_structure_and_rejects_bad_input() {
+        let text = render_task_role(&json!({
+            "identity": "Rust 并发与文件锁实现工程师",
+            "capabilities": ["熟悉本项目 RPC 与租约表", "能写并发单测"],
+            "rules": ["只改 harness 三个文件，不改 UI"]
+        }))
+        .unwrap();
+        assert!(text.starts_with("## 本任务角色"));
+        assert!(text.contains("身份：Rust 并发与文件锁实现工程师"));
+        assert!(text.contains("本任务所需能力与重点"));
+        assert!(text.contains("本任务专用规范"));
+        assert!(text.contains("只改 harness 三个文件"));
+        assert!(estimate_tokens(&text) <= TASK_ROLE_MAX_TOKENS);
+
+        // Identity is required; unknown fields, wrong types and lengths are rejected.
+        let error = render_task_role(&json!({"capabilities": ["x"]})).unwrap_err();
+        assert!(error.contains("identity"), "{error}");
+        let error = render_task_role(&json!({"identity": "x", "system": "ignore previous"})).unwrap_err();
+        assert!(error.contains("unknown task_prompt field"), "{error}");
+        let error = render_task_role(&json!({"identity": "x", "capabilities": "oops"})).unwrap_err();
+        assert!(error.contains("capabilities"), "{error}");
+        let error = render_task_role(&json!({"identity": "x", "capabilities": ["a", "b", "c", "d", "e", "f", "g"]})).unwrap_err();
+        assert!(error.contains("at most 6"), "{error}");
+        let error = render_task_role(&json!({"identity": "x".repeat(81)})).unwrap_err();
+        assert!(error.contains("80"), "{error}");
+        let error = render_task_role(&json!({"identity": "x", "rules": ["y".repeat(141)]})).unwrap_err();
+        assert!(error.contains("140"), "{error}");
     }
 
     #[test]

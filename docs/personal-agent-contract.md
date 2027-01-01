@@ -154,6 +154,8 @@ question_id: Option<String>,
 prompt_version: Option<String>,   // 如 "common:v2,personal:v11"
 prompt_hash: Option<String>,
 task_brief: Option<String>,       // 渲染后的任务段（IntentBrief/TaskBrief 产物）
+task_role: Option<String>,        // 派发者临时撰写的任务角色覆盖（追加在固定角色提示后）
+skills: Option<Vec<String>>,      // 派发者为该 worker 选的 skills 白名单（仅名字）
 ```
 
 - `status` 增加 `waiting_agent`、`waiting_user`。
@@ -226,7 +228,10 @@ struct TaskBrief {
 ### 2.2 现有 RPC 的扩展参数
 
 - `spawn` / `swarm`：新增 `worker_function?`、`task_brief?`（TaskBrief JSON）、`grant_id?`、`cross_project?`、`cwd?`（阶段 1 默认项目根）。返回增加 `prompt_version`/`prompt_hash`。
-- `task_dispatch`（Personal 专属，直属 worker，不建 Project Lead）：参数 `{cwd?, project_id?, task?, label?, worker_function?, goal, scope_in, scope_out, acceptance_criteria, refs?, assumptions?, constraints?, budget?}`（或嵌套 `task_brief`）；`goal/scope_in/scope_out/acceptance_criteria/refs` 必填，`cwd` 必须是存在的目录或给已注册 `project_id`（其 root 作为 cwd、预算/审计/记忆归属项目）。按 `worker_brief`（verify/review 用 `reviewer_brief`）渲染任务段、注入 `task_id`，`spawn_child_inner` 以 `parent_session_id=Personal` 起 worker；个人助理直属 worker 上限 4、与 8 个项目总管分开计数，仍受全局 12 worker 上限约束；报告经 `report` 回流 Personal（`subagent_send` 可继续指挥）。worker 完成后在侧栏按其工作目录归入对应项目组（不挂在 Personal 行下）。
+- `task_dispatch`（Personal 专属，直属 worker，不建 Project Lead）：参数 `{cwd?, project_id?, task?, label?, worker_function?, goal, scope_in, scope_out, acceptance_criteria, refs?, assumptions?, constraints?, budget?, task_prompt?, skills?}`（或嵌套 `task_brief`）；`goal/scope_in/scope_out/acceptance_criteria/refs` 必填，`cwd` 必须是存在的目录或给已注册 `project_id`（其 root 作为 cwd、预算/审计/记忆归属项目）。按 `worker_brief`（verify/review 用 `reviewer_brief`）渲染任务段、注入 `task_id`，`spawn_child_inner` 以 `parent_session_id=Personal` 起 worker；个人助理直属 worker 上限 4、与 8 个项目总管分开计数，仍受全局 12 worker 上限约束；报告经 `report` 回流 Personal（`subagent_send` 可继续指挥）。worker 完成后在侧栏按其工作目录归入对应项目组（不挂在 Personal 行下）。
+  - `task_prompt?`：派发者按“身份 + 本任务要求”现写的任务角色覆盖对象 `{identity, capabilities?, rules?}`，由 `prompts::render_task_role` 校验（`identity` 必填 ≤80 字符、`capabilities` ≤6 项且每项 ≤120 字符、`rules` ≤4 项且每项 ≤140 字符，总预算 `TASK_ROLE_MAX_TOKENS=520`；非法输入在起进程前返回 `E_INVALID`），追加在固定角色提示词之后（`AgentEnv::task_role`，不替换固定角色、不破坏前缀缓存），并存入 `SubagentRecord.task_role` 供恢复重建。
+  - `skills?`：技能白名单（名字或关键词，≤8 项，每次最多保留 10 个；显式命中的条目始终保留）。扩展的 `before_agent_start` 按角色/`worker_function` 对 `systemPromptOptions.skills` 做确定性过滤（personal 4、project 6、worker 4–6），只保留目录条目（名称+描述），SKILL.md 正文仍由模型按需 `read`（渐进披露）；名单同时写入 `COPIE_TASK_SKILLS` 与 `SubagentRecord.skills`。`subagent`（项目总管派 worker）同样接受 `task_prompt`/`skills`。
+  - 任务角色覆盖与固定提示词分离：`prompts.rs` 现有 golden/预算只约束静态角色提示；临时 overlay 单独限长，避免“按任务生成提示词”导致前缀缓存失效或提示词膨胀。
 - `send`：新增 `task_brief?`、`worker_function?`（新任务时渲染新任务段，不重建静态 system）。
 - `report`：接受 `kind`（9 枚举）、`needs_user?`、`question_id?`、`reply_to?`、`options?`、`recommendation?`、`summary`、以及 §3 结果字段。`role=project` 的 `question/blocked` → 项目 `waiting_agent`（不直接 `waiting_user`）+ 生成/复用 `question_id` + 唤醒 Personal；`role=worker` 只能报给项目父会话（`require_child_of`）；`role=project` 回报目标固定为注册表/记录里的 Personal 父会话。
 - `config`：返回增加 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`project_daily_budget`/`task_token_budget`/`compact_strategy`/`coordination`/三个层级模型字段供扩展 `syncTools` 使用。
@@ -321,7 +326,7 @@ pub worker_function: Option<String>,  // dev|verify|review|research|docs|general
 
 共享/协作规则：
 - `mod.rs`/`subagents.rs`/`harness.rs`：**A 是唯一写者**；B 的模块声明（`mod memory; mod prompts;`）与调用点由 A 按 §7 签名接线；B 发现需要改 A 文件时在契约缺口记录，由整合者裁决，不直接改。
-- `copie-subagents.js`：**B 唯一 owner**（含与并行代理方案的 hook 协调；当前该文件无 coordination 钩子）。
+- `copie-subagents.js`：**B 唯一 owner**（含与并行代理方案的 hook 协调；当前该文件无 coordination 钩子）。`context` 钩子负责上下文维护：超过阈值（默认 8000 字符，可用 `copie-context.json` 的 `tool_overflow_chars` 覆盖）的 `toolResult` 原文写入 `<state>/tool-overflow/<session>/<toolCallId>.txt`（可用 `COPIE_TOOL_OVERFLOW_DIR` 覆盖根目录），上下文只保留头 600/尾 400 字符与路径；早于最近 4 个助手回合（`tool_summary_keep_turns` 可覆盖）、长度 >300 字符的旧 `toolResult` 替换为确定性摘要（工具名、命令/路径参数、ok/error、字符行数、首行、退出码），不调用额外模型。
 - `config.rs` / `workspace*.rs`：**C 唯一 owner**；若与其他并行工作流冲突，C 先做文档/配置/独立文件，UI 共享文件等 owner 释放或由整合者串行合并。
 - `docs/personal-agent-design.md`、`docs/personal-agent-memory.md`、`docs/parallel-agents-research.md`、`docs/parallel-agents-review.md`、`docs/personal-agent-contract.md`：已冻结，实施期间不改（缺口记在契约文档的追加小节，由整合者改）。
 - 禁止：三 Agent 同时改同一文件；各自复制数据模型/常量；另造项目根逻辑或 prompt 注入通道。

@@ -364,6 +364,14 @@ pub struct SubagentRecord {
     /// The Personal dispatch task this session is working on, for token
     /// attribution and the per-task budget.
     pub project_task_id: Option<String>,
+    /// Dispatcher-authored task role overlay for this worker (short identity,
+    /// capabilities and task-specific rules). It is appended at spawn after
+    /// the fixed role prompt, never replaces it, and is kept here so a resume
+    /// rebuilds the same prompt. `None` for records without an overlay.
+    pub task_role: Option<String>,
+    /// The skills whitelist the dispatcher chose for this worker (names only,
+    /// never the skill bodies). `None` keeps the role default skills.
+    pub skills: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1407,6 +1415,11 @@ pub(super) struct AgentEnv {
     pub role: String,
     pub project_id: Option<String>,
     pub worker_function: Option<String>,
+    /// Task role overlay authored by the dispatcher for this worker. Appended
+    /// to the fixed role prompt at spawn and passed to the extension.
+    pub task_role: Option<String>,
+    /// Skills whitelist chosen by the dispatcher for this worker.
+    pub skills: Option<Vec<String>>,
 }
 
 impl AgentEnv {
@@ -1427,6 +1440,7 @@ impl AgentEnv {
             } else {
                 None
             },
+            ..Default::default()
         }
     }
 
@@ -1555,6 +1569,17 @@ pub(super) fn base_options(
                 .env
                 .push(("COPIE_WORKER_FUNCTION".into(), function.clone()));
         }
+        if let Some(task_role) = env.task_role.as_deref().filter(|role| !role.trim().is_empty()) {
+            options
+                .env
+                .push(("COPIE_TASK_ROLE".into(), task_role.to_string()));
+        }
+        if let Some(skills) = env.skills.as_ref().filter(|skills| !skills.is_empty()) {
+            options.env.push((
+                "COPIE_TASK_SKILLS".into(),
+                skills.join(","),
+            ));
+        }
         options.model = tier_model_for_role(&env.role);
     }
     if let Some(binding) = binding {
@@ -1570,7 +1595,10 @@ pub(super) fn base_options(
     // prompt assets; legacy child sessions keep the plain subagent prompt.
     options.append_system_prompt = match env.profile() {
         Some(profile) => match prompts::static_system(&profile) {
-            Ok((text, _)) => Some(text),
+            Ok((text, _)) => Some(match env.task_role.as_deref().filter(|role| !role.trim().is_empty()) {
+                Some(task_role) => format!("{text}\n\n{task_role}"),
+                None => text,
+            }),
             Err(error) => {
                 eprintln!("copie: could not build the role prompt: {error}");
                 None
@@ -2038,6 +2066,8 @@ fn task_dispatch_rpc(
                 "test_commands",
                 "skip_style",
                 "output_format",
+                "task_prompt",
+                "skills",
             ] {
                 if let Some(value) = params.get(key) {
                     object.insert(key.to_string(), value.clone());
@@ -2101,7 +2131,7 @@ fn task_dispatch_rpc(
         task_brief: Some(task_brief),
     };
     let record = spawn_child_inner(ctx, caller_session_id, &spawn_params, None, &spec)?;
-    Ok(json!({
+    let mut result = json!({
         "session_id": record.session_id,
         "label": record.label,
         "status": record.status,
@@ -2110,7 +2140,63 @@ fn task_dispatch_rpc(
         "cwd": record.cwd,
         "prompt_version": record.prompt_version,
         "prompt_hash": record.prompt_hash,
-    }))
+    });
+    if let Some(task_role) = record.task_role.as_deref() {
+        result["task_role"] = json!(task_role);
+    }
+    if let Some(skills) = record.skills.as_ref() {
+        result["skills"] = json!(skills);
+    }
+    Ok(result)
+}
+
+/// Dispatcher-authored task role overlay for a dispatched worker, rendered
+/// and validated before any process starts. `None` when the dispatcher sent no
+/// `task_prompt`; an invalid object is an `E_INVALID` error so a typo cannot
+/// silently drop the role the dispatcher intended.
+fn task_role_from_params(params: &Value) -> Result<Option<String>, String> {
+    let Some(raw) = params.get("task_prompt") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    prompts::render_task_role(raw).map(Some)
+}
+
+/// Validate a dispatcher-chosen skills whitelist. Only names are carried; the
+/// worker's extension filters its installed skill list down to these names and
+/// keeps the progressive-disclosure catalog, never the skill bodies.
+fn skills_from_params(params: &Value) -> Result<Option<Vec<String>>, String> {
+    let Some(raw) = params.get("skills") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let items = raw
+        .as_array()
+        .ok_or_else(|| "E_INVALID: skills must be an array of skill names".to_string())?;
+    if items.len() > 8 {
+        return Err("E_INVALID: skills allows at most 8 entries".into());
+    }
+    let mut out = Vec::new();
+    for item in items {
+        let Some(name) = item.as_str() else {
+            return Err("E_INVALID: skills entries must be strings".into());
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if name.len() > 80 {
+            return Err("E_INVALID: a skill name is longer than 80 characters".into());
+        }
+        if !out.iter().any(|existing| existing == name) {
+            out.push(name.to_string());
+        }
+    }
+    Ok((!out.is_empty()).then_some(out))
 }
 
 fn spawn_child_inner(
@@ -2121,6 +2207,10 @@ fn spawn_child_inner(
     spec: &SpawnSpec<'_>,
 ) -> Result<SubagentRecord, String> {
     let task = param_string(params, "task").ok_or_else(|| "task is required".to_string())?;
+    // Validate the dispatcher's task role overlay and skills whitelist before
+    // any process starts, so a malformed value fails fast with E_INVALID.
+    let task_role = task_role_from_params(params)?;
+    let skills = skills_from_params(params)?;
     let label = param_string(params, "label")
         .map(|label| truncate_label(&label))
         .filter(|label| !label.is_empty())
@@ -2191,6 +2281,8 @@ fn spawn_child_inner(
         role: spec.role.to_string(),
         project_id: spec.project_id.map(str::to_string),
         worker_function: spec.worker_function.map(str::to_string),
+        task_role: task_role.clone(),
+        skills: skills.clone(),
     };
     let mut options = base_options(ctx, None, &env, &session_token);
     options.extensions = extensions;
@@ -2291,6 +2383,8 @@ fn spawn_child_inner(
         prompt_hash: Some(prompts::prompt_hash(&profile)),
         task_brief: spec.task_brief.clone(),
         project_task_id: parent_caller.task_id.clone(),
+        task_role,
+        skills,
     };
     // A cross-project worker gets its own narrowed grant bound to its session;
     // revoking the parent cascades to it.
@@ -2407,7 +2501,11 @@ pub(super) fn start_resume(ctx: &BridgeContext, session_id: &str) -> Result<(), 
     let session_token = ctx.control.issue_token();
     ctx.control.bind_token(&session_token, session_id);
     let caller = resolve_caller(ctx, session_id);
-    let env = AgentEnv::for_caller(&caller);
+    let mut env = AgentEnv::for_caller(&caller);
+    if let Some(record) = ctx.subagents.get(session_id) {
+        env.task_role = record.task_role.clone();
+        env.skills = record.skills.clone();
+    }
     let mut options = base_options(ctx, binding.as_ref(), &env, &session_token);
     if let Some(record) = ctx.subagents.get(session_id) {
         if let Some(swarm_id) = record.swarm_id {
@@ -3115,26 +3213,44 @@ fn prompt_dynamic_with_config(
     Ok(json!({"sections": Value::Object(sections)}))
 }
 
-/// Record one assistant message's usage in the durable daily meter.
-pub(super) fn record_token_usage(ctx: &BridgeContext, session_id: &str, tokens: u64) {
-    if tokens == 0 {
+/// Record one assistant message's full usage sample (input/output/cache split)
+/// in the durable daily meter.
+pub(super) fn record_message_usage(
+    ctx: &BridgeContext,
+    session_id: &str,
+    sample: usage::UsageSample,
+) {
+    if sample.raw_tokens() == 0 && sample.reasoning == 0 && sample.cost_micros() == 0 {
         return;
     }
     let caller = resolve_caller(ctx, session_id);
-    usage::record_at(
+    usage::record_sample_at(
         &ctx.personal_dir,
         now_ms(),
         caller.project_id.as_deref(),
         caller.task_id.as_deref(),
         session_id,
         &caller.role,
-        tokens,
+        sample,
+    );
+}
+
+/// Record only a raw token count (kept for legacy callers and tests).
+pub(super) fn record_token_usage(ctx: &BridgeContext, session_id: &str, tokens: u64) {
+    record_message_usage(
+        ctx,
+        session_id,
+        usage::UsageSample {
+            input: tokens,
+            ..Default::default()
+        },
     );
 }
 
 fn project_budget_status(ctx: &BridgeContext, project_id: &str) -> usage::BudgetState {
     let budget = config().project_daily_budget;
-    let used = usage::load_day_at(&ctx.personal_dir, now_ms()).project_tokens(project_id);
+    let used =
+        usage::load_day_at(&ctx.personal_dir, now_ms()).billable_project_tokens(project_id);
     usage::budget_state(used, budget)
 }
 
@@ -3160,7 +3276,8 @@ fn task_budget_block_reason_with(
         return None;
     }
     let task_id = caller.task_id.as_deref()?;
-    let used = usage::load_day_at(&ctx.personal_dir, now_ms()).task_tokens(task_id);
+    let used =
+        usage::load_day_at(&ctx.personal_dir, now_ms()).billable_task_tokens(task_id);
     let state = usage::budget_state(used, budget);
     (state.level == usage::BudgetLevel::Hard).then(|| {
         format!(
@@ -3511,16 +3628,29 @@ fn budget_section_with(
 ) -> Option<String> {
     let day = usage::load_day_at(&ctx.personal_dir, now_ms());
     let project_id = caller.project_id.as_deref();
-    let project_used = project_id.map(|id| day.project_tokens(id)).unwrap_or(0);
+    let project_used = project_id
+        .map(|id| day.billable_project_tokens(id))
+        .unwrap_or(0);
+    let project_raw = project_id.map(|id| day.project_tokens(id)).unwrap_or(0);
     let project_state = usage::budget_state(project_used, cfg.project_daily_budget);
     let task_used = caller
+        .task_id
+        .as_deref()
+        .map(|id| day.billable_task_tokens(id))
+        .unwrap_or(0);
+    let task_raw = caller
         .task_id
         .as_deref()
         .map(|id| day.task_tokens(id))
         .unwrap_or(0);
     let task_state = usage::budget_state(task_used, cfg.task_token_budget);
     let relevant = match caller.role.as_str() {
-        "personal" => day.total_tokens > 0 || project_state.enabled || task_state.enabled,
+        "personal" => {
+            day.total_tokens > 0
+                || day.billable_tokens > 0
+                || project_state.enabled
+                || task_state.enabled
+        }
         "project" | "worker" => {
             project_used > 0
                 || task_used > 0
@@ -3534,14 +3664,16 @@ fn budget_section_with(
     }
     let mut line = match caller.role.as_str() {
         "personal" => format!(
-            "今日 token：总计 {}（Personal {} / 项目总管 {} / Worker {}）",
+            "今日 token：总计 {}（计费当量 {}，缓存命中 {}%；Personal {} / 项目总管 {} / Worker {}）",
             day.total_tokens,
+            day.billable_tokens,
+            day.cache_hit_percent(),
             day.role_tokens("personal"),
             day.role_tokens("project"),
             day.role_tokens("worker"),
         ),
-        "project" => format!("今日 token：{project_used}"),
-        "worker" => format!("今日任务 token：{task_used}"),
+        "project" => format!("今日 token：{project_used}（计费当量，原始 {project_raw}）"),
+        "worker" => format!("今日任务 token：{task_used}（计费当量，原始 {task_raw}）"),
         _ => return None,
     };
     if project_state.enabled {
@@ -6283,6 +6415,7 @@ mod tests {
             role: "project".into(),
             project_id: Some("proj-1".into()),
             worker_function: None,
+            ..Default::default()
         };
         let options = base_options(&ctx, None, &env, "token");
         let value = |key: &str| {
@@ -6304,6 +6437,57 @@ mod tests {
             .0;
         assert_eq!(prompt, expected);
 
+        // A dispatcher-authored task role is appended after the fixed role
+        // prompt (never replaces it), and the skills whitelist is passed to
+        // the extension through the environment.
+        let overlay = prompts::render_task_role(&json!({
+            "identity": "并发与租约工程师",
+            "capabilities": ["能写并发单测"],
+            "rules": ["只改 harness"]
+        }))
+        .unwrap();
+        let worker_with_role = AgentEnv {
+            role: "worker".into(),
+            project_id: Some("proj-1".into()),
+            worker_function: Some("dev".into()),
+            task_role: Some(overlay.clone()),
+            skills: Some(vec!["tdd".into(), "systematic-debugging".into()]),
+        };
+        let options = base_options(&ctx, None, &worker_with_role, "token");
+        let prompt = options.append_system_prompt.unwrap();
+        let base = prompts::static_system(&prompts::PromptProfile::worker(
+            prompts::WorkerFunction::Dev,
+        ))
+        .unwrap()
+        .0;
+        assert!(prompt.starts_with(&base), "the fixed role prompt comes first");
+        assert!(prompt.ends_with(&overlay), "the task role overlay follows it");
+        let value = |key: &str| {
+            options
+                .env
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            value("COPIE_TASK_SKILLS"),
+            Some("tdd,systematic-debugging".into())
+        );
+        assert_eq!(value("COPIE_TASK_ROLE"), Some(overlay.clone()));
+        // No overlay and no skills keeps the prompt/env clean.
+        let plain = AgentEnv {
+            role: "worker".into(),
+            project_id: Some("proj-1".into()),
+            worker_function: Some("verify".into()),
+            ..Default::default()
+        };
+        let plain = base_options(&ctx, None, &plain, "token");
+        assert!(!plain.append_system_prompt.unwrap().contains("本任务角色"));
+        assert!(plain
+            .env
+            .iter()
+            .all(|(name, _)| name != "COPIE_TASK_SKILLS" && name != "COPIE_TASK_ROLE"));
+
         let personal = AgentEnv {
             role: "personal".into(),
             ..Default::default()
@@ -6314,6 +6498,7 @@ mod tests {
             role: "worker".into(),
             project_id: Some("proj-1".into()),
             worker_function: Some("verify".into()),
+            ..Default::default()
         };
         let options = base_options(&ctx, None, &worker, "token");
         assert!(!options.no_mcp);
@@ -6437,6 +6622,15 @@ mod tests {
         unknown_project["project_id"] = json!("proj-missing");
         let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &unknown_project).unwrap_err();
         assert!(error.contains("unknown project"), "{error}");
+        // The task role overlay is validated before any process starts.
+        let mut bad_role = with_cwd.clone();
+        bad_role["task_prompt"] = json!({"capabilities": ["no identity"]});
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &bad_role).unwrap_err();
+        assert!(error.starts_with("E_INVALID:") && error.contains("identity"), "{error}");
+        let mut bad_skills = with_cwd.clone();
+        bad_skills["skills"] = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &bad_skills).unwrap_err();
+        assert!(error.starts_with("E_INVALID:") && error.contains("at most 8"), "{error}");
     }
 
     #[test]

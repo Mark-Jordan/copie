@@ -12,6 +12,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const EXTENSION_URL = new URL("./copie-subagents.js", import.meta.url);
@@ -218,14 +221,24 @@ async function scenarioPersonalTools() {
   assert.ok(pi.tools.has("task_dispatch"));
   assert.ok(pi.tools.has("memory_promote"));
   assert.ok(calls.some((call) => call.method === "config"));
-  // Personal is a full agent and keeps the normal skills list.
+  // Personal keeps only skills that fit its coordinator role.
   const event = {
     messageType: "user",
     prompt: "hi",
-    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+    systemPromptOptions: {
+      sections: {},
+      skills: [
+        { name: "tdd", description: "test driven development" },
+        { name: "memory-management", description: "organize agent memory" },
+        { name: "ui-ux-pro-max", description: "landing page design" },
+      ],
+    },
   };
   await pi.emit("before_agent_start", event, testContext());
-  assert.deepEqual(event.systemPromptOptions.skills, [{ name: "tdd" }]);
+  assert.deepEqual(
+    event.systemPromptOptions.skills.map((skill) => skill.name),
+    ["memory-management"],
+  );
   await close();
 }
 
@@ -284,10 +297,21 @@ async function scenarioProjectTools() {
   const event = {
     messageType: "user",
     prompt: "status",
-    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+    systemPromptOptions: {
+      sections: {},
+      skills: [
+        { name: "tdd", description: "test driven development" },
+        { name: "code-review-and-quality", description: "review changes before merge" },
+        { name: "writing-plans", description: "plan multi-step work" },
+        { name: "pdf", description: "extract text from pdf files" },
+      ],
+    },
   };
   await pi.emit("before_agent_start", event, testContext());
-  assert.deepEqual(event.systemPromptOptions.skills, [{ name: "tdd" }]);
+  assert.deepEqual(
+    event.systemPromptOptions.skills.map((skill) => skill.name).sort(),
+    ["code-review-and-quality", "writing-plans"],
+  );
   await close();
 }
 
@@ -321,10 +345,21 @@ async function scenarioWorkerTools() {
   const devEvent = {
     messageType: "user",
     prompt: "work",
-    systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
+    systemPromptOptions: {
+      sections: {},
+      skills: [
+        { name: "tdd", description: "test driven development" },
+        { name: "pdf", description: "extract text from pdf files" },
+        { name: "systematic-debugging", description: "debug failures" },
+      ],
+    },
   };
   await dev.pi.emit("before_agent_start", devEvent, testContext());
-  assert.equal(devEvent.systemPromptOptions.skills.length, 1, "workers keep the skills list");
+  assert.deepEqual(
+    devEvent.systemPromptOptions.skills.map((skill) => skill.name).sort(),
+    ["systematic-debugging", "tdd"],
+    "a dev worker keeps relevant skills and drops unrelated ones",
+  );
   await dev.close();
 
   const verify = await loadExtension({
@@ -1124,6 +1159,8 @@ async function scenarioTaskDispatchAndSelfGuard() {
       scope_out: ["tests"],
       acceptance_criteria: ["cargo test -p parser passes"],
       refs: ["src/parser.rs:10"],
+      task_prompt: { identity: "parser edge-case engineer", rules: ["only edit parser.rs"] },
+      skills: ["tdd", "systematic-debugging"],
     },
     undefined,
     undefined,
@@ -1134,6 +1171,8 @@ async function scenarioTaskDispatchAndSelfGuard() {
   assert.equal(call.params.cwd, "/repo");
   assert.equal(call.params.goal, "fix the parser edge case");
   assert.deepEqual(call.params.refs, ["src/parser.rs:10"]);
+  assert.deepEqual(call.params.task_prompt, { identity: "parser edge-case engineer", rules: ["only edit parser.rs"] });
+  assert.deepEqual(call.params.skills, ["tdd", "systematic-debugging"]);
   assert.ok(dispatched.content[0].text.includes("worker-9"));
 
   // Self-work limit: one small file edit is allowed in a turn.
@@ -1181,6 +1220,114 @@ async function scenarioTaskDispatchAndSelfGuard() {
   await close();
 }
 
+async function scenarioSkillFilter() {
+  // Explicit dispatcher allowlist is always kept and wins over the default cap.
+  const worker = await loadExtension({
+    role: "worker",
+    env: {
+      COPIE_PARENT_SESSION_ID: "parent-1",
+      COPIE_WORKER_FUNCTION: "verify",
+      COPIE_TASK_SKILLS: "verify-db-migration,tdd",
+    },
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  const event = {
+    messageType: "user",
+    prompt: "verify migrations",
+    systemPromptOptions: {
+      sections: {},
+      skills: [
+        { name: "playwright", description: "drive a browser for e2e testing" },
+        { name: "verify-db-migration", description: "check migration safety" },
+        { name: "tdd", description: "test driven development" },
+        { name: "pdf", description: "extract text from pdf files" },
+      ],
+    },
+  };
+  await worker.pi.emit("before_agent_start", event, testContext());
+  const names = event.systemPromptOptions.skills.map((skill) => skill.name);
+  assert.ok(names[0] === "verify-db-migration" || names[0] === "tdd", `explicit first: ${names}`);
+  assert.ok(names.includes("verify-db-migration"), `explicit skill kept: ${names}`);
+  assert.ok(names.includes("tdd"), `explicit keyword kept: ${names}`);
+  assert.ok(names.includes("playwright"), `relevant skill kept: ${names}`);
+  assert.ok(!names.includes("pdf"), `unrelated skill dropped: ${names}`);
+  assert.ok(names.length <= 6, `filtered list stays bounded: ${names}`);
+  await worker.close();
+}
+
+async function scenarioContextMaintenance() {
+  const directory = mkdtempSync(join(tmpdir(), "copie-overflow-"));
+  try {
+    const { pi, close } = await loadExtension({
+      role: "worker",
+      env: {
+        COPIE_PARENT_SESSION_ID: "parent-1",
+        COPIE_WORKER_FUNCTION: "dev",
+        COPIE_TOOL_OVERFLOW_DIR: directory,
+      },
+      handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+    });
+    const longOutput = `HEAD-MARK\n${"line of tool output\n".repeat(600)}TAIL-MARK`;
+    const mediumOutput = `MEDIUM-FIRST-LINE\n${"detail\n".repeat(80)}`;
+    const messages = [{ role: "user", content: "run the checks" }];
+    for (let turn = 0; turn < 6; turn += 1) {
+      const callId = `call-${turn}`;
+      messages.push({
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: callId,
+            name: "bash",
+            arguments: { command: `cargo test --case ${turn}` },
+          },
+        ],
+      });
+      let output = `turn ${turn} ok output\n${"small\n".repeat(turn === 4 ? 2 : 40)}`;
+      let isError = false;
+      if (turn === 0) output = longOutput;
+      if (turn === 1) output = mediumOutput;
+      if (turn === 1) isError = true;
+      if (turn === 5) output = longOutput;
+      messages.push({
+        role: "toolResult",
+        toolCallId: callId,
+        toolName: "bash",
+        content: [{ type: "text", text: output }],
+        isError,
+        details: { exitCode: isError ? 1 : 0 },
+      });
+    }
+    const event = await pi.emit("context", { messages }, testContext("overflow-session"));
+    assert.ok(event && Array.isArray(event.messages), "context hook rewrites long/old tool results");
+    const next = event.messages;
+    // Old turn 0 long output: saved to disk, context keeps head/tail + path.
+    const oldLong = next[2].content[0].text;
+    assert.ok(oldLong.startsWith("[copie tool overflow]"), oldLong.slice(0, 120));
+    assert.ok(oldLong.includes("HEAD-MARK") && oldLong.includes("TAIL-MARK"), "head and tail kept");
+    const longPath = oldLong.match(/saved to (\S+)/)?.[1];
+    assert.ok(longPath && existsSync(longPath), `overflow file exists: ${longPath}`);
+    assert.equal(readFileSync(longPath, "utf8"), longOutput, "overflow file keeps the full output");
+    // Old turn 1 medium output: deterministic summary with command/status/first line/exit.
+    const oldSummary = next[4].content[0].text;
+    assert.ok(oldSummary.startsWith("[copie tool summary]"), oldSummary);
+    assert.ok(oldSummary.includes("bash") && oldSummary.includes("cargo test --case 1"), oldSummary);
+    assert.ok(oldSummary.includes("=> error") && oldSummary.includes("exit: 1"), oldSummary);
+    assert.ok(oldSummary.includes("MEDIUM-FIRST-LINE"), oldSummary);
+    // Recent turn 4 small output is untouched.
+    assert.equal(next[10].content[0].text, messages[10].content[0].text, "recent small output unchanged");
+    // Recent turn 5 long output is overflowed too, but not summarized.
+    const recentLong = next[12].content[0].text;
+    assert.ok(recentLong.startsWith("[copie tool overflow]"), recentLong.slice(0, 120));
+    // Idempotent: a second context pass leaves already-rewritten messages alone.
+    const second = await pi.emit("context", { messages: next }, testContext("overflow-session"));
+    assert.equal(second, undefined, "already-maintained messages are not rewritten again");
+    await close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 const SCENARIOS = {
   "personal-tools": scenarioPersonalTools,
   "project-tools": scenarioProjectTools,
@@ -1197,6 +1344,8 @@ const SCENARIOS = {
   "tool-calls": scenarioToolCalls,
   "integrity-checks": scenarioIntegrityChecks,
   "status-output-cap": scenarioStatusOutputCap,
+  "skill-filter": scenarioSkillFilter,
+  "context-maintenance": scenarioContextMaintenance,
 };
 
 async function main() {

@@ -2208,10 +2208,29 @@ impl WorkerState {
                         .effective_context_window()
                         .map(|window| window as usize),
                 });
-                subagents::record_token_usage(
+                // Keep the full split (cache read/write, reasoning, provider
+                // cost) so the budget meter can tell raw throughput from
+                // billable-equivalent spend.
+                let reasoning = usage
+                    .get("reasoning")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let cost_usd = usage
+                    .get("cost")
+                    .and_then(|cost| cost.get("total"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                subagents::record_message_usage(
                     &self.ctx,
                     &self.session_id,
-                    input + output + cache_read + cache_write,
+                    usage::UsageSample {
+                        input,
+                        output,
+                        cache_read,
+                        cache_write,
+                        reasoning,
+                        cost_usd,
+                    },
                 );
             }
         }
