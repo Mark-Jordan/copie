@@ -24,9 +24,20 @@ enum Kind {
     /// Streaming zipformer2 CTC model. Runs through the warm
     /// `sherpa-onnx-online-websocket-server` process so text streams live.
     StreamingCtc,
+    /// Streaming zipformer transducer. Its encoder chunk decides how often new
+    /// words can appear, so a short-chunk model feels much quicker to dictate
+    /// into even when both kinds decode at the same speed on CPU.
+    StreamingTransducer,
     Paraformer,
     SenseVoice,
     Whisper,
+}
+
+impl Kind {
+    /// Streaming kinds keep a warm server alive and show text while speaking.
+    fn streams(self) -> bool {
+        matches!(self, Self::StreamingCtc | Self::StreamingTransducer)
+    }
 }
 
 pub(crate) struct VoiceModel {
@@ -86,10 +97,76 @@ pub(crate) const MODELS: &[VoiceModel] = &[
         kind: Kind::Whisper,
         files: &["tiny-encoder.onnx", "tiny-decoder.onnx", "tiny-tokens.txt"],
     },
+    VoiceModel {
+        id: "zipformer-160ms-zh-en",
+        name: "Zipformer 160 ms (Chinese and English)",
+        languages: "Chinese and English",
+        size: "134 MB",
+        detail: "Low-latency streaming model. Its 160 ms audio chunk makes words appear about four times faster while you speak, and it adds punctuation. Bigger download and a heavier CPU load than the tiny model.",
+        archive: "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2",
+        kind: Kind::StreamingTransducer,
+        files: &[
+            "encoder.int8.onnx",
+            "decoder.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+        ],
+    },
 ];
 
 pub(crate) fn default_model() -> &'static VoiceModel {
     &MODELS[0]
+}
+
+impl VoiceModel {
+    /// `--flag=path` pairs for the files this model loads. The warm streaming
+    /// server and the one-shot CLI accept the same names, so keeping them in
+    /// one place stops the two paths from drifting apart.
+    fn file_args(&self) -> Result<Vec<String>, String> {
+        let file = |name: &str| -> Result<String, String> {
+            find_file(&model_dir(self), name)
+                .map(|path| path.to_string_lossy().into_owned())
+                .ok_or_else(|| crate::i18n::tr_fmt("Model file missing: {}", &[name]))
+        };
+        Ok(match self.kind {
+            Kind::StreamingCtc => vec![
+                format!("--tokens={}", file("tokens.txt")?),
+                format!("--zipformer2-ctc-model={}", file("model.int8.onnx")?),
+            ],
+            Kind::StreamingTransducer => vec![
+                format!("--tokens={}", file("tokens.txt")?),
+                format!("--encoder={}", file("encoder.int8.onnx")?),
+                format!("--decoder={}", file("decoder.int8.onnx")?),
+                format!("--joiner={}", file("joiner.int8.onnx")?),
+            ],
+            Kind::Paraformer => vec![
+                format!("--tokens={}", file("tokens.txt")?),
+                format!("--paraformer={}", file("model.int8.onnx")?),
+            ],
+            Kind::SenseVoice => vec![
+                format!("--tokens={}", file("tokens.txt")?),
+                format!("--sense-voice-model={}", file("model.int8.onnx")?),
+                "--sense-voice-use-itn=1".to_string(),
+            ],
+            Kind::Whisper => vec![
+                format!("--tokens={}", file("tiny-tokens.txt")?),
+                format!("--whisper-encoder={}", file("tiny-encoder.onnx")?),
+                format!("--whisper-decoder={}", file("tiny-decoder.onnx")?),
+            ],
+        })
+    }
+
+    /// The streaming server needs the architecture named, or it loads the
+    /// model twice before it starts listening.
+    fn server_model_type(&self) -> &'static str {
+        match self.kind {
+            // Both streaming kinds use the zipformer2 loader. A 2026 transducer
+            // stores its attention layout in metadata that only that loader
+            // reads; the older loader rejects it outright.
+            Kind::StreamingCtc | Kind::StreamingTransducer => "zipformer2",
+            _ => "",
+        }
+    }
 }
 
 /// The model chosen in Settings, falling back to the default small model.
@@ -303,16 +380,7 @@ fn parse_transcript(stderr: &str) -> Option<String> {
 }
 
 fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
-    let dir = model_dir(model);
-    let file = |name: &str| -> Result<String, String> {
-        find_file(&dir, name)
-            .map(|path| path.to_string_lossy().into_owned())
-            .ok_or_else(|| {
-                crate::i18n::tr_fmt("Model file missing: {}", &[name])
-            })
-    };
-    let tokens = file("tokens.txt")?;
-    let mut command = if model.kind == Kind::StreamingCtc {
+    let mut command = if model.kind.streams() {
         Command::new(engine_exe(true).ok_or_else(|| {
             crate::i18n::tr("Speech engine is not installed").to_string()
         })?)
@@ -322,23 +390,7 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
         })?)
     };
     crate::platform::no_console_window(&mut command);
-    command.arg(format!("--tokens={tokens}"));
-    match model.kind {
-        Kind::StreamingCtc => {
-            command.arg(format!("--zipformer2-ctc-model={}", file("model.int8.onnx")?));
-        }
-        Kind::Paraformer => {
-            command.arg(format!("--paraformer={}", file("model.int8.onnx")?));
-        }
-        Kind::SenseVoice => {
-            command.arg(format!("--sense-voice-model={}", file("model.int8.onnx")?));
-            command.arg("--sense-voice-use-itn=1");
-        }
-        Kind::Whisper => {
-            command.arg(format!("--whisper-encoder={}", file("tiny-encoder.onnx")?));
-            command.arg(format!("--whisper-decoder={}", file("tiny-decoder.onnx")?));
-        }
-    }
+    command.args(model.file_args()?);
     let wav_path = root_dir().join("capture.wav");
     std::fs::create_dir_all(root_dir()).map_err(|error| error.to_string())?;
     std::fs::write(&wav_path, wav).map_err(|error| error.to_string())?;
@@ -349,6 +401,7 @@ fn transcribe_wav(wav: &[u8], model: &VoiceModel) -> Result<String, String> {
     let _ = std::fs::remove_file(&wav_path);
     let stderr = String::from_utf8_lossy(&output.stderr);
     parse_transcript(&stderr)
+        .map(|text| normalize_spacing(&text))
         .ok_or_else(|| {
             crate::i18n::tr_fmt(
                 "Transcription failed: the engine returned no text (exit code {})",
@@ -425,12 +478,6 @@ fn free_port() -> u16 {
         .unwrap_or(6016)
 }
 
-fn model_file(model: &VoiceModel, name: &str) -> Result<String, String> {
-    find_file(&model_dir(model), name)
-        .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| crate::i18n::tr_fmt("Model file missing: {}", &[name]))
-}
-
 /// Start the streaming engine for `model` unless it is already running, and
 /// return the localhost port it listens on.
 fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
@@ -460,15 +507,11 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     // console window beside the app.
     let mut command = Command::new(exe);
     command
-        .arg(format!("--tokens={}", model_file(model, "tokens.txt")?))
-        .arg(format!(
-            "--zipformer2-ctc-model={}",
-            model_file(model, "model.int8.onnx")?
-        ))
+        .args(model.file_args()?)
         .arg(format!("--num-threads={threads}"))
         // Without --model-type the engine loads the model twice. Naming the
         // architecture cuts the startup wait before the first recording.
-        .arg("--model-type=zipformer2")
+        .arg(format!("--model-type={}", model.server_model_type()))
         .arg(format!("--port={port}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -511,7 +554,7 @@ pub(crate) fn warm_engine() {
         return;
     }
     let model = selected_model();
-    if model.kind != Kind::StreamingCtc || !model_ready(model) {
+    if !model.kind.streams() || !model_ready(model) {
         return;
     }
     std::thread::spawn(|| {
@@ -745,6 +788,26 @@ fn needs_space(head: &str, tail: &str) -> bool {
     }
 }
 
+/// The word-piece models mark every token with a leading space, which would
+/// leave a gap between every Chinese character. Drop a space only when the
+/// characters on both sides are non-ASCII, so English keeps its word breaks.
+fn normalize_spacing(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut previous: Option<char> = None;
+    while let Some(character) = chars.next() {
+        if character == ' '
+            && previous.is_some_and(|last| !last.is_ascii())
+            && chars.peek().is_some_and(|next| !next.is_ascii())
+        {
+            continue;
+        }
+        out.push(character);
+        previous = Some(character);
+    }
+    out
+}
+
 impl Transcript {
     fn text(&self) -> String {
         let mut text = self.committed.clone();
@@ -762,12 +825,13 @@ impl Transcript {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
             return false;
         };
-        let segment = value
-            .get("text")
-            .and_then(|text| text.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
+        let segment = normalize_spacing(
+            value
+                .get("text")
+                .and_then(|text| text.as_str())
+                .unwrap_or_default()
+                .trim(),
+        );
         let is_final = value
             .get("is_final")
             .and_then(|flag| flag.as_bool())
@@ -937,7 +1001,7 @@ fn run_worker(
     let mut pcm = Some(pcm);
     // The streaming model talks to the warm engine server; the other models
     // still transcribe the finished recording in one shot.
-    let mut socket = if model.kind == Kind::StreamingCtc && model_ready(model) {
+    let mut socket = if model.kind.streams() && model_ready(model) {
         ensure_server(model)
             .ok()
             .and_then(|port| LocalSocket::connect(port).ok())
@@ -1153,6 +1217,16 @@ mod tests {
         assert_eq!(transcript.text(), "对我做了介绍hello world");
         transcript.apply(r#"{"text": "next", "is_final": false}"#);
         assert_eq!(transcript.text(), "对我做了介绍hello world next");
+    }
+
+    #[test]
+    fn word_piece_spacing_keeps_english_and_collapses_chinese() {
+        assert_eq!(super::normalize_spacing("对 我 做 了"), "对我做了");
+        assert_eq!(super::normalize_spacing("HELLO WORLD"), "HELLO WORLD");
+        assert_eq!(
+            super::normalize_spacing("叫 与 ALWAYS OS 什 么"),
+            "叫与 ALWAYS OS 什么"
+        );
     }
 
     #[test]
