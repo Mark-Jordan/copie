@@ -2046,6 +2046,150 @@ fn wait_update_text(bridge: &Bridge, updates: &mut Vec<Update>, marker: &str, ti
 }
 
 // ---------------------------------------------------------------------------
+// Scenario: the separate agent shell setting drives the real agent tools
+// ---------------------------------------------------------------------------
+
+fn agent_shell_behavior(request: &MockRequest) -> MockReply {
+    let last = request.last_text();
+    let role = request.last_role();
+    if role == "user" && last.contains("E2E_AGENT_SHELL_GIT_BASH") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "bash".into(),
+                arguments: json!({
+                    "command": "printf 'GIT_BASH_OK:%s\\n' \"$BASH_VERSION\""
+                }),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("GIT_BASH_OK:") {
+        return MockReply::Text("E2E_AGENT_SHELL_BASH_DONE".into());
+    }
+    if role == "user" && last.contains("E2E_AGENT_SHELL_POWERSHELL") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "powershell".into(),
+                arguments: json!({
+                    "command": "Write-Output ('PS_OK:' + $PSVersionTable.PSVersion.ToString())"
+                }),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("PS_OK:") {
+        return MockReply::Text("E2E_AGENT_SHELL_PS_DONE".into());
+    }
+    MockReply::Text("FALLBACK_AGENT_SHELL".into())
+}
+
+fn scenario_agent_shell_selection() -> Result<(), String> {
+    let server = MockServer::start(agent_shell_behavior);
+    let env = scenario_env(server.port(), false, false);
+    let config = env._temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[terminal]\nshell = \"powershell\"\n\n[agents]\nsubagents = false\nswarm = false\nshell = \"git_bash\"\n",
+    )
+    .unwrap();
+    // Reproduce a machine whose old settings.json points at a missing Git
+    // install. The selected agent shell must still work, and both shell tools
+    // are offered so the policy has to remove the unselected one.
+    let settings_path = env.agent_dir.join("settings.json");
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["shellPath"] = json!("E:\\Missing\\Git\\bin\\bash.exe");
+    settings["defaultTools"] = json!(["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"]);
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+
+    send_prompt(&bridge, &session, "E2E_AGENT_SHELL_GIT_BASH");
+    let bash_request = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user" && request.last_text().contains("E2E_AGENT_SHELL_GIT_BASH")
+    })
+    .ok_or("git_bash request was not recorded")?;
+    let bash_tools = bash_request.tools();
+    if !bash_tools.iter().any(|name| name == "bash") {
+        return Err(format!("git_bash agent request is missing bash: {bash_tools:?}"));
+    }
+    if bash_tools.iter().any(|name| name == "powershell") {
+        return Err(format!(
+            "git_bash agent request still exposes powershell: {bash_tools:?}"
+        ));
+    }
+    if !wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool"
+            && request.last_text().contains("GIT_BASH_OK:")
+            && request.last_text().contains("5.")
+    })
+    .is_some()
+    {
+        return Err(format!(
+            "git_bash tool did not execute through bash: {:?}",
+            tool_result_texts(&server)
+        ));
+    }
+    if !wait_update_text(
+        &bridge,
+        &mut updates,
+        "E2E_AGENT_SHELL_BASH_DONE",
+        E2E_TIMEOUT,
+    ) {
+        return Err("git_bash turn did not finish".into());
+    }
+
+    // Simulate the settings UI changing the agent shell in the already-open
+    // session: persist config plus the state file the extension watches.
+    std::fs::write(
+        &config,
+        "[terminal]\nshell = \"git_bash\"\n\n[agents]\nsubagents = false\nswarm = false\nshell = \"powershell\"\n",
+    )
+    .unwrap();
+    copie_desktop_model::terminal_shell::write_agent_shell_state_for_spec("powershell")
+        .expect("publish live agent shell state");
+
+    send_prompt(&bridge, &session, "E2E_AGENT_SHELL_POWERSHELL");
+    let ps_request = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user"
+            && request.last_text().contains("E2E_AGENT_SHELL_POWERSHELL")
+    })
+    .ok_or("powershell request was not recorded")?;
+    let ps_tools = ps_request.tools();
+    if !ps_tools.iter().any(|name| name == "powershell") {
+        return Err(format!(
+            "powershell agent request is missing powershell: {ps_tools:?}"
+        ));
+    }
+    if ps_tools.iter().any(|name| name == "bash") {
+        return Err(format!(
+            "powershell agent request still exposes bash: {ps_tools:?}"
+        ));
+    }
+    if !wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool" && request.last_text().contains("PS_OK:")
+    })
+    .is_some()
+    {
+        return Err(format!(
+            "powershell tool did not execute through PowerShell: {:?}",
+            tool_result_texts(&server)
+        ));
+    }
+    if !wait_update_text(
+        &bridge,
+        &mut updates,
+        "E2E_AGENT_SHELL_PS_DONE",
+        E2E_TIMEOUT,
+    ) {
+        return Err("powershell turn did not finish".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Scenario: a steering message answers while the running bash keeps going
 // ---------------------------------------------------------------------------
 
@@ -2946,6 +3090,7 @@ fn live_subagent_safety_e2e() {
         ("swarm_board_blocked", scenario_swarm_board),
         ("pending_restart", scenario_pending_restart),
         ("skills_toggle_reload", scenario_skills_reload),
+        ("agent_shell_selection", scenario_agent_shell_selection),
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),
         ("idle_worker_resumes_on_send", scenario_idle_worker_resumes_on_send),

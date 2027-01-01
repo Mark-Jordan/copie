@@ -264,7 +264,12 @@ export default function copieBash(pi) {
     if (kind === "powershell" || kind === "cmd") return "";
     if (currentAgentShell.program) return currentAgentShell.program;
     if (kind === "" || kind === "git_bash" || kind === "unix" || kind === "bash" || kind === "custom") {
-      return settingsShellPath();
+      const configured = settingsShellPath();
+      if (configured && existsSync(configured)) return configured;
+      // A stale settings.json shellPath must not make the bash tool fail to
+      // construct. Discover a real shell and pass it explicitly instead.
+      const discovered = bashShell("");
+      return discovered && discovered !== "bash" && existsSync(discovered) ? discovered : "";
     }
     return "";
   }
@@ -364,6 +369,11 @@ export default function copieBash(pi) {
   }
 
   function registerShellTool(name, createDefinition) {
+    // Do not construct the shell tool that is not selected: on Windows,
+    // creating the bash definition validates shellPath, so a stale
+    // settings.json path must not break a PowerShell session (and vice versa).
+    if (name === "bash" && currentAgentShell.kind === "powershell") return;
+    if (name === "powershell" && currentAgentShell.kind && currentAgentShell.kind !== "powershell") return;
     const available = typeof pi.getAllTools === "function"
       ? pi.getAllTools().some((tool) => tool?.name === name)
       : name === "bash";
