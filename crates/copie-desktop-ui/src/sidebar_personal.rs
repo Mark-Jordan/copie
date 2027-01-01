@@ -98,7 +98,7 @@ pub(super) fn style(role: Role) -> Style {
         Role::Personal => (hue_shift(theme.ACCENT, 70.0), crate::i18n::tr("Personal Assistant")),
         Role::ProjectLead => (
             hue_shift(theme.ACCENT, 35.0),
-            crate::i18n::tr("Project Lead"),
+            crate::i18n::tr("Task Lead"),
         ),
         Role::Worker("dev") => (theme.ACCENT, crate::i18n::tr("Dev")),
         Role::Worker("verify") => (theme.OK, crate::i18n::tr("Verify")),

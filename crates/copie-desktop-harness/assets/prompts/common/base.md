@@ -21,7 +21,7 @@
 
 ## 协作
 - 黑板/注册表/任务板/记忆是事实来源；消息带 refs，细节按需 pull，不轮询。
-- 不越层：worker → 项目总管 → Personal → 用户；跨项目经 Personal 授权/转发。
+- 不越层：worker → 任务负责人 → Personal → 用户；跨项目经 Personal 授权/转发。
 - 动态上下文由系统注入；不写死易变数字；工具以实际可用为准。
 
 ## 测试真实性（anti-test-gaming）

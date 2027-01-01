@@ -2,18 +2,18 @@
   "version": 1,
   "common": {
     "file": "common/base.md",
-    "version": "v4",
+    "version": "v5",
     "budget_tokens": 700
   },
   "roles": {
     "personal": {
       "file": "roles/personal.md",
-      "version": "v14",
+      "version": "v15",
       "budget_tokens": 950
     },
     "project_lead": {
       "file": "roles/project_lead.md",
-      "version": "v12",
+      "version": "v13",
       "budget_tokens": 750
     },
     "worker_base": {
@@ -30,7 +30,7 @@
     },
     "verify": {
       "file": "roles/worker_functions/verify.md",
-      "version": "v3",
+      "version": "v4",
       "budget_tokens": 400
     },
     "review": {

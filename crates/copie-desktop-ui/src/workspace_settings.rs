@@ -1040,6 +1040,8 @@ mod tests {
             ("agents", "settings-swarm"),
             ("agents", "settings-background-wake"),
             ("agents", "settings-project-workers"),
+            ("agents", "settings-task-leads-per-personal"),
+            ("agents", "settings-direct-workers"),
             ("agents", "settings-clarify-rounds"),
             ("agents", "settings-clarify-timeout"),
             ("agents", "settings-compact-percent"),

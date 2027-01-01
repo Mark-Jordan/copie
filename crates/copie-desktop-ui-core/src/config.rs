@@ -145,6 +145,13 @@ impl Default for LanConfig {
 pub const PROJECT_WORKERS_DEFAULT: u32 = 3;
 pub const PROJECT_WORKERS_MIN: u32 = 1;
 pub const PROJECT_WORKERS_MAX: u32 = 4;
+/// Active Task Leads per Personal Assistant; 0 means no limit.
+pub const TASK_LEADS_PER_PERSONAL_DEFAULT: u32 = 0;
+pub const TASK_LEADS_PER_PERSONAL_CHOICES: [u32; 5] = [0, 4, 8, 16, 32];
+/// Active direct workers a Personal Assistant may run (`task_dispatch`).
+pub const DIRECT_WORKERS_PER_PERSONAL_DEFAULT: u32 = 4;
+pub const DIRECT_WORKERS_PER_PERSONAL_MIN: u32 = 1;
+pub const DIRECT_WORKERS_PER_PERSONAL_MAX: u32 = 4;
 pub const COMPACT_PERCENT_DEFAULT: u32 = 80;
 pub const CLARIFY_ROUNDS_DEFAULT: u32 = 3;
 pub const CLARIFY_TIMEOUT_MIN_DEFAULT: u32 = 30;
@@ -167,8 +174,12 @@ pub struct AgentsConfig {
     pub personal: bool,
     /// Self-wake an idle parent for terminal, question and blocked reports.
     pub background_wake: bool,
-    /// Active workers a Project Lead may run (1..=4).
+    /// Active workers a Task Lead may run (1..=4).
     pub project_workers: u32,
+    /// Active Task Leads a Personal Assistant may run; 0 means no limit.
+    pub task_leads_per_personal: u32,
+    /// Active direct workers a Personal Assistant may run (1..=4).
+    pub direct_workers_per_personal: u32,
     /// Context percentage at which the extension compacts a session.
     pub compact_percent: u32,
     /// Clarify rounds allowed per question (1..=3).
@@ -206,6 +217,8 @@ impl Default for AgentsConfig {
             personal: true,
             background_wake: true,
             project_workers: PROJECT_WORKERS_DEFAULT,
+            task_leads_per_personal: TASK_LEADS_PER_PERSONAL_DEFAULT,
+            direct_workers_per_personal: DIRECT_WORKERS_PER_PERSONAL_DEFAULT,
             compact_percent: COMPACT_PERCENT_DEFAULT,
             clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
             clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
@@ -228,6 +241,12 @@ impl AgentsConfig {
         self.project_workers = self
             .project_workers
             .clamp(PROJECT_WORKERS_MIN, PROJECT_WORKERS_MAX);
+        self.task_leads_per_personal = self
+            .task_leads_per_personal
+            .min(*TASK_LEADS_PER_PERSONAL_CHOICES.last().unwrap_or(&32));
+        self.direct_workers_per_personal = self
+            .direct_workers_per_personal
+            .clamp(DIRECT_WORKERS_PER_PERSONAL_MIN, DIRECT_WORKERS_PER_PERSONAL_MAX);
         self.compact_percent = self.compact_percent.clamp(50, 95);
         self.clarify_rounds = self.clarify_rounds.clamp(1, CLARIFY_ROUNDS_DEFAULT);
         self.clarify_timeout_min = self.clarify_timeout_min.clamp(5, 240);
@@ -656,6 +675,8 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "personal",
         "background_wake",
         "project_workers",
+        "task_leads_per_personal",
+        "direct_workers_per_personal",
         "compact_percent",
         "clarify_rounds",
         "clarify_timeout_min",
@@ -1644,6 +1665,8 @@ mod tests {
         assert!(defaults.agents.personal);
         assert!(defaults.agents.background_wake);
         assert_eq!(defaults.agents.project_workers, 3);
+        assert_eq!(defaults.agents.task_leads_per_personal, 0);
+        assert_eq!(defaults.agents.direct_workers_per_personal, 4);
         assert_eq!(defaults.agents.compact_percent, 80);
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
@@ -1679,6 +1702,8 @@ mod tests {
             personal: false,
             background_wake: false,
             project_workers: 4,
+            task_leads_per_personal: 8,
+            direct_workers_per_personal: 2,
             compact_percent: 75,
             clarify_rounds: 2,
             clarify_timeout_min: 45,
@@ -1696,8 +1721,10 @@ mod tests {
         // A second save must replace the same keys instead of duplicating them.
         super::persist_agents_at(&path, &next).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("project_workers").count(), 1);
-        assert_eq!(text.matches("personal =").count(), 1);
+        assert_eq!(text.matches("project_workers =").count(), 1);
+        assert_eq!(text.matches("task_leads_per_personal =").count(), 1);
+        assert_eq!(text.matches("direct_workers_per_personal =").count(), 1);
+        assert_eq!(text.matches("\npersonal =").count(), 1);
         assert_eq!(text.matches("shell =").count(), 1);
         assert_eq!(text.matches("personal_model =").count(), 1);
         assert_eq!(text.matches("project_model =").count(), 1);
@@ -1719,6 +1746,8 @@ mod tests {
     fn agent_limits_clamp_when_loaded_or_saved() {
         let clamped = super::AgentsConfig {
             project_workers: 9,
+            task_leads_per_personal: 99,
+            direct_workers_per_personal: 9,
             compact_percent: 10,
             clarify_rounds: 0,
             clarify_timeout_min: 1,
@@ -1729,6 +1758,8 @@ mod tests {
         }
         .normalized();
         assert_eq!(clamped.project_workers, super::PROJECT_WORKERS_MAX);
+        assert_eq!(clamped.task_leads_per_personal, 32);
+        assert_eq!(clamped.direct_workers_per_personal, super::DIRECT_WORKERS_PER_PERSONAL_MAX);
         assert_eq!(clamped.compact_percent, 50);
         assert_eq!(clamped.clarify_rounds, 1);
         assert_eq!(clamped.clarify_timeout_min, 5);
@@ -1737,12 +1768,14 @@ mod tests {
         assert_eq!(clamped.compact_strategy, "summary");
         let zero = super::AgentsConfig {
             project_workers: 0,
+            direct_workers_per_personal: 0,
             clarify_rounds: 9,
             clarify_timeout_min: 999,
             ..super::AgentsConfig::default()
         }
         .normalized();
         assert_eq!(zero.project_workers, super::PROJECT_WORKERS_MIN);
+        assert_eq!(zero.direct_workers_per_personal, super::DIRECT_WORKERS_PER_PERSONAL_MIN);
         assert_eq!(zero.clarify_rounds, super::CLARIFY_ROUNDS_DEFAULT);
         assert_eq!(zero.clarify_timeout_min, 240);
     }

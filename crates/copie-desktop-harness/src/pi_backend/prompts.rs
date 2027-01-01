@@ -276,8 +276,8 @@ fn role_display_for(role: AgentRole, language: copie_desktop_i18n::Language) -> 
     match (role, language) {
         (AgentRole::Personal, Language::ZhHans) => "个人助理",
         (AgentRole::Personal, Language::En) => "Personal Assistant",
-        (AgentRole::Project, Language::ZhHans) => "项目总管",
-        (AgentRole::Project, Language::En) => "Project Lead",
+        (AgentRole::Project, Language::ZhHans) => "任务负责人",
+        (AgentRole::Project, Language::En) => "Task Lead",
         (AgentRole::Worker, _) => "Worker",
     }
 }
@@ -1029,9 +1029,9 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v4+personal@v14", "1267c3a63e01d560"),
-            (PromptProfile::project_lead(), "common@v4+project_lead@v12", "30dab3a0fa41b967"),
-            (PromptProfile::worker(WorkerFunction::Dev), "common@v4+worker_base@v6+worker.dev@v2", "c67aac99f4b9f3fa"),
+            (PromptProfile::personal(), "common@v5+personal@v15", "f5601115dee1c9bc"),
+            (PromptProfile::project_lead(), "common@v5+project_lead@v13", "257a1d5b2b13e33b"),
+            (PromptProfile::worker(WorkerFunction::Dev), "common@v5+worker_base@v6+worker.dev@v2", "e7155f07b52c8bef"),
         ];
         for (profile, version, expected_hash) in golden {
             assert_eq!(prompt_version(&profile), version);
@@ -1138,14 +1138,14 @@ mod tests {
     #[test]
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
-        assert_eq!(manifest.common.version, "v4");
-        assert_eq!(manifest.roles["personal"].version, "v14");
-        assert_eq!(manifest.roles["project_lead"].version, "v12");
+        assert_eq!(manifest.common.version, "v5");
+        assert_eq!(manifest.roles["personal"].version, "v15");
+        assert_eq!(manifest.roles["project_lead"].version, "v13");
         assert_eq!(manifest.roles["worker_base"].version, "v6");
         // Per-asset versions: only the functions whose text changed bump.
         for (function, version) in [
             ("dev", "v2"),
-            ("verify", "v3"),
+            ("verify", "v4"),
             ("review", "v3"),
             ("research", "v3"),
             ("docs", "v2"),

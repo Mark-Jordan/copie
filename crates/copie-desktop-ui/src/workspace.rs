@@ -8769,7 +8769,7 @@ impl Workspace {
             ))
             .child(choice(
                 "settings-project-workers",
-                "Workers per project",
+                "Workers per Task Lead",
                 agents.project_workers.to_string(),
                 |mut next| {
                     next.project_workers = if next.project_workers >= crate::config::PROJECT_WORKERS_MAX
@@ -8778,6 +8778,39 @@ impl Workspace {
                     } else {
                         next.project_workers + 1
                     };
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-task-leads-per-personal",
+                "Max Task Leads per Personal",
+                if agents.task_leads_per_personal == 0 {
+                    crate::i18n::tr("No limit").to_string()
+                } else {
+                    agents.task_leads_per_personal.to_string()
+                },
+                |mut next| {
+                    let choices = crate::config::TASK_LEADS_PER_PERSONAL_CHOICES;
+                    next.task_leads_per_personal = choices
+                        .iter()
+                        .copied()
+                        .find(|value| *value > next.task_leads_per_personal)
+                        .unwrap_or(choices[0]);
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-direct-workers",
+                "Direct workers per Personal",
+                agents.direct_workers_per_personal.to_string(),
+                |mut next| {
+                    next.direct_workers_per_personal =
+                        if next.direct_workers_per_personal >= crate::config::DIRECT_WORKERS_PER_PERSONAL_MAX
+                        {
+                            crate::config::DIRECT_WORKERS_PER_PERSONAL_MIN
+                        } else {
+                            next.direct_workers_per_personal + 1
+                        };
                     next
                 },
             ))
@@ -8922,7 +8955,7 @@ impl Workspace {
             ))
             .child(self.render_agent_model_row(
                 "project",
-                "Project Lead model",
+                "Task Lead model",
                 &agents.project_model,
                 |mut next, model| {
                     next.project_model = model;
@@ -8945,7 +8978,15 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
-                        "The Personal Assistant opens at startup and pins above your projects; it routes work to one Project Lead per project.",
+                        "Task Leads plan and coordinate workers for one project or complex task; the Personal Assistant may run several at once.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "The Personal Assistant opens at startup and pins above your projects; it routes work to one Task Lead per project or complex task.",
                     )),
             )
             .child(
@@ -8969,7 +9010,7 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
-                        "Background wake lets the Personal Assistant resume an idle Project Lead for results, questions and blocked reports.",
+                        "Background wake lets the Personal Assistant resume an idle Task Lead for results, questions and blocked reports.",
                     )),
             )
             .child(

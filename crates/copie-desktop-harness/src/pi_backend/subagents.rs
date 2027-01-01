@@ -35,13 +35,17 @@ Communicate with the parent session instead of asking the user directly.";
 const MAX_LABEL_CHARS: usize = 60;
 const MAX_OUTPUT_CHARS: usize = 12_000;
 const MAX_REPORT_CHARS: usize = 4_000;
-/// Active project leads one Personal Agent may run at once.
-const MAX_PROJECTS_PER_PERSONAL: usize = 8;
-/// Active direct workers one Personal Agent may run at once (`task_dispatch`).
-const MAX_DIRECT_WORKERS: usize = 4;
-/// Default active workers per Project Lead (configurable 1..=4).
+/// Largest configurable active Task Lead count per Personal Assistant; 0 in
+/// config means no limit.
+const MAX_TASK_LEADS_PER_PERSONAL: u32 = 32;
+/// Active direct workers one Personal Assistant may run (`task_dispatch`).
+const DEFAULT_DIRECT_WORKERS_PER_PERSONAL: u32 = 4;
+const MAX_DIRECT_WORKERS_PER_PERSONAL: u32 = 4;
+/// Root sessions outside the Personal Assistant keep a fixed child budget.
+const MAX_ROOT_CHILDREN: usize = 8;
+/// Default active workers per Task Lead (configurable 1..=4).
 const DEFAULT_PROJECT_WORKERS: usize = 3;
-/// Hard cap on active workers per Project Lead.
+/// Hard cap on active workers per Task Lead.
 const MAX_PROJECT_WORKERS: usize = 4;
 /// Global cap on active workers across every project.
 const MAX_WORKERS_GLOBAL: usize = 12;
@@ -59,8 +63,12 @@ pub struct AgentsConfig {
     pub personal: bool,
     /// Self-wake an idle parent for terminal/question messages.
     pub background_wake: bool,
-    /// Active workers per Project Lead, clamped to 1..=4.
+    /// Active workers per Task Lead, clamped to 1..=4.
     pub project_workers: u32,
+    /// Active Task Leads per Personal Assistant; 0 means no limit.
+    pub task_leads_per_personal: u32,
+    /// Active direct workers per Personal Assistant, clamped to 1..=4.
+    pub direct_workers_per_personal: u32,
     /// Context percentage at which copie triggers compaction.
     pub compact_percent: u32,
     /// Clarify rounds allowed per question.
@@ -94,6 +102,8 @@ impl Default for AgentsConfig {
             personal: true,
             background_wake: true,
             project_workers: DEFAULT_PROJECT_WORKERS as u32,
+            task_leads_per_personal: 0,
+            direct_workers_per_personal: DEFAULT_DIRECT_WORKERS_PER_PERSONAL,
             compact_percent: 80,
             clarify_rounds: questions::CLARIFY_ROUND_MAX,
             clarify_timeout_min: 30,
@@ -186,6 +196,13 @@ fn config_at(path: &Path) -> AgentsConfig {
         },
         project_workers: number("project_workers", default.project_workers)
             .clamp(1, MAX_PROJECT_WORKERS as u32),
+        task_leads_per_personal: number("task_leads_per_personal", default.task_leads_per_personal)
+            .min(MAX_TASK_LEADS_PER_PERSONAL),
+        direct_workers_per_personal: number(
+            "direct_workers_per_personal",
+            default.direct_workers_per_personal,
+        )
+        .clamp(1, MAX_DIRECT_WORKERS_PER_PERSONAL),
         compact_percent: number("compact_percent", default.compact_percent).clamp(50, 95),
         clarify_rounds: number("clarify_rounds", default.clarify_rounds)
             .clamp(1, questions::CLARIFY_ROUND_MAX),
@@ -711,17 +728,20 @@ impl SubagentStore {
         records.into_values().collect()
     }
 
-    /// Enforce the role-aware concurrency limits. A Project Lead may run
+    /// Enforce the role-aware concurrency limits. A Task Lead may run
     /// `worker_limit` active workers (default 3, hard cap 4); the Personal
-    /// Agent may run up to 8 active project leads and 4 active direct workers;
-    /// a root session may run up to 8 active children. Only `running` and
-    /// `starting` children take a slot.
+    /// Assistant may run up to `task_leads_limit` active Task Leads (0 means
+    /// no limit) and `direct_workers_limit` active direct workers; a root
+    /// session may run up to 8 active children. Only `running` and `starting`
+    /// children take a slot.
     pub(super) fn ensure_spawn_allowed(
         &self,
         parent_session_id: &str,
         parent_role: &str,
         child_role: &str,
         worker_limit: u32,
+        task_leads_limit: u32,
+        direct_workers_limit: u32,
     ) -> Result<(), String> {
         let spawns_worker = child_role != "project";
         if spawns_worker {
@@ -763,23 +783,25 @@ impl SubagentStore {
                 .filter(|record| record.role.as_deref() != Some("project"))
                 .count();
             if child_role == "project" {
-                if active_projects >= MAX_PROJECTS_PER_PERSONAL {
+                let limit = task_leads_limit.min(MAX_TASK_LEADS_PER_PERSONAL) as usize;
+                if limit > 0 && active_projects >= limit {
                     return Err(format!(
-                        "E_LIMIT: project limit reached: this session already has {active_projects} active projects (max {MAX_PROJECTS_PER_PERSONAL})"
+                        "E_LIMIT: task lead limit reached: this session already has {active_projects} active task leads (max {limit})"
                     ));
                 }
                 return Ok(());
             }
-            if active_direct >= MAX_DIRECT_WORKERS {
+            let limit = direct_workers_limit.clamp(1, MAX_DIRECT_WORKERS_PER_PERSONAL) as usize;
+            if active_direct >= limit {
                 return Err(format!(
-                    "E_LIMIT: direct worker limit reached: this session already has {active_direct} active workers (max {MAX_DIRECT_WORKERS})"
+                    "E_LIMIT: direct worker limit reached: this session already has {active_direct} active workers (max {limit})"
                 ));
             }
             return Ok(());
         }
-        if active_children >= MAX_PROJECTS_PER_PERSONAL {
+        if active_children >= MAX_ROOT_CHILDREN {
             return Err(format!(
-                "E_LIMIT: project limit reached: this session already has {active_children} active projects (max {MAX_PROJECTS_PER_PERSONAL})"
+                "E_LIMIT: child limit reached: this session already has {active_children} active children (max {MAX_ROOT_CHILDREN})"
             ));
         }
         Ok(())
@@ -1788,6 +1810,8 @@ pub(super) fn handle_rpc(
                 "personal": config.personal,
                 "background_wake": config.background_wake,
                 "project_workers": config.project_workers,
+                "task_leads_per_personal": config.task_leads_per_personal,
+                "direct_workers_per_personal": config.direct_workers_per_personal,
                 "compact_percent": config.compact_percent,
                 "clarify_rounds": config.clarify_rounds,
                 "clarify_timeout_min": config.clarify_timeout_min,
@@ -1928,8 +1952,12 @@ fn ensure_root_parent(
 
 /// The active-worker limit for a parent: the project's override when set,
 /// otherwise `[agents] project_workers` (default 3), clamped to 1..=4.
-fn worker_limit_for(ctx: &BridgeContext, caller: &Caller) -> u32 {
-    let configured = config().project_workers;
+fn worker_limit_for_with_config(
+    ctx: &BridgeContext,
+    caller: &Caller,
+    config: &AgentsConfig,
+) -> u32 {
+    let configured = config.project_workers;
     caller
         .project_id
         .as_deref()
@@ -2258,11 +2286,14 @@ fn spawn_child_inner(
         return Err(reason);
     }
     let _spawn_guard = ctx.subagents.lock_spawn();
+    let agents_config = config();
     ctx.subagents.ensure_spawn_allowed(
         parent_id,
         &parent_caller.role,
         spec.role,
-        worker_limit_for(ctx, &parent_caller),
+        worker_limit_for_with_config(ctx, &parent_caller, &agents_config),
+        agents_config.task_leads_per_personal,
+        agents_config.direct_workers_per_personal,
     )?;
     // A cross-project worker must be handed a narrowed child grant up front;
     // the parent grant has to still be active.
@@ -3694,7 +3725,7 @@ fn budget_section_with(
     }
     let mut line = match caller.role.as_str() {
         "personal" => format!(
-            "今日 token：总计 {}（计费当量 {}，缓存命中 {}%；Personal {} / 项目总管 {} / Worker {}）",
+            "今日 token：总计 {}（计费当量 {}，缓存命中 {}%；Personal {} / 任务负责人 {} / Worker {}）",
             day.total_tokens,
             day.billable_tokens,
             day.cache_hit_percent(),
@@ -5053,7 +5084,7 @@ mod tests {
         let budget = personal["sections"]["copie_budget"].as_str().unwrap();
         assert!(budget.contains("总计 1050"), "{budget}");
         assert!(budget.contains("Personal 600"), "{budget}");
-        assert!(budget.contains("项目总管 450"), "{budget}");
+        assert!(budget.contains("任务负责人 450"), "{budget}");
 
         // Budget state is pure: soft at 80%, hard at 100%.
         assert_eq!(usage::budget_state(799, 1000).level, usage::BudgetLevel::Ok);
@@ -5078,6 +5109,8 @@ mod tests {
         assert!(config.personal, "the Personal Assistant is on by default");
         assert!(config.background_wake);
         assert_eq!(config.project_workers, 3);
+        assert_eq!(config.task_leads_per_personal, 0);
+        assert_eq!(config.direct_workers_per_personal, 4);
         assert_eq!(config.compact_percent, 80);
         assert_eq!(config.clarify_rounds, 3);
         assert_eq!(config.clarify_timeout_min, 30);
@@ -5291,23 +5324,23 @@ mod tests {
     fn enforces_role_limits_and_counts_only_running_children() {
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
-        // A Project Lead runs at most 3 active workers by default.
+        // A Task Lead runs at most 3 active workers by default.
         for index in 0..3 {
             store.put(record(&format!("w{index}"), "lead-a", "running"));
         }
-        let error = store.ensure_spawn_allowed("lead-a", "project", "worker", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("lead-a", "project", "worker", 3, 0, 4).unwrap_err();
         assert!(error.contains("max 3"), "{error}");
         assert!(error.starts_with("E_LIMIT:"), "{error}");
         // Idle and blocked workers do not take a slot.
         store.put(record("idle-w", "lead-b", "idle"));
         store.put(record("blocked-w", "lead-b", "blocked"));
-        assert!(store.ensure_spawn_allowed("lead-b", "project", "worker", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("lead-b", "project", "worker", 3, 0, 4).is_ok());
         // A configured limit of 4 allows one more; the hard cap stays 4.
-        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 4).is_ok());
+        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 4, 0, 4).is_ok());
         store.put(record("w3", "lead-a", "running"));
-        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 99).is_err());
+        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 99, 0, 4).is_err());
 
-        // Personal may run up to 8 active project leads.
+        // Personal runs unchecked Task Leads by default (0 = no limit).
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
         for index in 0..8 {
@@ -5316,14 +5349,15 @@ mod tests {
                 ..record(&format!("lead{index}"), "personal", "running")
             });
         }
-        let error = store.ensure_spawn_allowed("personal", "personal", "project", 3).unwrap_err();
-        assert!(error.contains("max 8"), "{error}");
-        // Idle project leads do not count.
+        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3, 0, 4).is_ok());
+        // A configured ceiling is enforced for active Task Leads only.
+        let error = store.ensure_spawn_allowed("personal", "personal", "project", 3, 8, 4).unwrap_err();
+        assert!(error.contains("task lead limit") && error.contains("max 8"), "{error}");
         store.put(SubagentRecord {
             role: Some("project".into()),
             ..record("idle-lead", "personal", "idle")
         });
-        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3).is_err());
+        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3, 8, 4).is_err());
         store.put(SubagentRecord {
             role: Some("project".into()),
             ..record("done-lead", "personal", "done")
@@ -5335,28 +5369,31 @@ mod tests {
         for index in 0..12 {
             store.put(record(&format!("g{index}"), &format!("lead-{index}"), "running"));
         }
-        let error = store.ensure_spawn_allowed("fresh-lead", "project", "worker", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("fresh-lead", "project", "worker", 3, 0, 4).unwrap_err();
         assert!(error.contains("global worker limit") && error.contains("max 12"), "{error}");
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
         for index in 0..4 {
             store.put(record(&format!("done{index}"), "parent-a", "done"));
         }
-        assert!(store.ensure_spawn_allowed("parent-a", "root", "worker", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("parent-a", "root", "worker", 3, 0, 4).is_ok());
 
         // Personal may run 4 direct workers at once; projects have their own
-        // slots, so 4 direct workers do not block creating another project.
+        // slots, so 4 direct workers do not block creating another task lead.
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
         for index in 0..4 {
             store.put(record(&format!("dw{index}"), "personal", "running"));
         }
-        let error = store.ensure_spawn_allowed("personal", "personal", "worker", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("personal", "personal", "worker", 3, 0, 4).unwrap_err();
         assert!(error.contains("direct worker limit") && error.contains("max 4"), "{error}");
-        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3, 0, 4).is_ok());
+        // The direct worker limit is configurable (here 2 blocks the third).
+        let error = store.ensure_spawn_allowed("personal", "personal", "worker", 3, 0, 2).unwrap_err();
+        assert!(error.contains("direct worker limit") && error.contains("max 2"), "{error}");
         // A fifth direct worker waits until one finishes.
         store.put(record("dw0", "personal", "done"));
-        assert!(store.ensure_spawn_allowed("personal", "personal", "worker", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("personal", "personal", "worker", 3, 0, 4).is_ok());
     }
 
     #[test]

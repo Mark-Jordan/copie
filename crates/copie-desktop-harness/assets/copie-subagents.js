@@ -1281,7 +1281,7 @@ export default function copieSubagents(pi) {
     },
     {
       name: "project_dispatch",
-      label: "Dispatch To Project Lead",
+      label: "Dispatch To Task Lead",
       description:
         "Dispatch a completed IntentBrief task to a project lead. Required intent fields: goal, scope_in, scope_out, acceptance_criteria and refs; fill user scenario/expected outcome/assumptions/risks when they matter, and declare involved_projects/allowed_roots/ops for cross-project work.",
       promptSnippet: "Dispatch a structured IntentBrief task to a project lead",
@@ -1405,7 +1405,7 @@ export default function copieSubagents(pi) {
     },
     {
       name: "project_answer",
-      label: "Answer Project Lead",
+      label: "Answer Task Lead",
       description:
         "Answer a project lead's question or blocked report with your own judgement (basis required). Use ask_user instead for product/irreversible/合规 decisions.",
       promptSnippet: "Answer a project lead question with a recorded basis",
@@ -1428,7 +1428,7 @@ export default function copieSubagents(pi) {
     },
     {
       name: "project_clarify",
-      label: "Clarify With Project Lead",
+      label: "Clarify With Task Lead",
       description:
         "Ask a project lead up to 4 focused clarifying questions (max 3 rounds per question, <=400 chars, each with q/why/impact).",
       promptSnippet: "Ask the project lead focused clarifying questions",
