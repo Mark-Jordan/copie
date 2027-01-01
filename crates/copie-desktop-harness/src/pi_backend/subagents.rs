@@ -1727,7 +1727,7 @@ pub(super) fn handle_rpc(
         // Memory tools: the caller identity comes from the Bridge's session
         // records, never from the tool parameters.
         "memory_search" | "memory_save" | "memory_update" | "memory_forget"
-        | "memory_read" => memory_rpc(ctx, caller_session_id, method, params),
+        | "memory_read" | "memory_doctor" => memory_rpc(ctx, caller_session_id, method, params),
         "memory_candidates" | "memory_promote" | "memory_reject" | "memory_feedback"
         | "memory_demote" => memory_promotion_rpc(ctx, caller_session_id, method, params),
         "memory_topics" => {
@@ -2738,6 +2738,7 @@ fn memory_rpc(
         "memory_update" => memory::update_at(store, &caller, &params),
         "memory_forget" => memory::forget_at(store, &caller, &params),
         "memory_read" => memory::read_at(store, &caller, &params),
+        "memory_doctor" => memory::doctor_at(store, &caller, &params),
         other => Err(format!("E_LIMIT: unknown memory method {other}")),
     };
     if result.is_ok() && (method == "memory_search" || method == "memory_read") {
@@ -6103,6 +6104,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(promoted["file"], "topics/lessons.md");
+
+        // Read-only doctor is exposed to Personal/Project and reports healthy memory.
+        let doctor = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_doctor",
+            &json!({"scope": "all"}),
+        )
+        .unwrap();
+        assert_eq!(doctor["ok"], true);
+        let worker_doctor = handle_rpc(&ctx, "w1", "memory_doctor", &json!({})).unwrap_err();
+        assert!(worker_doctor.starts_with("E_SCOPE_DENIED"), "{worker_doctor}");
 
         // Per-turn search budget resets on prompt_dynamic.
         handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();

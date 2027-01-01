@@ -71,6 +71,7 @@ const ROLE_TOOL_MATRIX = {
       "memory_search",
       "memory_read",
       "memory_topics",
+      "memory_doctor",
       "memory_candidates",
       "memory_promote",
       "memory_reject",
@@ -97,6 +98,7 @@ const ROLE_TOOL_MATRIX = {
       "memory_search",
       "memory_read",
       "memory_topics",
+      "memory_doctor",
       "memory_feedback",
     ],
   },
@@ -131,6 +133,7 @@ const NEW_TOOL_NAMES = [
   "memory_search",
   "memory_read",
   "memory_topics",
+  "memory_doctor",
   "memory_candidates",
   "memory_promote",
   "memory_reject",
@@ -1030,12 +1033,13 @@ export default function copieSubagents(pi) {
       name: "memory_save",
       label: "Save Memory",
       description:
-        "Save one durable fact (<=400 chars, no secrets) into long-term memory. Same key upserts. Personal: topic=user (or preference + confirmed_by=user) routes to global USER.md, topic=rules (or rule + confirmed_by=user) to RULES.md, topic=memory/core or pinned to MEMORY.md; project leads write their own project scope (promote_hint proposes a global candidate).",
+        "Save one durable fact (<=400 chars, no secrets) into long-term memory. Same key + same text updates metadata; same key + changed text supersedes the old entry (history kept). Personal: topic=user (or preference + confirmed_by=user) routes to global USER.md, topic=rules (or rule + confirmed_by=user) to RULES.md, topic=memory/core or pinned to MEMORY.md; project leads write their own project scope (promote_hint proposes a global candidate).",
       promptSnippet: "Save a durable preference/decision/lesson to long-term memory",
       promptGuidelines: [
         "Use memory_save only for facts that will matter next time and are not in the current context: user preferences, decisions, rules, lessons; never secrets or transient state.",
         "Explicit user requests to remember something should be saved immediately with a stable key; implicit durable facts can be saved once confirmed or repeated.",
         "Personal global preferences go to topic=user, global rules to topic=rules, project decisions/lessons to the project scope (or topics). Project leads never write global scope; use promote_hint for cross-project lessons.",
+        "For time-bound facts set expires_at_ms; for decisions/lessons include short evidence (file/session ref) so the entry stays traceable.",
       ],
       parameters: {
         type: "object",
@@ -1043,7 +1047,7 @@ export default function copieSubagents(pi) {
           text: { type: "string", description: "Conclusion-style fact, <=400 chars." },
           scope: { type: "string", description: "global | project:<id> | session:<id>" },
           topic: { type: "string", description: "Topic slug, or user/rules/memory/core to route to USER.md/RULES.md/MEMORY.md." },
-          key: { type: "string", description: "Stable upsert key; saving the same key updates the existing entry in place." },
+          key: { type: "string", description: "Stable upsert key; same key + same text updates metadata, changed text supersedes the old entry." },
           title: { type: "string" },
           tags: idList,
           importance: { type: "number", minimum: 1, maximum: 3 },
@@ -1055,6 +1059,7 @@ export default function copieSubagents(pi) {
           confirmed_by: { type: "string" },
           evidence: { type: "string" },
           visibility: { type: "string", enum: ["private", "shared"] },
+          expires_at_ms: { type: "number", description: "Optional expiry (ms since epoch) for time-bound facts." },
         },
         required: ["text"],
         additionalProperties: false,
@@ -1114,6 +1119,7 @@ export default function copieSubagents(pi) {
           kind: { type: "string" },
           limit: { type: "number", minimum: 1, maximum: 20 },
           grant_id: { type: "string" },
+          as_of_ms: { type: "number", description: "Optional point-in-time query (ms since epoch), including superseded history." },
         },
         required: ["query"],
         additionalProperties: false,
@@ -1167,6 +1173,28 @@ export default function copieSubagents(pi) {
         additionalProperties: false,
       },
       method: "memory_topics",
+    },
+    {
+      name: "memory_doctor",
+      label: "Memory Doctor",
+      description:
+        "Read-only memory diagnostics: malformed metadata, duplicate ids, broken supersede links, expired-unmarked entries, suspicious secrets, stale index.",
+      promptSnippet: "Check long-term memory health without modifying it",
+      parameters: {
+        type: "object",
+        properties: { scope: { type: "string" } },
+        additionalProperties: false,
+      },
+      method: "memory_doctor",
+      render: (result) => {
+        const issues = Array.isArray(result?.issues) ? result.issues : [];
+        if (issues.length === 0) return "Memory is healthy.";
+        return headTail(
+          issues.map((issue) => `- [${issue.kind}] ${issue.scope || ""} ${issue.file || issue.id || ""} ${issue.line || ""}`.trim()).join("\n"),
+          1200,
+          400,
+        );
+      },
     },
     {
       name: "memory_candidates",

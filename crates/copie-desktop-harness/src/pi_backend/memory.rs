@@ -298,6 +298,8 @@ pub struct SearchRequest {
     pub kind: Option<String>,
     pub limit: Option<usize>,
     pub grant: Option<MemoryGrant>,
+    /// Optional point-in-time query (ms since epoch) including superseded history.
+    pub as_of_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -447,6 +449,15 @@ struct EntryMeta {
     confirmed_by: Option<String>,
     #[serde(default)]
     source_projects: Vec<String>,
+    /// Supersede chain: replacing an entry keeps the old section as history.
+    #[serde(default)]
+    supersedes: Option<String>,
+    #[serde(default)]
+    superseded_by: Option<String>,
+    #[serde(default)]
+    valid_from_ms: Option<i64>,
+    #[serde(default)]
+    valid_to_ms: Option<i64>,
 }
 
 fn default_importance() -> u8 {
@@ -488,6 +499,21 @@ struct IndexEntry {
     confidence: Option<f64>,
     #[serde(default)]
     expires_at_ms: Option<i64>,
+    #[serde(default)]
+    created_at_ms: i64,
+    #[serde(default)]
+    neg_streak: u32,
+    #[serde(default)]
+    supersedes: Option<String>,
+    #[serde(default)]
+    superseded_by: Option<String>,
+    #[serde(default)]
+    valid_from_ms: Option<i64>,
+    #[serde(default)]
+    valid_to_ms: Option<i64>,
+    /// Derived, rebuildable retrieval terms (no LLM/embedding required).
+    #[serde(default)]
+    keywords: Vec<String>,
 }
 
 impl IndexEntry {
@@ -498,6 +524,39 @@ impl IndexEntry {
         }
         if let Some(expires) = self.expires_at_ms {
             if expires > 0 && expires < now_ms {
+                return false;
+            }
+        }
+        if self.valid_from_ms.is_some_and(|from| from > now_ms) {
+            return false;
+        }
+        if self.valid_to_ms.is_some_and(|to| to > 0 && to < now_ms) {
+            return false;
+        }
+        true
+    }
+
+    /// Point-in-time validity used by `memory_search(as_of_ms)`.
+    fn active_at(&self, at_ms: i64) -> bool {
+        let status = self.status.as_str();
+        if status == "deprecated" || status == "removed" {
+            return false;
+        }
+        if self.created_at_ms > 0 && self.created_at_ms > at_ms {
+            return false;
+        }
+        if let Some(from) = self.valid_from_ms {
+            if from > at_ms {
+                return false;
+            }
+        }
+        if let Some(to) = self.valid_to_ms {
+            if to > 0 && at_ms >= to {
+                return false;
+            }
+        }
+        if let Some(expires) = self.expires_at_ms {
+            if expires > 0 && expires < at_ms {
                 return false;
             }
         }
@@ -706,6 +765,14 @@ impl MemoryStore {
                 "secrets/credentials are not written to memory",
             ));
         }
+        if contains_unsafe_control(&text)
+            || request.title.as_deref().is_some_and(contains_unsafe_control)
+        {
+            return Err(MemoryError::new(
+                MemoryError::INVALID,
+                "memory text must not contain control or bidirectional formatting characters",
+            ));
+        }
         let scope = self.write_scope(caller, request.scope.as_deref())?;
         let scope_key = scope.key();
         let scope_dir = self.scope_dir(&scope, caller)?;
@@ -766,13 +833,45 @@ impl MemoryStore {
                 _ => None,
             },
         };
-        // Same-key upsert: update the existing active entry in place so repeated
-        // "remember this" requests do not grow duplicates.
+        // Same-key upsert: identical content updates metadata in place; changed
+        // content creates a new entry and marks the old one `superseded` with a
+        // validity window so history is never silently overwritten.
+        // A key that moved to another topic/file also supersedes the old file.
+        let mut supersedes_override: Option<String> = None;
+        if let Ok(scope_index) = self.load_index(&scope_dir, &scope_meta) {
+            if let Some(entry) = scope_index.entries.iter().find(|entry| {
+                entry.normalized_key.as_deref() == Some(normalized_key.as_str())
+                    && entry.active(now)
+                    && entry.file != relative_file
+            }) {
+                let old_path = scope_dir.join(&entry.file);
+                if let Ok(old_text) = fs::read_to_string(&old_path) {
+                    let mut old_sections = parse_sections(&old_text);
+                    if let Some(old_section) = old_sections.iter_mut().find(|section| {
+                        section
+                            .meta
+                            .as_ref()
+                            .is_some_and(|meta| meta.id == entry.id)
+                    }) {
+                        let replacement_id = new_entry_id(&scope_key, &text, now);
+                        if let Some(meta) = old_section.meta.as_mut() {
+                            meta.status = "superseded".to_string();
+                            meta.superseded_by = Some(replacement_id);
+                            meta.valid_to_ms = Some(now);
+                            meta.updated_at_ms = now;
+                        }
+                        write_sections(&old_path, &old_sections)?;
+                        supersedes_override = Some(entry.id.clone());
+                    }
+                }
+            }
+        }
         let existing_sections = if file_path.exists() {
             parse_sections(&fs::read_to_string(&file_path).unwrap_or_default())
         } else {
             Vec::new()
         };
+        let body = sanitize_body(&text);
         if let Some(index) = existing_sections.iter().position(|section| {
             section.meta.as_ref().is_some_and(|meta| {
                 meta.normalized_key.as_deref() == Some(normalized_key.as_str())
@@ -784,39 +883,110 @@ impl MemoryStore {
         }) {
             let mut sections = existing_sections;
             let section = &mut sections[index];
-            let meta = section.meta.as_mut().expect("matched on meta");
-            let id = meta.id.clone();
-            section.heading = heading.clone();
-            section.body = sanitize_body(&text);
-            meta.kind = kind.clone();
-            meta.tags = tags.clone();
-            meta.importance = request
-                .importance
-                .unwrap_or(meta.importance)
-                .clamp(1, 3);
-            meta.pinned = meta.pinned || pinned;
-            meta.source_session = request
-                .source
-                .clone()
-                .or_else(|| Some(caller.session_id.clone()));
-            if request.source_project.is_some() {
-                meta.source_project = request.source_project.clone();
+            let old_meta = section.meta.clone().expect("matched on meta");
+            let id = old_meta.id.clone();
+            let content_same = section.body.trim() == body.trim() && section.heading == heading;
+            if content_same {
+                let meta = section.meta.as_mut().expect("matched on meta");
+                meta.kind = kind.clone();
+                meta.tags = tags.clone();
+                meta.importance = request
+                    .importance
+                    .unwrap_or(meta.importance)
+                    .clamp(1, 3);
+                meta.pinned = meta.pinned || pinned;
+                meta.source_session = request
+                    .source
+                    .clone()
+                    .or_else(|| Some(caller.session_id.clone()));
+                if request.source_project.is_some() {
+                    meta.source_project = request.source_project.clone();
+                }
+                meta.status = "active".to_string();
+                meta.updated_at_ms = now;
+                if request.expires_at_ms.is_some() {
+                    meta.expires_at_ms = request.expires_at_ms;
+                }
+                if request.evidence.is_some() {
+                    meta.evidence = request.evidence.clone();
+                }
+                if request.confirmed_by.is_some() {
+                    meta.confirmed_by = request.confirmed_by.clone();
+                }
+                if request.visibility.is_some() {
+                    meta.visibility = request.visibility.clone();
+                }
+                write_sections(&file_path, &sections)?;
+            } else {
+                let new_id = new_entry_id(&scope_key, &text, now);
+                {
+                    let meta = section.meta.as_mut().expect("matched on meta");
+                    meta.status = "superseded".to_string();
+                    meta.superseded_by = Some(new_id.clone());
+                    meta.valid_to_ms = Some(now);
+                    meta.updated_at_ms = now;
+                }
+                write_sections(&file_path, &sections)?;
+                let meta = EntryMeta {
+                    id: new_id.clone(),
+                    normalized_key: Some(normalized_key),
+                    kind: kind.clone(),
+                    tags: tags.clone(),
+                    importance: request.importance.unwrap_or(2).clamp(1, 3),
+                    pinned,
+                    source_session: request
+                        .source
+                        .clone()
+                        .or_else(|| Some(caller.session_id.clone())),
+                    source_project: request.source_project.clone(),
+                    status: "active".to_string(),
+                    confidence: old_meta.confidence,
+                    expires_at_ms: request.expires_at_ms,
+                    created_at_ms: now,
+                    updated_at_ms: now,
+                    promoted_to_global: None,
+                    neg_streak: 0,
+                    visibility: request.visibility.clone().or(old_meta.visibility),
+                    evidence: request.evidence.clone(),
+                    confirmed_by: request.confirmed_by.clone(),
+                    source_projects: old_meta.source_projects.clone(),
+                    supersedes: Some(id),
+                    superseded_by: None,
+                    valid_from_ms: Some(now),
+                    valid_to_ms: None,
+                };
+                append_section(&file_path, &heading, &meta, &body)?;
+                // Return the new entry id and metadata; candidate hook below.
+                self.rebuild_index(&scope_dir, &scope_meta)?;
+                let candidate_id = if request.promote_hint
+                    && matches!(scope, MemoryScope::Project(_))
+                    && matches!(kind.as_str(), "lesson" | "pattern" | "rule")
+                {
+                    let project_id = match &scope {
+                        MemoryScope::Project(id) => id.clone(),
+                        _ => String::new(),
+                    };
+                    Some(self.create_candidate(
+                        &project_id,
+                        &new_id,
+                        &caller.session_id,
+                        &kind,
+                        &heading,
+                        &text,
+                        &tags,
+                        "memory_save_hint",
+                    )?)
+                } else {
+                    None
+                };
+                return Ok(SavedEntry {
+                    id: new_id,
+                    scope: scope_key,
+                    file: relative_file,
+                    heading,
+                    candidate_id,
+                });
             }
-            meta.status = "active".to_string();
-            meta.updated_at_ms = now;
-            if request.expires_at_ms.is_some() {
-                meta.expires_at_ms = request.expires_at_ms;
-            }
-            if request.evidence.is_some() {
-                meta.evidence = request.evidence.clone();
-            }
-            if request.confirmed_by.is_some() {
-                meta.confirmed_by = request.confirmed_by.clone();
-            }
-            if request.visibility.is_some() {
-                meta.visibility = request.visibility.clone();
-            }
-            write_sections(&file_path, &sections)?;
             self.rebuild_index(&scope_dir, &scope_meta)?;
             let candidate_id = if request.promote_hint
                 && matches!(scope, MemoryScope::Project(_))
@@ -871,6 +1041,10 @@ impl MemoryStore {
             evidence: request.evidence.clone(),
             confirmed_by: request.confirmed_by.clone(),
             source_projects: Vec::new(),
+            supersedes: supersedes_override,
+            superseded_by: None,
+            valid_from_ms: Some(now),
+            valid_to_ms: None,
         };
         let body = sanitize_body(&text);
         append_section(&file_path, &heading, &meta, &body)?;
@@ -927,6 +1101,14 @@ impl MemoryStore {
                 return Err(MemoryError::new(
                     MemoryError::SECRET_REFUSED,
                     "secrets/credentials are not written to memory",
+                ));
+            }
+            if contains_unsafe_control(text)
+                || request.title.as_deref().is_some_and(contains_unsafe_control)
+            {
+                return Err(MemoryError::new(
+                    MemoryError::INVALID,
+                    "memory text must not contain control or bidirectional formatting characters",
                 ));
             }
         }
@@ -1008,6 +1190,8 @@ impl MemoryStore {
             .clamp(1, MEMORY_SEARCH_MAX_LIMIT);
         let requested = request.scope.as_deref().map(str::trim).filter(|v| !v.is_empty());
         let now = now_ms();
+        let as_of = request.as_of_ms;
+        let reference_time = as_of.unwrap_or(now);
         let query = request.query.trim().to_lowercase();
         let terms = query_terms(&query);
 
@@ -1030,7 +1214,12 @@ impl MemoryStore {
             };
             let index = self.load_index(&dir, &meta)?;
             for entry in index.entries {
-                if !entry.active(now) {
+                let is_active = if as_of.is_some() {
+                    entry.active_at(reference_time)
+                } else {
+                    entry.active(now)
+                };
+                if !is_active {
                     continue;
                 }
                 if let Some(kind) = &request.kind {
@@ -1043,7 +1232,7 @@ impl MemoryStore {
                         continue;
                     }
                 }
-                let Some(score) = score_entry(&entry, &query, &terms, now) else {
+                let Some(score) = score_entry(&entry, &query, &terms, reference_time) else {
                     continue;
                 };
                 hits.push(SearchHit {
@@ -1359,6 +1548,181 @@ impl MemoryStore {
         Ok(topics)
     }
 
+    /// Read-only diagnostics (borrowed from ECC/tigerless doctor): finds
+    /// malformed metadata, duplicate ids, broken supersede links, expired but
+    /// unmarked entries, suspicious secrets and stale indexes. Never mutates.
+    pub fn doctor(&self, caller: &MemoryCaller, scope: Option<&str>) -> Result<Value, MemoryError> {
+        if caller.role == AgentRole::Worker {
+            return Err(worker_denied());
+        }
+        let scopes = self.search_scopes(caller, scope)?;
+        let mut issues: Vec<Value> = Vec::new();
+        let mut scopes_scanned = 0usize;
+        let mut entries_scanned = 0usize;
+        let now = now_ms();
+        for scope in scopes {
+            let dir = self.scope_dir(&scope, caller)?;
+            let meta = ScopeMeta {
+                scope: scope.key(),
+                project_id: match &scope {
+                    MemoryScope::Project(id) => Some(id.clone()),
+                    _ => None,
+                },
+            };
+            scopes_scanned += 1;
+            let files = collect_index_files(&dir, &meta.scope);
+            if files.is_empty() {
+                continue;
+            }
+            let index_path = dir.join("index.json");
+            let cached: Option<ScopeIndex> = fs::read_to_string(&index_path)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok());
+            match cached {
+                None => issues.push(json!({
+                    "scope": scope.key(),
+                    "kind": "index_missing",
+                    "file": "index.json",
+                })),
+                Some(index) if !self.index_fresh(&dir, &index, &meta) => issues.push(json!({
+                    "scope": scope.key(),
+                    "kind": "index_stale",
+                    "file": "index.json",
+                })),
+                _ => {}
+            }
+            let mut ids: Vec<String> = Vec::new();
+            let mut sections_for_links: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+            for file in files {
+                let relative = file
+                    .strip_prefix(&dir)
+                    .unwrap_or(&file)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let Ok(text) = fs::read_to_string(&file) else {
+                    continue;
+                };
+                for (line_index, line) in text.lines().enumerate() {
+                    let trimmed = line.trim_start();
+                    if trimmed.starts_with("<!-- copie-meta")
+                        && parse_meta_line(line).is_none()
+                    {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "invalid_meta",
+                            "file": relative,
+                            "line": line_index + 1,
+                        }));
+                    }
+                    if looks_like_secret(line) {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "secret_like",
+                            "file": relative,
+                            "line": line_index + 1,
+                        }));
+                    }
+                    if contains_unsafe_control(line) {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "unsafe_control",
+                            "file": relative,
+                            "line": line_index + 1,
+                        }));
+                    }
+                }
+                for section in parse_sections(&text) {
+                    entries_scanned += 1;
+                    let Some(parsed) = section.meta else {
+                        continue;
+                    };
+                    if parsed.id.is_empty() {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "missing_id",
+                            "file": relative,
+                            "heading": section.heading,
+                        }));
+                        continue;
+                    }
+                    if ids.iter().any(|id| id == &parsed.id) {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "duplicate_id",
+                            "file": relative,
+                            "id": parsed.id,
+                        }));
+                    } else {
+                        ids.push(parsed.id.clone());
+                    }
+                    if parsed.expires_at_ms.is_some_and(|expires| expires > 0 && expires < now)
+                        && !matches!(
+                            parsed.status.as_str(),
+                            "deprecated" | "superseded" | "removed"
+                        )
+                    {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "expired_unmarked",
+                            "file": relative,
+                            "id": parsed.id,
+                        }));
+                    }
+                    sections_for_links.push((
+                        parsed.id,
+                        parsed.supersedes,
+                        parsed.superseded_by,
+                    ));
+                }
+            }
+            for (id, supersedes, superseded_by) in sections_for_links {
+                if let Some(target) = supersedes {
+                    if !ids.iter().any(|existing| existing == &target) {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "broken_supersedes",
+                            "id": id,
+                            "target": target,
+                        }));
+                    }
+                }
+                if let Some(target) = superseded_by {
+                    if !ids.iter().any(|existing| existing == &target) {
+                        issues.push(json!({
+                            "scope": scope.key(),
+                            "kind": "broken_superseded_by",
+                            "id": id,
+                            "target": target,
+                        }));
+                    }
+                }
+            }
+        }
+        let candidates = self.load_candidates().unwrap_or(CandidateStore {
+            version: 1,
+            candidates: Vec::new(),
+        });
+        let pending_candidates = candidates
+            .candidates
+            .iter()
+            .filter(|candidate| {
+                !matches!(candidate.status.as_str(), "approved" | "rejected" | "conflict")
+            })
+            .count();
+        if issues.len() > 200 {
+            issues.truncate(200);
+        }
+        Ok(json!({
+            "ok": issues.is_empty(),
+            "issues": issues,
+            "summary": {
+                "scopes_scanned": scopes_scanned,
+                "entries_scanned": entries_scanned,
+                "pending_candidates": pending_candidates,
+            },
+        }))
+    }
+
     fn search_scopes(
         &self,
         caller: &MemoryCaller,
@@ -1667,6 +2031,12 @@ impl MemoryStore {
                     if meta.expires_at_ms.is_some_and(|expires| expires > 0 && expires < now) {
                         continue;
                     }
+                    if meta.valid_from_ms.is_some_and(|from| from > now) {
+                        continue;
+                    }
+                    if meta.valid_to_ms.is_some_and(|to| to > 0 && to < now) {
+                        continue;
+                    }
                 }
                 if !rendered.is_empty() {
                     rendered.push_str("\n\n");
@@ -1829,6 +2199,10 @@ impl MemoryStore {
                 evidence: None,
                 confirmed_by: None,
                 source_projects: Vec::new(),
+                supersedes: None,
+                superseded_by: None,
+                valid_from_ms: None,
+                valid_to_ms: None,
             })
             .unwrap_or_else(|_| "{}".into()),
             sanitize_body(text)
@@ -2226,6 +2600,10 @@ impl MemoryStore {
             evidence: Some(candidate.candidate_id.clone()),
             confirmed_by: Some("user".into()),
             source_projects: candidate.source_projects.clone(),
+            supersedes: None,
+            superseded_by: None,
+            valid_from_ms: Some(now),
+            valid_to_ms: None,
         };
         self.backup_file(&relative_file)?;
         append_section(&target_path, &title, &meta, &sanitize_body(&body))?;
@@ -2554,6 +2932,12 @@ impl MemoryStore {
                 };
                 let summary = first_summary_line(&section.body);
                 let (last_used_at_ms, use_count) = stats.get(&id).copied().unwrap_or((None, 0));
+                let keywords = extract_keywords(&format!(
+                    "{} {} {}",
+                    section.heading,
+                    section.body,
+                    parsed_meta.tags.join(" ")
+                ));
                 entries.push(IndexEntry {
                     id,
                     scope: scope.clone(),
@@ -2588,6 +2972,19 @@ impl MemoryStore {
                     },
                     confidence: parsed_meta.confidence,
                     expires_at_ms: parsed_meta.expires_at_ms,
+                    created_at_ms: if parsed_meta.created_at_ms > 0 {
+                        parsed_meta.created_at_ms
+                    } else if parsed_meta.updated_at_ms > 0 {
+                        parsed_meta.updated_at_ms
+                    } else {
+                        file_mtime_ms(&file)
+                    },
+                    neg_streak: parsed_meta.neg_streak,
+                    supersedes: parsed_meta.supersedes.clone(),
+                    superseded_by: parsed_meta.superseded_by.clone(),
+                    valid_from_ms: parsed_meta.valid_from_ms,
+                    valid_to_ms: parsed_meta.valid_to_ms,
+                    keywords,
                 });
             }
         }
@@ -2925,19 +3322,36 @@ fn sanitize_body(text: &str) -> String {
 
 pub(crate) fn looks_like_secret(text: &str) -> bool {
     let lower = text.to_lowercase();
-    const PATTERNS: [&str; 10] = [
+    const PATTERNS: [&str; 24] = [
         "sk-",
+        "sk_live_",
+        "rk_live_",
         "ghp_",
         "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
         "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "xoxr-",
         "akia",
+        "asia",
+        "aiza",
+        "hf_",
+        "npm_",
         "-----begin",
         "private key",
         "api_key",
         "api-key",
         "authorization: bearer",
+        "authorization:basic",
     ];
     if PATTERNS.iter().any(|pattern| lower.contains(pattern)) {
+        return true;
+    }
+    if has_jwt_like(text) || has_url_credentials(text) {
         return true;
     }
     lower.contains("password=")
@@ -2946,6 +3360,53 @@ pub(crate) fn looks_like_secret(text: &str) -> bool {
         || lower.contains("token=")
         || lower.contains("密码是")
         || lower.contains("密码：")
+}
+
+fn has_jwt_like(text: &str) -> bool {
+    for token in text.split(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ')' | ']' | '}')) {
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() >= 3
+            && parts[0].len() >= 8
+            && parts[1].len() >= 10
+            && parts[2].len() >= 10
+            && parts.iter().all(|part| {
+                !part.is_empty()
+                    && part
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+            })
+            && (parts[0].starts_with("eyJ") || parts[1].starts_with("eyJ"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_url_credentials(text: &str) -> bool {
+    for segment in text.split("://").skip(1) {
+        let authority = segment
+            .split(|ch: char| ch.is_whitespace() || matches!(ch, '/' | '?' | '#' | '"' | '\'' | ')' | ']' | '}'))
+            .next()
+            .unwrap_or("");
+        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+            if userinfo.contains(':') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn contains_unsafe_control(text: &str) -> bool {
+    text.chars().any(|ch| {
+        let code = ch as u32;
+        let allowed_ws = matches!(ch, '\n' | '\r' | '\t');
+        (code <= 0x1f && !allowed_ws)
+            || (0x7f..=0x9f).contains(&code)
+            || (0x202a..=0x202e).contains(&code)
+            || (0x2066..=0x2069).contains(&code)
+    })
 }
 
 /// Redact secret-looking lines before persisting compaction archives.
@@ -3241,22 +3702,35 @@ fn query_terms(query: &str) -> Vec<String> {
 fn score_entry(entry: &IndexEntry, query: &str, terms: &[String], now: i64) -> Option<f64> {
     let heading = entry.heading.to_lowercase();
     let summary = entry.summary.to_lowercase();
+    let tags: Vec<String> = entry.tags.iter().map(|tag| tag.to_lowercase()).collect();
     let mut score = 0.0f64;
     if query.is_empty() {
         score += 0.5;
     } else {
         let mut matched = false;
+        if !query.is_empty() && (heading.contains(query) || summary.contains(query)) {
+            score += 1.5;
+            matched = true;
+        }
         for term in terms {
+            let mut term_hit = false;
             if heading.contains(term) {
                 score += 2.0;
-                matched = true;
+                term_hit = true;
             }
             if summary.contains(term) {
                 score += 1.0;
-                matched = true;
+                term_hit = true;
             }
-            if entry.tags.iter().any(|tag| tag.to_lowercase().contains(term)) {
+            if tags.iter().any(|tag| tag == term || tag.contains(term)) {
                 score += 1.0;
+                term_hit = true;
+            }
+            if !term_hit && entry.keywords.iter().any(|keyword| keyword == term) {
+                score += 0.75;
+                term_hit = true;
+            }
+            if term_hit {
                 matched = true;
             }
         }
@@ -3268,12 +3742,76 @@ fn score_entry(entry: &IndexEntry, query: &str, terms: &[String], now: i64) -> O
     if entry.pinned {
         score += 1.0;
     }
+    if let Some(confidence) = entry.confidence {
+        score += (confidence.clamp(0.0, 1.0) - 0.5) * 2.0;
+    }
+    if entry.status == "probation" {
+        score -= 0.8;
+    }
+    score -= f64::from(entry.neg_streak.min(3)) * 0.25;
+    if entry.use_count > 0 {
+        score += ((1.0 + f64::from(entry.use_count)).ln() * 0.25).min(0.75);
+    }
     let age_days = ((now - entry.updated_at_ms).max(0) as f64) / 86_400_000.0;
     score += (1.0 - age_days / 30.0).max(0.0);
     if score <= 0.4 {
         return None;
     }
     Some(score)
+}
+
+/// Deterministic, rebuildable retrieval terms: ASCII words plus CJK bigrams.
+/// No LLM/embedding dependency; keeps full-body detail searchable beyond the
+/// 200-char summary line.
+fn extract_keywords(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut output = Vec::new();
+    let mut ascii_word = String::new();
+    let mut wide_run: Vec<char> = Vec::new();
+    let flush_ascii = |word: &mut String, output: &mut Vec<String>| {
+        if word.len() >= 2 && !output.iter().any(|existing| existing == word) {
+            output.push(word.clone());
+        }
+        word.clear();
+    };
+    let flush_wide = |run: &mut Vec<char>, output: &mut Vec<String>| {
+        if run.len() >= 2 {
+            for pair in run.windows(2) {
+                let term: String = pair.iter().collect();
+                if !output.iter().any(|existing| existing == &term) {
+                    output.push(term);
+                }
+            }
+        }
+        run.clear();
+    };
+    for ch in lower.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            flush_wide(&mut wide_run, &mut output);
+            if ch != '_' && ch != '-' {
+                ascii_word.push(ch);
+            } else {
+                flush_ascii(&mut ascii_word, &mut output);
+            }
+        } else if !ch.is_ascii() && !ch.is_whitespace() {
+            flush_ascii(&mut ascii_word, &mut output);
+            if ch.is_alphanumeric() {
+                wide_run.push(ch);
+            } else {
+                flush_wide(&mut wide_run, &mut output);
+            }
+        } else {
+            flush_ascii(&mut ascii_word, &mut output);
+            flush_wide(&mut wide_run, &mut output);
+        }
+        if output.len() >= 256 {
+            break;
+        }
+    }
+    flush_ascii(&mut ascii_word, &mut output);
+    flush_wide(&mut wide_run, &mut output);
+    output.truncate(256);
+    output
 }
 
 fn estimate_tokens_line(line: &str) -> usize {
@@ -3486,6 +4024,7 @@ pub(crate) fn search_at(store: &MemoryStore, caller: &Caller, args: &Value) -> R
             .and_then(Value::as_u64)
             .map(|value| value as usize),
         grant: grant_from_args(args).map_err(error_string)?,
+        as_of_ms: args.get("as_of_ms").and_then(Value::as_i64),
     };
     let hits = store.search(&caller, request).map_err(error_string)?;
     Ok(json!({"hits": hits}))
@@ -3811,6 +4350,12 @@ pub fn topics(caller: &Caller, args: &Value) -> Result<Value, String> {
 /// Promotion queue RPC (`memory_candidates`/`memory_promote`/`memory_reject`/
 /// `memory_feedback`/`memory_demote`). Dispatch by `action` (or `op`), with
 /// argument-shape fallbacks when the Bridge forwards the plain RPC params.
+pub(crate) fn doctor_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+    let caller = caller.to_memory_caller().map_err(error_string)?;
+    let scope = args.get("scope").and_then(Value::as_str);
+    store.doctor(&caller, scope).map_err(error_string)
+}
+
 pub(crate) fn topics_at(
     store: &MemoryStore,
     caller: &Caller,
@@ -5328,6 +5873,8 @@ mod tests {
                 },
             )
             .unwrap();
+        let cutoff = now_ms();
+        std::thread::sleep(std::time::Duration::from_millis(2));
         let second = store
             .save(
                 &personal,
@@ -5340,10 +5887,12 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(first.id, second.id);
+        assert_ne!(first.id, second.id);
         let user_file = fs::read_to_string(store.root().join("USER.md")).unwrap();
         assert!(user_file.contains("第二版"));
-        assert!(!user_file.contains("第一版"));
+        // Superseded history stays on disk, never silently overwritten.
+        assert!(user_file.contains("第一版"));
+        assert!(user_file.contains("superseded"));
         let hits = store
             .search(
                 &personal,
@@ -5357,6 +5906,50 @@ mod tests {
             hits.iter().filter(|hit| hit.heading == "简洁偏好").count(),
             1
         );
+        assert_eq!(hits[0].id, second.id);
+        let old_hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "第一版".into(),
+                    as_of_ms: Some(cutoff),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(old_hits.iter().any(|hit| hit.id == first.id));
+
+        // Moving the same key to another topic supersedes the old file too.
+        let moved = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "第三版：迁移到 topics".into(),
+                    key: Some("pref-concise".into()),
+                    topic: Some("style".into()),
+                    title: Some("简洁偏好".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(moved.file, "topics/style.md");
+        let moved_hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "简洁偏好".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            moved_hits
+                .iter()
+                .filter(|hit| hit.heading == "简洁偏好")
+                .count(),
+            1
+        );
+        assert_eq!(moved_hits[0].id, moved.id);
 
         // Project pinned entries go to the project's own MEMORY.md.
         let pinned = store
@@ -5378,7 +5971,9 @@ mod tests {
         let injected = store.injection(&personal).unwrap();
         assert!(injected.contains("回答先给结论"));
         assert!(injected.contains("删除文件前先确认"));
-        assert!(injected.contains("第二版：回答先结论后依据"));
+        assert!(!injected.contains("第一版：回答简洁"));
+        assert!(!injected.contains("第二版：回答先结论后依据"));
+        assert!(injected.contains("简洁偏好"));
         assert!(!injected.contains("copie-meta"));
         store
             .update(
@@ -5573,6 +6168,83 @@ mod tests {
             .find(|entry| entry["heading"] == "登录接口")
             .unwrap();
         assert_eq!(entry["use_count"], 1);
+    }
+
+    #[test]
+    fn keywords_doctor_and_hardened_secret_checks() {
+        let (_dir, store) = store();
+        let root = store.root().to_path_buf();
+        let personal = MemoryCaller::personal("personal-1");
+
+        // Full-body detail beyond the 200-char summary is still searchable via
+        // deterministic keywords (no LLM/embedding).
+        let long_body = format!("开头说明 {} uniqueterm42", "填充内容 ".repeat(70));
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: long_body,
+                    topic: Some("topics".into()),
+                    title: Some("长记录".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "uniqueterm42".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].heading, "长记录");
+
+        // JWT / URL credentials are rejected as secrets; control/bidi as invalid.
+        for bad in [
+            "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+            "postgres://user:pass@example.com/db",
+        ] {
+            let error = store
+                .save(
+                    &personal,
+                    SaveRequest {
+                        text: bad.into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(error.code, MemoryError::SECRET_REFUSED);
+        }
+        let error = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "normal\u{202e}reversed".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error.code, MemoryError::INVALID);
+
+        let healthy = store.doctor(&personal, Some("global")).unwrap();
+        assert_eq!(healthy["ok"], true);
+        // Corrupt metadata is reported, not silently repaired.
+        let corrupt = root.join("topics").join("corrupt.md");
+        fs::write(
+            &corrupt,
+            "## broken\n<!-- copie-meta: {not json} -->\nbody\n",
+        )
+        .unwrap();
+        let report = store.doctor(&personal, Some("global")).unwrap();
+        assert_eq!(report["ok"], false);
+        assert!(report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["kind"] == "invalid_meta"));
     }
 
 }
