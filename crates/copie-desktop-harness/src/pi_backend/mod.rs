@@ -5,6 +5,7 @@
 //! [`Update`]/[`ApiEvent`] surface so the existing GPUI workspace keeps
 //! working unchanged.
 
+mod coordination;
 mod grants;
 mod launch;
 mod memory;

@@ -317,6 +317,8 @@ function validateTestIntegrity(params) {
 
 const AUTO_COMPACT_PERCENT = 80;
 let autoCompactPercent = AUTO_COMPACT_PERCENT;
+let compactStrategy = "summary";
+let coordinationEnabled = true;
 const IMAGE_OMITTED_TEXT = "[Earlier image omitted by copie image retention]";
 
 function contextSettings(ctx) {
@@ -365,6 +367,93 @@ function pruneRetainedImages(messages, keep) {
   return changed ? next : messages;
 }
 
+function compactionMessageText(message) {
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content;
+  if (!Array.isArray(message.content)) return "";
+  return message.content
+    .map((block) => {
+      if (typeof block === "string") return block;
+      if (block?.type === "text" && typeof block.text === "string") return block.text;
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function compactionPathSet(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value.filter((item) => typeof item === "string");
+  if (typeof value[Symbol.iterator] === "function") {
+    return Array.from(value).filter((item) => typeof item === "string");
+  }
+  return [];
+}
+
+function truncateHandoff(text, limit) {
+  const value = String(text || "").trim();
+  if (value.length <= limit) return value;
+  return value.slice(0, limit) + "…";
+}
+
+// Deterministic, zero-LLM fresh-window handoff (design v17/10.9). Returning
+// { compaction } without firstKeptEntryId starts a new context window from
+// this checkpoint; the earlier transcript is archived by the Bridge.
+function buildFreshCompaction(preparation, messages) {
+  let lastUser = "";
+  let lastAssistant = "";
+  for (const message of messages) {
+    const text = compactionMessageText(message).trim();
+    if (!text) continue;
+    if (message.role === "user") lastUser = text;
+    else if (message.role === "assistant") lastAssistant = text;
+  }
+  const fileOps = preparation?.fileOps || {};
+  const modified = Array.from(
+    new Set([
+      ...compactionPathSet(fileOps.edited),
+      ...compactionPathSet(fileOps.written),
+    ]),
+  ).sort();
+  const read = compactionPathSet(fileOps.read)
+    .filter((path) => !modified.includes(path))
+    .sort();
+  const previous = String(preparation?.previousSummary || "").trim();
+  if (!lastUser && !lastAssistant && !previous && modified.length === 0) return null;
+  const lines = [
+    "# Fresh context window (deterministic handoff)",
+    "The previous transcript was archived without an LLM summary. Continue from this checkpoint; re-read files before editing and do not assume every earlier decision is listed here.",
+  ];
+  if (previous) lines.push("", "## Previous checkpoint", truncateHandoff(previous, 800));
+  if (lastUser) lines.push("", "## Last user request", truncateHandoff(lastUser, 1200));
+  if (lastAssistant) lines.push("", "## Last assistant update", truncateHandoff(lastAssistant, 800));
+  if (modified.length > 0 || read.length > 0) {
+    lines.push("", "## Files touched");
+    if (modified.length > 0) lines.push("Modified: " + modified.slice(0, 12).join(", "));
+    if (read.length > 0) lines.push("Read: " + read.slice(0, 12).join(", "));
+  }
+  lines.push(
+    "",
+    "## Continuity",
+    "- Project state, memory, active task brief, and budget are re-injected on the next turn.",
+    "- Use tool output and memory to recover details; inspect or ask instead of guessing.",
+  );
+  return { summary: lines.join("\n"), tokensBefore: Number(preparation?.tokensBefore) || 0 };
+}
+
+function toolTouchPath(event) {
+  const op = String(event?.toolName || "").toLowerCase();
+  if (op !== "edit" && op !== "write" && op !== "apply_patch") return "";
+  const input = event?.input || {};
+  const raw =
+    typeof input.path === "string"
+      ? input.path
+      : typeof input.file_path === "string"
+        ? input.file_path
+        : "";
+  return raw.trim();
+}
+
 let contextCompactionPending = false;
 let lastContextCompactionTokens = null;
 
@@ -380,6 +469,11 @@ export default function copieSubagents(pi) {
     if (Number.isFinite(configuredPercent)) {
       autoCompactPercent = Math.min(95, Math.max(50, Math.round(configuredPercent)));
     }
+    coordinationEnabled = config?.coordination !== false;
+    compactStrategy =
+      String(config?.compact_strategy || "summary").trim().toLowerCase() === "fresh"
+        ? "fresh"
+        : "summary";
     if (typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") {
       return;
     }
@@ -472,7 +566,7 @@ export default function copieSubagents(pi) {
   async function injectDynamicSections(event, ctx) {
     const sections = event?.systemPromptOptions?.sections;
     if (!sections) return;
-    if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+    if (ROOT_ROLE === "root") return;
     let payload = null;
     try {
       payload = await control("prompt_dynamic", {
@@ -486,7 +580,13 @@ export default function copieSubagents(pi) {
       payload = null;
     }
     const data = payload?.sections && typeof payload.sections === "object" ? payload.sections : payload || {};
-    for (const name of ["copie_projects", "copie_memory", "copie_project_state", "copie_budget"]) {
+    for (const name of [
+      "copie_projects",
+      "copie_memory",
+      "copie_project_state",
+      "copie_budget",
+      "copie_parallel",
+    ]) {
       const value = typeof data?.[name] === "string" ? data[name].trim() : "";
       if (value) sections[name] = value;
       else delete sections[name];
@@ -515,21 +615,62 @@ export default function copieSubagents(pi) {
     }
   });
 
-  pi.on("session_before_compact", async (event, ctx) => {
-    if (ROOT_ROLE === "worker" || ROOT_ROLE === "root") return;
+  pi.on("tool_call", async (event, ctx) => {
+    if (!coordinationEnabled) return;
+    const path = toolTouchPath(event);
+    if (!path) return;
     try {
-      const preparation = event?.preparation || {};
-      const messages = [
-        ...(Array.isArray(preparation.messagesToSummarize) ? preparation.messagesToSummarize : []),
-        ...(Array.isArray(preparation.turnPrefixMessages) ? preparation.turnPrefixMessages : []),
-      ];
-      if (messages.length === 0) return;
-      await control("memory_archive", {
+      const result = await control("file_check", {
         session_id: contextSessionId(ctx),
-        messages,
+        path,
+        op: event.toolName,
+      });
+      const notice = typeof result?.notice === "string" ? result.notice.trim() : "";
+      if (notice && typeof pi.sendMessage === "function") {
+        pi.sendMessage(
+          { customType: "copie-file-activity", content: notice, display: true },
+          { deliverAs: "steer", triggerTurn: false },
+        );
+      }
+    } catch {
+      // Coordination is advisory; a failed check never blocks the tool.
+    }
+  });
+
+  pi.on("tool_result", async (event, ctx) => {
+    if (!coordinationEnabled || event?.isError) return;
+    const path = toolTouchPath(event);
+    if (!path) return;
+    try {
+      await control("file_touch", {
+        session_id: contextSessionId(ctx),
+        path,
+        op: event.toolName,
       });
     } catch {
-      // Archiving is best-effort; compaction must never be blocked by it.
+      // Advisory only.
+    }
+  });
+
+  pi.on("session_before_compact", async (event, ctx) => {
+    const preparation = event?.preparation || {};
+    const messages = [
+      ...(Array.isArray(preparation.messagesToSummarize) ? preparation.messagesToSummarize : []),
+      ...(Array.isArray(preparation.turnPrefixMessages) ? preparation.turnPrefixMessages : []),
+    ];
+    if (ROOT_ROLE !== "worker" && ROOT_ROLE !== "root" && messages.length > 0) {
+      try {
+        await control("memory_archive", {
+          session_id: contextSessionId(ctx),
+          messages,
+        });
+      } catch {
+        // Archiving is best-effort; compaction must never be blocked by it.
+      }
+    }
+    if (compactStrategy === "fresh" && ROOT_ROLE !== "root") {
+      const compaction = buildFreshCompaction(preparation, messages);
+      if (compaction) return { compaction };
     }
   });
 
@@ -1120,6 +1261,7 @@ export default function copieSubagents(pi) {
       "Use subagent to delegate a self-contained task to a child pi session. The child runs in the background and reports back to this session automatically when it finishes.",
       "Use subagent_send to send new instructions or questions to a running child, subagent_status to check progress, and subagent_abort to stop it.",
       "When you receive a message from a subagent, decide whether to reply with subagent_send or continue your own work.",
+      "Sessions sharing a project tree receive advisory file-activity notices; read the latest file and coordinate instead of overwriting.",
     ],
     parameters: {
       type: "object",
@@ -1220,6 +1362,7 @@ export default function copieSubagents(pi) {
     promptGuidelines: [
       "Use swarm to delegate several independent tasks in parallel. Each task becomes a visible child pi session.",
       "After swarm starts, use subagent_status to check progress and subagent_send to steer individual workers. They report back automatically.",
+      "Parallel sessions share the working tree: assign non-overlapping files when possible, and treat file-activity notices as a prompt to re-read and coordinate, not a lock.",
     ],
     parameters: {
       type: "object",

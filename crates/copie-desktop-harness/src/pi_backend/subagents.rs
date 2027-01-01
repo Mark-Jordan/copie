@@ -7,7 +7,7 @@
 
 use super::rpc::PiSpawnOptions;
 use super::{
-    grants, messages, projects, prompts, questions, usage,
+    coordination, grants, messages, projects, prompts, questions, usage,
 };
 use super::*;
 
@@ -67,6 +67,13 @@ pub struct AgentsConfig {
     pub clarify_timeout_min: u32,
     /// Daily token budget for one project; 0 disables the budget guard.
     pub project_daily_budget: u64,
+    /// Token budget for one dispatched task; 0 disables the task guard.
+    pub task_token_budget: u64,
+    /// Compaction strategy: `summary` (default, LLM summary) or `fresh`
+    /// (deterministic handoff into a new context window without an LLM call).
+    pub compact_strategy: String,
+    /// Advisory file-touch notices across sessions sharing a project root.
+    pub coordination: bool,
     /// Optional model route (`provider/id`) bound to the Personal Assistant.
     pub personal_model: String,
     /// Optional model route bound to Project Leads.
@@ -87,6 +94,9 @@ impl Default for AgentsConfig {
             clarify_rounds: questions::CLARIFY_ROUND_MAX,
             clarify_timeout_min: 30,
             project_daily_budget: 0,
+            task_token_budget: 0,
+            compact_strategy: "summary".into(),
+            coordination: true,
             personal_model: String::new(),
             project_model: String::new(),
             worker_model: String::new(),
@@ -182,6 +192,21 @@ fn config_at(path: &Path) -> AgentsConfig {
             "project_daily_budget",
             default.project_daily_budget,
         ),
+        task_token_budget: number_u64("task_token_budget", default.task_token_budget)
+            .min(1_000_000_000),
+        compact_strategy: {
+            let value = text("compact_strategy");
+            match value.to_ascii_lowercase().as_str() {
+                "fresh" | "fresh_window" | "fresh-window" => "fresh".to_string(),
+                "summary" | "" => "summary".to_string(),
+                _ => default.compact_strategy,
+            }
+        },
+        coordination: if has("coordination") {
+            flag("coordination")
+        } else {
+            default.coordination
+        },
         personal_model: text("personal_model"),
         project_model: text("project_model"),
         worker_model: text("worker_model"),
@@ -326,6 +351,9 @@ pub struct SubagentRecord {
     pub prompt_hash: Option<String>,
     /// The rendered task segment (IntentBrief/TaskBrief) for this session.
     pub task_brief: Option<String>,
+    /// The Personal dispatch task this session is working on, for token
+    /// attribution and the per-task budget.
+    pub project_task_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -649,7 +677,7 @@ impl SubagentStore {
         children
     }
 
-    fn all_records_merged(&self) -> Vec<SubagentRecord> {
+    pub(super) fn all_records_merged(&self) -> Vec<SubagentRecord> {
         let mut records = all_records_from(&self.directory)
             .into_iter()
             .map(|record| (record.session_id.clone(), record))
@@ -1007,6 +1035,8 @@ pub(super) struct BridgeContext {
     pub memory_turn: Arc<Mutex<HashMap<String, memory::TurnUsage>>>,
     /// Memory store bound to this Bridge (tests point it at a temp directory).
     pub memory_store: Arc<memory::MemoryStore>,
+    /// Advisory file-touch table for sessions sharing a project root.
+    pub coordination: Arc<coordination::FileTouches>,
     /// Where `personal.json` lives (the state directory; tests redirect it).
     pub personal_dir: PathBuf,
     /// Where audit files are appended (tests redirect it).
@@ -1038,6 +1068,7 @@ impl BridgeContext {
             explicit_results: Arc::new(Mutex::new(HashMap::new())),
             memory_turn: Arc::new(Mutex::new(HashMap::new())),
             memory_store: Arc::new(memory::MemoryStore::at_default()),
+            coordination: Arc::new(coordination::FileTouches::new()),
             personal_dir: state.clone(),
             audit_dir: state.join("audit"),
         }
@@ -1055,6 +1086,8 @@ pub(super) struct Caller {
     pub worker_function: Option<String>,
     pub root: Option<String>,
     pub cwd: Option<String>,
+    /// Active dispatch task id for a Project Lead or Worker.
+    pub task_id: Option<String>,
 }
 
 /// Resolve the caller identity of a session from its record, the project
@@ -1084,6 +1117,18 @@ pub(super) fn resolve_caller(ctx: &BridgeContext, session_id: &str) -> Caller {
             _ => "root",
         }
     };
+    let task_id = if role == "project" {
+        project
+            .as_ref()
+            .and_then(|project| project.active_task_id.clone())
+    } else if role == "worker" {
+        record
+            .as_ref()
+            .and_then(|record| record.project_task_id.clone())
+            .or_else(|| record.as_ref().and_then(|record| record.task_id.clone()))
+    } else {
+        None
+    };
     Caller {
         session_id: session_id.to_string(),
         role: role.to_string(),
@@ -1092,11 +1137,20 @@ pub(super) fn resolve_caller(ctx: &BridgeContext, session_id: &str) -> Caller {
             .as_ref()
             .and_then(|record| record.worker_function.clone()),
         root: project.as_ref().map(|project| project.root.clone()),
-        cwd: meta.and_then(|meta| meta.cwd).or_else(|| {
-            record
-                .as_ref()
-                .and_then(|record| record.cwd.clone())
-        }),
+        cwd: meta
+            .and_then(|meta| meta.cwd)
+            .or_else(|| {
+                record
+                    .as_ref()
+                    .and_then(|record| record.cwd.clone())
+            })
+            .or_else(|| {
+                personal
+                    .as_ref()
+                    .map(|record| record.cwd.clone())
+                    .filter(|cwd| !cwd.trim().is_empty())
+            }),
+        task_id,
     }
 }
 
@@ -1643,6 +1697,9 @@ pub(super) fn handle_rpc(
                 "clarify_rounds": config.clarify_rounds,
                 "clarify_timeout_min": config.clarify_timeout_min,
                 "project_daily_budget": config.project_daily_budget,
+                "task_token_budget": config.task_token_budget,
+                "compact_strategy": config.compact_strategy,
+                "coordination": config.coordination,
                 "personal_model": config.personal_model,
                 "project_model": config.project_model,
                 "worker_model": config.worker_model,
@@ -1687,6 +1744,8 @@ pub(super) fn handle_rpc(
             memory::write_compact_summary_at(&ctx.memory_store, &caller, params)?;
             Ok(json!({"ok": true}))
         }
+        "file_check" => file_check_rpc(ctx, caller_session_id, params),
+        "file_touch" => file_touch_rpc(ctx, caller_session_id, params),
         "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id),
         "personal_relocate" => {
             let caller = resolve_caller(ctx, caller_session_id);
@@ -1887,6 +1946,9 @@ fn spawn_child_inner(
             return Err(reason);
         }
     }
+    if let Some(reason) = task_budget_block_reason(ctx, &parent_caller) {
+        return Err(reason);
+    }
     let _spawn_guard = ctx.subagents.lock_spawn();
     ctx.subagents.ensure_spawn_allowed(
         parent_id,
@@ -2035,6 +2097,7 @@ fn spawn_child_inner(
         prompt_version: Some(prompts::prompt_version(&profile)),
         prompt_hash: Some(prompts::prompt_hash(&profile)),
         task_brief: spec.task_brief.clone(),
+        project_task_id: parent_caller.task_id.clone(),
     };
     // A cross-project worker gets its own narrowed grant bound to its session;
     // revoking the parent cascades to it.
@@ -2768,9 +2831,12 @@ fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Va
         if !memory.trim().is_empty() {
             sections.insert("copie_memory".into(), json!(memory));
         }
-        if let Some(budget) = budget_section(ctx, &caller) {
-            sections.insert("copie_budget".into(), json!(budget));
-        }
+    }
+    if let Some(budget) = budget_section(ctx, &caller) {
+        sections.insert("copie_budget".into(), json!(budget));
+    }
+    if let Some(parallel) = parallel_section(ctx, &caller) {
+        sections.insert("copie_parallel".into(), json!(parallel));
     }
     if caller.role == "personal" {
         let mut lines = Vec::new();
@@ -2798,6 +2864,7 @@ pub(super) fn record_token_usage(ctx: &BridgeContext, session_id: &str, tokens: 
         &ctx.personal_dir,
         now_ms(),
         caller.project_id.as_deref(),
+        caller.task_id.as_deref(),
         session_id,
         &caller.role,
         tokens,
@@ -2819,54 +2886,315 @@ fn budget_block_reason(project_id: &str, state: &usage::BudgetState) -> Option<S
     })
 }
 
-/// Short L3 section telling Personal/Project Lead what today cost and whether
-/// the configured project daily budget is near or over its limit.
-fn budget_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
-    let budget = config().project_daily_budget;
-    let day = usage::load_day_at(&ctx.personal_dir, now_ms());
-    let used = match caller.role.as_str() {
-        "project" => caller
-            .project_id
-            .as_deref()
-            .map(|project_id| day.project_tokens(project_id))
-            .unwrap_or(0),
-        "personal" => day.total_tokens,
-        _ => return None,
-    };
-    if used == 0 && budget == 0 {
+fn task_budget_block_reason(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
+    task_budget_block_reason_with(ctx, caller, config().task_token_budget)
+}
+
+fn task_budget_block_reason_with(
+    ctx: &BridgeContext,
+    caller: &Caller,
+    budget: u64,
+) -> Option<String> {
+    if budget == 0 {
         return None;
     }
+    let task_id = caller.task_id.as_deref()?;
+    let used = usage::load_day_at(&ctx.personal_dir, now_ms()).task_tokens(task_id);
     let state = usage::budget_state(used, budget);
-    let mut line = if caller.role == "project" {
-        format!("今日 token：{}", state.used)
-    } else {
+    (state.level == usage::BudgetLevel::Hard).then(|| {
         format!(
+            "E_BUDGET: task {task_id} reached its token budget ({} / {}); stop spawning workers, wrap up with a concise result, and ask the user before continuing",
+            state.used, state.hard
+        )
+    })
+}
+
+fn caller_root(caller: &Caller) -> Option<String> {
+    caller.root.clone().or_else(|| {
+        caller
+            .cwd
+            .as_deref()
+            .map(|cwd| projects::canonical_root(Path::new(cwd)))
+    })
+}
+
+fn caller_label(ctx: &BridgeContext, caller: &Caller) -> String {
+    if caller.role == "personal" {
+        return personal_display_name().to_string();
+    }
+    ctx.subagents
+        .get(&caller.session_id)
+        .map(|record| record.label)
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| caller.role.clone())
+}
+
+fn deliver_file_notice(ctx: &BridgeContext, peer_session_id: &str, content: String) {
+    let running = ctx
+        .subagents
+        .get(peer_session_id)
+        .map(|record| matches!(record.status.as_str(), "running" | "starting"))
+        .unwrap_or(false);
+    if running {
+        let command = PiSessionCommand::Inject {
+            content: content.clone(),
+            mode: InjectMode::Steer,
+            display: true,
+            reply: None,
+            trigger: RunTrigger::ParentMessage,
+        };
+        if route(&ctx.workers, peer_session_id, command) {
+            return;
+        }
+    }
+    ctx.subagents.push_pending(peer_session_id, content);
+}
+
+fn file_check_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    if !config().coordination {
+        return Ok(json!({"notice": null}));
+    }
+    let caller = resolve_caller(ctx, caller_session_id);
+    let Some(root) = caller_root(&caller) else {
+        return Ok(json!({"notice": null}));
+    };
+    let Some(raw_path) = param_string(params, "path") else {
+        return Ok(json!({"notice": null}));
+    };
+    let op = param_string(params, "op")
+        .and_then(|raw| coordination::TouchOp::parse(&raw))
+        .unwrap_or(coordination::TouchOp::Edit);
+    let Some((path_key, display_path)) = coordination::normalize_touch_path(&root, &raw_path) else {
+        return Ok(json!({"notice": null}));
+    };
+    let now = now_ms();
+    let peers = ctx
+        .coordination
+        .peer_touches(caller_session_id, &root, &path_key, now);
+    let notice = coordination::format_precheck_notice(&peers, now);
+    Ok(json!({
+        "notice": notice,
+        "path": display_path,
+        "op": op.verb(),
+        "peers": peers.iter().map(|peer| json!({
+            "session_id": peer.session_id,
+            "label": peer.label,
+            "op": peer.op.verb(),
+            "path": peer.display_path,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+fn file_touch_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    if !config().coordination {
+        return Ok(json!({"ok": true, "notified": 0, "notice": null}));
+    }
+    let caller = resolve_caller(ctx, caller_session_id);
+    let Some(root) = caller_root(&caller) else {
+        return Ok(json!({"ok": true, "notified": 0, "notice": null}));
+    };
+    let Some(raw_path) = param_string(params, "path") else {
+        return Ok(json!({"ok": true, "notified": 0, "notice": null}));
+    };
+    let op = match param_string(params, "op") {
+        Some(raw) => match coordination::TouchOp::parse(&raw) {
+            Some(op) => op,
+            None => return Ok(json!({"ok": true, "notified": 0, "notice": null})),
+        },
+        None => coordination::TouchOp::Edit,
+    };
+    let now = now_ms();
+    let label = caller_label(ctx, &caller);
+    let Some(touch) = coordination::FileTouch::new(
+        caller_session_id,
+        &label,
+        &root,
+        &raw_path,
+        op,
+        now,
+    ) else {
+        return Ok(json!({"ok": true, "notified": 0, "notice": null}));
+    };
+    let peers = ctx
+        .coordination
+        .peer_touches(caller_session_id, &root, &touch.path_key, now);
+    let notice = coordination::format_precheck_notice(&peers, now);
+    ctx.coordination.record(touch.clone(), now);
+    let mut notified = 0;
+    for peer in &peers {
+        let content = coordination::format_peer_notice(&label, &touch);
+        deliver_file_notice(ctx, &peer.session_id, content);
+        notified += 1;
+    }
+    Ok(json!({
+        "ok": true,
+        "notified": notified,
+        "notice": notice,
+        "path": touch.display_path,
+    }))
+}
+
+/// Tell each session which peers share its working tree and what they last
+/// edited. Omitted when alone so the prompt prefix stays stable.
+fn parallel_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
+    if !config().coordination {
+        return None;
+    }
+    let root = caller_root(caller)?;
+    let now = now_ms();
+    let mut seen = HashSet::new();
+    seen.insert(caller.session_id.clone());
+    let mut candidates: Vec<(String, String, String)> = Vec::new();
+    if let Some(personal) = projects::load_personal_at(&ctx.personal_dir) {
+        if seen.insert(personal.session_id.clone()) && !personal.cwd.trim().is_empty() {
+            let personal_root = projects::canonical_root(Path::new(&personal.cwd));
+            if coordination::roots_equal(&root, &personal_root) {
+                candidates.push((
+                    personal.session_id.clone(),
+                    personal_display_name().to_string(),
+                    "active".to_string(),
+                ));
+            }
+        }
+    }
+    for record in ctx.subagents.all_records_merged() {
+        if !seen.insert(record.session_id.clone()) {
+            continue;
+        }
+        if !matches!(
+            record.status.as_str(),
+            "running" | "starting" | "idle" | "blocked" | "waiting_agent" | "waiting_user"
+        ) {
+            continue;
+        }
+        let record_root = record
+            .project_id
+            .as_deref()
+            .and_then(|project_id| ctx.projects.get(project_id))
+            .map(|project| project.root)
+            .or_else(|| {
+                record
+                    .cwd
+                    .as_deref()
+                    .map(|cwd| projects::canonical_root(Path::new(cwd)))
+            });
+        let Some(record_root) = record_root else {
+            continue;
+        };
+        if !coordination::roots_equal(&root, &record_root) {
+            continue;
+        }
+        candidates.push((record.session_id, record.label, record.status));
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (session_id, label, status) in candidates.into_iter().take(8) {
+        let last = ctx
+            .coordination
+            .latest_display_path(&session_id, now)
+            .map(|path| format!(" — last edit: {path}"))
+            .unwrap_or_default();
+        lines.push(format!("- {label} ({status}){last}"));
+    }
+    Some(format!(
+        "# Parallel sessions in this project\nOther sessions share this working tree:\n{}\nBefore editing a shared file, read the latest content and coordinate; file-activity notices are advisory, not locks.",
+        lines.join("\n")
+    ))
+}
+
+/// Short L3 section telling each role what today cost and whether the
+/// configured project daily / per-task budget is near or over its limit.
+fn budget_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
+    budget_section_with(ctx, caller, &config())
+}
+
+fn budget_section_with(
+    ctx: &BridgeContext,
+    caller: &Caller,
+    cfg: &AgentsConfig,
+) -> Option<String> {
+    let day = usage::load_day_at(&ctx.personal_dir, now_ms());
+    let project_id = caller.project_id.as_deref();
+    let project_used = project_id.map(|id| day.project_tokens(id)).unwrap_or(0);
+    let project_state = usage::budget_state(project_used, cfg.project_daily_budget);
+    let task_used = caller
+        .task_id
+        .as_deref()
+        .map(|id| day.task_tokens(id))
+        .unwrap_or(0);
+    let task_state = usage::budget_state(task_used, cfg.task_token_budget);
+    let relevant = match caller.role.as_str() {
+        "personal" => day.total_tokens > 0 || project_state.enabled || task_state.enabled,
+        "project" | "worker" => {
+            project_used > 0
+                || task_used > 0
+                || project_state.enabled
+                || task_state.enabled
+        }
+        _ => false,
+    };
+    if !relevant {
+        return None;
+    }
+    let mut line = match caller.role.as_str() {
+        "personal" => format!(
             "今日 token：总计 {}（Personal {} / 项目总管 {} / Worker {}）",
             day.total_tokens,
             day.role_tokens("personal"),
             day.role_tokens("project"),
             day.role_tokens("worker"),
-        )
+        ),
+        "project" => format!("今日 token：{project_used}"),
+        "worker" => format!("今日任务 token：{task_used}"),
+        _ => return None,
     };
-    if state.enabled {
-        let level = match state.level {
+    if project_state.enabled {
+        let level = match project_state.level {
             usage::BudgetLevel::Ok => "正常",
-            usage::BudgetLevel::Soft => "soft 80%：减少非必要派发/召回/唤醒",
+            usage::BudgetLevel::Soft => "soft 80%：减少非必要派发/唤醒",
             usage::BudgetLevel::Hard => "hard 100%：停止自动派发/新 worker，等待用户",
         };
-        if caller.role == "project" {
+        if caller.role == "personal" {
             line.push_str(&format!(
-                "；日预算 {}/{}（剩余 {}，{}）",
-                state.used, state.hard, state.remaining, level
+                "；每项目日预算 {}（soft {} / hard {}）",
+                project_state.budget, project_state.soft, project_state.hard
             ));
         } else {
             line.push_str(&format!(
-                "；每项目日预算 {}（soft {} / hard {}）",
-                state.budget, state.soft, state.hard
+                "；项目日预算 {}/{}（剩余 {}，{}）",
+                project_state.used, project_state.hard, project_state.remaining, level
             ));
         }
-    } else {
-        line.push_str("；未设置日预算");
+    }
+    if task_state.enabled {
+        if caller.role == "personal" {
+            line.push_str(&format!(
+                "；每任务预算 {}（soft {} / hard {}）",
+                task_state.budget, task_state.soft, task_state.hard
+            ));
+        } else {
+            let level = match task_state.level {
+                usage::BudgetLevel::Ok => "正常",
+                usage::BudgetLevel::Soft => "soft 80%：收敛范围，少开 worker/少重试",
+                usage::BudgetLevel::Hard => "hard 100%：停止新 worker，尽快汇总结果并询问用户",
+            };
+            line.push_str(&format!(
+                "；当前任务 {}/{}（剩余 {}，{}）",
+                task_state.used, task_state.hard, task_state.remaining, level
+            ));
+        }
+    } else if matches!(caller.role.as_str(), "project" | "worker") && task_used > 0 {
+        line.push_str(&format!("；当前任务 {task_used}"));
     }
     Some(line)
 }
@@ -3136,6 +3464,7 @@ fn project_send(
             let delivery = deliver_to_project(ctx, &project, content, mode)?;
             ctx.projects.update(&project_id, |project| {
                 project.status = projects::STATUS_WORKING.into();
+                project.active_task_id = Some(task_id.clone());
             });
             let mut result = json!({"accepted": true, "delivery": delivery});
             if !grant_ids.is_empty() {
@@ -3694,6 +4023,9 @@ fn swarm_spawn(
             return Err(reason);
         }
     }
+    if let Some(reason) = task_budget_block_reason(ctx, &caller) {
+        return Err(reason);
+    }
     let worker_function = param_string(params, "worker_function")
         .unwrap_or_else(|| "general".to_string());
     if prompts::WorkerFunction::parse(&worker_function).is_none() {
@@ -4176,6 +4508,9 @@ mod tests {
         assert_eq!(config.clarify_rounds, 3);
         assert_eq!(config.clarify_timeout_min, 30);
         assert_eq!(config.project_daily_budget, 0);
+        assert_eq!(config.task_token_budget, 0);
+        assert_eq!(config.compact_strategy, "summary");
+        assert!(config.coordination);
         assert!(config.personal_model.is_empty());
         assert!(config.project_model.is_empty());
         assert!(config.worker_model.is_empty());
@@ -5796,6 +6131,165 @@ mod tests {
             &json!({"query": "备份", "scope": "global"}),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn coordination_config_parses_and_limits_clamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        fs::write(
+            &path,
+            "[agents]\ncompact_strategy = \"fresh_window\"\ncoordination = false\ntask_token_budget = 50000\n",
+        )
+        .unwrap();
+        let config = config_at(&path);
+        assert_eq!(config.compact_strategy, "fresh");
+        assert!(!config.coordination);
+        assert_eq!(config.task_token_budget, 50_000);
+        fs::write(&path, "[agents]\ncompact_strategy = \"nonsense\"\n").unwrap();
+        let config = config_at(&path);
+        assert_eq!(config.compact_strategy, "summary");
+        assert!(config.coordination, "coordination defaults on");
+    }
+
+    #[test]
+    fn file_check_and_touch_notify_same_project_peers_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let root = projects::canonical_root(directory.path());
+        ctx.subagents.put(SubagentRecord {
+            cwd: Some(root.clone()),
+            project_id: Some("proj-1".into()),
+            status: "running".into(),
+            ..record("w1", "lead-1", "running")
+        });
+        ctx.subagents.put(SubagentRecord {
+            cwd: Some(root),
+            project_id: Some("proj-1".into()),
+            status: "running".into(),
+            ..record("w2", "lead-1", "running")
+        });
+
+        let first = handle_rpc(
+            &ctx,
+            "w2",
+            "file_touch",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        assert_eq!(first["notified"], 0);
+
+        let checked = handle_rpc(
+            &ctx,
+            "w1",
+            "file_check",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        let notice = checked["notice"].as_str().unwrap();
+        assert!(notice.contains("label-w2 edited src/lib.rs"), "{notice}");
+        assert!(notice.contains("not a lock"), "{notice}");
+
+        let second = handle_rpc(
+            &ctx,
+            "w1",
+            "file_touch",
+            &json!({"path": "src/lib.rs", "op": "write"}),
+        )
+        .unwrap();
+        assert_eq!(second["notified"], 1);
+        let pending = ctx.subagents.take_pending("w2");
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].contains("label-w1 just wrote src/lib.rs"), "{:?}", pending);
+
+        // An unrelated project root never sees the notice.
+        let other = directory.path().join("other-project");
+        fs::create_dir_all(&other).unwrap();
+        ctx.subagents.put(SubagentRecord {
+            cwd: Some(projects::canonical_root(&other)),
+            status: "running".into(),
+            ..record("w3", "lead-2", "running")
+        });
+        let isolated = handle_rpc(
+            &ctx,
+            "w3",
+            "file_check",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        assert!(isolated["notice"].is_null());
+    }
+
+    #[test]
+    fn parallel_section_lists_peers_and_is_omitted_when_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let dynamic = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        let parallel = dynamic["sections"]["copie_parallel"].as_str().unwrap();
+        assert!(parallel.contains("project-proj-1 (idle)"), "{parallel}");
+        assert!(parallel.contains("advisory, not locks"), "{parallel}");
+
+        // A lone project lead sees no peers (Personal lives in a different root).
+        let lone_dir = directory.path().join("lone");
+        fs::create_dir_all(&lone_dir).unwrap();
+        let lone_ctx = test_context(directory.path());
+        let lone_project = projects::ProjectRecord {
+            project_id: "proj-2".into(),
+            name: "Lone".into(),
+            root: projects::canonical_root(&lone_dir),
+            agent_session_id: "lead-2".into(),
+            ..Default::default()
+        };
+        lone_ctx.projects.put(lone_project).unwrap();
+        lone_ctx
+            .subagents
+            .put(project_record("lead-2", "personal-1", "proj-2"));
+        let dynamic = handle_rpc(&lone_ctx, "lead-2", "prompt_dynamic", &json!({})).unwrap();
+        assert!(dynamic["sections"].get("copie_parallel").is_none());
+    }
+
+    #[test]
+    fn task_tokens_attribute_to_the_active_dispatch_and_feed_the_task_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        ctx.projects.update("proj-1", |project| {
+            project.active_task_id = Some("task-1".into());
+        });
+        ctx.subagents.put(SubagentRecord {
+            project_id: Some("proj-1".into()),
+            project_task_id: Some("task-1".into()),
+            status: "running".into(),
+            ..record("w1", "lead-1", "running")
+        });
+        record_token_usage(&ctx, "lead-1", 300);
+        record_token_usage(&ctx, "w1", 200);
+        let day = usage::load_day_at(&ctx.personal_dir, now_ms());
+        assert_eq!(day.task_tokens("task-1"), 500);
+        assert_eq!(day.project_tokens("proj-1"), 500);
+        assert_eq!(resolve_caller(&ctx, "lead-1").task_id.as_deref(), Some("task-1"));
+        assert_eq!(resolve_caller(&ctx, "w1").task_id.as_deref(), Some("task-1"));
+
+        let cfg = AgentsConfig {
+            task_token_budget: 1000,
+            ..AgentsConfig::default()
+        };
+        let caller = resolve_caller(&ctx, "w1");
+        let section = budget_section_with(&ctx, &caller, &cfg).unwrap();
+        assert!(section.contains("今日任务 token：500"), "{section}");
+        assert!(section.contains("当前任务 500/1000"), "{section}");
+        assert!(section.contains("正常"), "{section}");
+
+        // 80% warns, 100% blocks new workers with E_BUDGET.
+        record_token_usage(&ctx, "w1", 300);
+        let caller = resolve_caller(&ctx, "w1");
+        let soft = budget_section_with(&ctx, &caller, &cfg).unwrap();
+        assert!(soft.contains("soft 80%"), "{soft}");
+        assert!(task_budget_block_reason_with(&ctx, &caller, 1000).is_none());
+        record_token_usage(&ctx, "w1", 200);
+        let caller = resolve_caller(&ctx, "w1");
+        let reason = task_budget_block_reason_with(&ctx, &caller, 1000).unwrap();
+        assert!(reason.starts_with("E_BUDGET:"), "{reason}");
+        assert!(reason.contains("task-1"), "{reason}");
     }
 
 }

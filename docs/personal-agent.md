@@ -56,7 +56,10 @@
 | Clarify rounds | `clarify_rounds` | `3` | 每个问题的澄清轮数上限，范围 1..=3（Bridge 硬上限仍是 3） |
 | Clarify timeout (minutes) | `clarify_timeout_min` | `30` | 等待问题超时时间，范围 5..=240 分钟 |
 | Compact at (%) | `compact_percent` | `80` | 扩展触发上下文压缩的阈值，范围 50..=95（Personal 推荐 75） |
+| Compaction mode | `compact_strategy` | `summary` | `summary` 由模型生成摘要；`fresh` 不调用模型，写确定性交接摘要并直接开新上下文窗口 |
+| Parallel session notices | `coordination` | `true` | 同项目目录并行会话的文件触达提示（只提示、不锁定）：改文件前看到最近谁改过，成功修改后通知对方 |
 | Project daily token budget | `project_daily_budget` | `0`（Off） | 每个项目每日 token 预算；0 关闭。80% 在 `copie_budget` 提醒降级，100% 拒绝新的自动派发和新 worker |
+| Task token budget | `task_token_budget` | `0`（Off） | 单次派发任务的 token 预算；0 关闭。80% 提醒收敛，100% 拒绝该任务的新 worker 并提示尽快汇总 |
 | Personal model | `personal_model` | 空（跟随当前模型） | 个人助理绑定的模型路由 `provider/id`；点开从已启用且已配置的模型中选择 |
 | Project Lead model | `project_model` | 空（跟随当前模型） | 项目总管绑定的模型路由；留空继承当前模型 |
 | Worker model | `worker_model` | 空（跟随当前模型） | 所有 worker 绑定的模型路由；留空继承当前模型 |
@@ -68,9 +71,16 @@
   冷却和每日上限唤醒父会话。
 - 澄清轮数与超时现在真正生效：超时问题转为 `timed_out` 并释放等待中的项目；`compact_percent`
   由扩展每回合从 `control("config")` 读取。
-- token 用量按 UTC 日持久化到 `~/.copie/usage/<day>.json`（总量/项目/session/角色），
-  Personal 与项目总管每回合收到 `copie_budget` 动态段；设置项目日预算后，达到 hard 上限会拒绝
-  新的 `project_dispatch` 与 worker spawn（`E_BUDGET`），已发出的结果/问题仍可送达。
+- token 用量按 UTC 日持久化到 `~/.copie/usage/<day>.json`（总量/项目/task/session/角色），
+  Personal、项目总管与 worker 每回合收到 `copie_budget` 动态段；项目日预算达到 hard 上限会拒绝
+  新的 `project_dispatch` 与 worker spawn（`E_BUDGET`），任务预算达到 hard 上限会拒绝该任务的
+  新 worker，已发出的结果/问题仍可送达。`project_send` 的每次 dispatch 都会更新项目的
+  `active_task_id`，项目总管与该任务 worker 的用量按任务归属。
+- 并行文件协作（阶段 1，仅 copie 内会话）：扩展在 `edit`/`write`/`apply_patch` 前调用
+  `file_check`，成功后调用 `file_touch`；Bridge 在 `coordination.rs` 维护按规范化项目根过滤的
+  30 分钟文件触达表。改动方在工具执行前收到一条 steer 提示，最近改过该文件的对方在运行中收到
+  steer、空闲时进 pending；`prompt_dynamic` 增加 `copie_parallel` 段列出同项目其它会话。
+  不阻断、不锁文件；路径解析失败或协调关闭时静默跳过。
 - 开关是 pill 行：左边是名称，右边显示 `On` / `Off` 或当前数值；点一下切换（数值按档循环）。
 - 模型行点开后列出已启用且已配置的模型路由（加 Default）：选择后只绑定该层级，新绑定在下一回合/新会话生效；清空绑定在会话下次启动或恢复时回到默认模型。默认空值表示所有层级继承同一个当前模型，单模型用户无需改动。只有启用的层级模型会通过 `--model` 或运行中 `set_model` 应用；已失效/禁用的配置会回退到当前模型而不是让会话起不来。
 

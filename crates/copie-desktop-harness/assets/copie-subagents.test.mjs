@@ -63,6 +63,7 @@ function fakePi(initialTools) {
   const tools = new Map();
   const handlers = new Map();
   const commands = new Map();
+  const sent = [];
   let active = [...initialTools];
   return {
     registerTool(definition) {
@@ -75,6 +76,9 @@ function fakePi(initialTools) {
     registerCommand(name, definition) {
       commands.set(name, definition);
     },
+    sendMessage(message, options) {
+      this.sent.push({ message, options });
+    },
     getActiveTools() {
       return [...active];
     },
@@ -85,6 +89,7 @@ function fakePi(initialTools) {
     tools,
     handlers,
     commands,
+    sent,
     activeTools() {
       return [...active];
     },
@@ -146,6 +151,9 @@ const configReply = (overrides = {}) => ({
   personal: true,
   background_wake: true,
   project_workers: 3,
+  compact_strategy: "summary",
+  coordination: true,
+  task_token_budget: 0,
   ...overrides,
 });
 
@@ -431,7 +439,12 @@ async function scenarioDynamicSections() {
   const worker = await loadExtension({
     role: "worker",
     env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "dev" },
-    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+    handler: (method) =>
+      method === "config"
+        ? { result: configReply() }
+        : method === "prompt_dynamic"
+          ? { result: { sections: { copie_parallel: "- lead (running) — last edit: src/lib.rs" } } }
+          : { result: {} },
   });
   const workerSections = { copie_projects: "stale" };
   await worker.pi.emit(
@@ -440,10 +453,11 @@ async function scenarioDynamicSections() {
     testContext(),
   );
   assert.ok(
-    !worker.calls.some((call) => call.method === "prompt_dynamic"),
-    "workers get no dynamic memory/projects injection",
+    worker.calls.some((call) => call.method === "prompt_dynamic"),
+    "workers receive parallel/budget dynamic context",
   );
-  assert.equal(workerSections.copie_projects, "stale", "worker sections are left untouched");
+  assert.ok(!("copie_projects" in workerSections), "worker clears stale project context");
+  assert.equal(workerSections.copie_parallel, "- lead (running) — last edit: src/lib.rs");
   await worker.close();
 }
 
@@ -545,6 +559,141 @@ async function scenarioCompactThreshold() {
   await defaulted.pi.emit("agent_settled", {}, makeCtx(55, 100, () => { defaultCompacted += 1; }));
   assert.equal(defaultCompacted, 0, "default 80% threshold does not compact at 55%");
   await defaulted.close();
+}
+
+async function scenarioFileTouch() {
+  const { pi, calls, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "file_check") {
+        return {
+          result: {
+            notice: "File activity: worker edited src/lib.rs (2m ago). Read the latest file and coordinate before editing; this is a notice, not a lock.",
+          },
+        };
+      }
+      if (method === "file_touch") return { result: { ok: true, notified: 1, notice: null } };
+      return { result: {} };
+    },
+  });
+  await pi.emit("session_start");
+  await pi.emit(
+    "tool_call",
+    { toolName: "edit", input: { path: "src/lib.rs" } },
+    testContext("lead-1"),
+  );
+  const check = calls.find((call) => call.method === "file_check");
+  assert.ok(check, "edit calls file_check before modifying");
+  assert.equal(check.params.path, "src/lib.rs");
+  assert.equal(check.params.op, "edit");
+  assert.equal(check.params.session_id, "lead-1");
+  assert.equal(pi.sent.length, 1, "precheck notice is delivered as a steer message");
+  assert.equal(pi.sent[0].message.customType, "copie-file-activity");
+  assert.ok(pi.sent[0].message.content.includes("worker edited src/lib.rs"));
+  assert.equal(pi.sent[0].options.deliverAs, "steer");
+  assert.equal(pi.sent[0].options.triggerTurn, false);
+
+  await pi.emit(
+    "tool_result",
+    { toolName: "edit", input: { path: "src/lib.rs" }, isError: false },
+    testContext("lead-1"),
+  );
+  assert.ok(calls.some((call) => call.method === "file_touch"), "successful edit reports file_touch");
+  const touchesBefore = calls.filter((call) => call.method === "file_touch").length;
+  await pi.emit(
+    "tool_result",
+    { toolName: "edit", input: { path: "src/lib.rs" }, isError: true },
+    testContext("lead-1"),
+  );
+  assert.equal(
+    calls.filter((call) => call.method === "file_touch").length,
+    touchesBefore,
+    "failed edits are not recorded",
+  );
+  await pi.emit("tool_call", { toolName: "read", input: { path: "README.md" } }, testContext("lead-1"));
+  assert.equal(calls.filter((call) => call.method === "file_check").length, 1, "reads do not trigger checks");
+  await close();
+
+  // Disabled coordination skips all hooks.
+  const disabled = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) =>
+      method === "config" ? { result: configReply({ coordination: false }) } : { result: {} },
+  });
+  await disabled.pi.emit("session_start");
+  await disabled.pi.emit(
+    "tool_call",
+    { toolName: "edit", input: { path: "src/lib.rs" } },
+    testContext("lead-1"),
+  );
+  await disabled.pi.emit(
+    "tool_result",
+    { toolName: "edit", input: { path: "src/lib.rs" }, isError: false },
+    testContext("lead-1"),
+  );
+  assert.ok(!disabled.calls.some((call) => call.method === "file_check"));
+  assert.ok(!disabled.calls.some((call) => call.method === "file_touch"));
+  await disabled.close();
+}
+
+async function scenarioCompactFresh() {
+  const { pi, calls, close } = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) =>
+      method === "config"
+        ? { result: configReply({ compact_strategy: "fresh" }) }
+        : { result: {} },
+  });
+  await pi.emit("session_start");
+  const result = await pi.emit(
+    "session_before_compact",
+    {
+      preparation: {
+        messagesToSummarize: [{ role: "user", content: "修登录 bug" }],
+        turnPrefixMessages: [
+          { role: "assistant", content: [{ type: "text", text: "已定位 auth.rs" }] },
+        ],
+        fileOps: {
+          edited: new Set(["src/auth.rs"]),
+          written: new Set(),
+          read: new Set(["README.md"]),
+        },
+        tokensBefore: 1234,
+      },
+    },
+    testContext("project-session"),
+  );
+  assert.ok(result && result.compaction, "fresh strategy returns a deterministic compaction");
+  assert.equal(result.compaction.tokensBefore, 1234);
+  assert.ok(
+    !("firstKeptEntryId" in result.compaction),
+    "fresh window keeps no old entries by omitting firstKeptEntryId",
+  );
+  assert.ok(result.compaction.summary.includes("修登录 bug"));
+  assert.ok(result.compaction.summary.includes("已定位 auth.rs"));
+  assert.ok(result.compaction.summary.includes("src/auth.rs"));
+  assert.ok(result.compaction.summary.includes("Fresh context window"));
+  assert.ok(calls.some((call) => call.method === "memory_archive"));
+  await close();
+
+  const summary = await loadExtension({
+    role: "project",
+    env: { COPIE_PROJECT_ID: "proj-a" },
+    handler: (method) =>
+      method === "config" ? { result: configReply({ compact_strategy: "summary" }) } : { result: {} },
+  });
+  await summary.pi.emit("session_start");
+  const defaulted = await summary.pi.emit(
+    "session_before_compact",
+    { preparation: { messagesToSummarize: [{ role: "user", content: "x" }] } },
+    testContext("project-session"),
+  );
+  assert.equal(defaulted, undefined, "summary strategy leaves compaction to pi");
+  await summary.close();
 }
 
 async function scenarioToolCalls() {
@@ -823,6 +972,8 @@ const SCENARIOS = {
   "task-segment": scenarioTaskSegment,
   "compaction-hooks": scenarioCompactionHooks,
   "compact-threshold": scenarioCompactThreshold,
+  "compact-fresh": scenarioCompactFresh,
+  "file-touch": scenarioFileTouch,
   "tool-calls": scenarioToolCalls,
   "integrity-checks": scenarioIntegrityChecks,
   "status-output-cap": scenarioStatusOutputCap,

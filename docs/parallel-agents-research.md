@@ -1,6 +1,6 @@
 # 多代理并行防冲突机制调研（jcode → copie）
 
-状态：调研完成，待产品负责人确认后进入实现。本阶段只读 jcode 源码与文档，未修改任何代码。
+状态：阶段 1 已实现（`pi_backend/coordination.rs` + `file_check`/`file_touch` + `copie_parallel` + 扩展 `tool_call`/`tool_result` hooks）；阶段 2/3 仍未实现。以下保留原始调研与分阶段方案。
 
 调研对象：
 

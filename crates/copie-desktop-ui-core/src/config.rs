@@ -127,6 +127,12 @@ pub const CLARIFY_TIMEOUT_MIN_DEFAULT: u32 = 30;
 /// Per-project daily token budget; 0 disables the budget guard.
 pub const PROJECT_DAILY_BUDGET_DEFAULT: u64 = 0;
 pub const PROJECT_DAILY_BUDGET_CHOICES: [u64; 5] = [0, 100_000, 250_000, 500_000, 1_000_000];
+/// Per-task token budget; 0 disables the task guard.
+pub const TASK_TOKEN_BUDGET_DEFAULT: u64 = 0;
+pub const TASK_TOKEN_BUDGET_CHOICES: [u64; 5] = [0, 50_000, 100_000, 250_000, 500_000];
+/// Compaction mode: `summary` (LLM summary, default) or `fresh` (zero-LLM
+/// deterministic handoff into a fresh context window).
+pub const COMPACT_STRATEGY_DEFAULT: &str = "summary";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -147,6 +153,12 @@ pub struct AgentsConfig {
     pub clarify_timeout_min: u32,
     /// Daily token budget for one project; 0 disables the budget guard.
     pub project_daily_budget: u64,
+    /// Token budget for one dispatched task; 0 disables the task guard.
+    pub task_token_budget: u64,
+    /// Compaction strategy: `summary` or `fresh`.
+    pub compact_strategy: String,
+    /// Advisory file-touch notices across sessions sharing a project root.
+    pub coordination: bool,
     /// Shell used by agent commands: `auto`, `git_bash`, `powershell`, or a
     /// custom executable path. Independent of the terminal panel shell.
     pub shell: String,
@@ -171,6 +183,9 @@ impl Default for AgentsConfig {
             clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
             clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
             project_daily_budget: PROJECT_DAILY_BUDGET_DEFAULT,
+            task_token_budget: TASK_TOKEN_BUDGET_DEFAULT,
+            compact_strategy: COMPACT_STRATEGY_DEFAULT.into(),
+            coordination: true,
             shell: copie_desktop_model::terminal_shell::AUTO.into(),
             personal_model: String::new(),
             project_model: String::new(),
@@ -189,6 +204,11 @@ impl AgentsConfig {
         self.clarify_rounds = self.clarify_rounds.clamp(1, CLARIFY_ROUNDS_DEFAULT);
         self.clarify_timeout_min = self.clarify_timeout_min.clamp(5, 240);
         self.project_daily_budget = self.project_daily_budget.min(1_000_000_000);
+        self.task_token_budget = self.task_token_budget.min(1_000_000_000);
+        self.compact_strategy = match self.compact_strategy.trim().to_ascii_lowercase().as_str() {
+            "fresh" | "fresh_window" | "fresh-window" => "fresh".to_string(),
+            _ => COMPACT_STRATEGY_DEFAULT.to_string(),
+        };
         self.shell = self.shell.trim().to_string();
         if self.shell.is_empty() {
             self.shell = copie_desktop_model::terminal_shell::AUTO.into();
@@ -540,6 +560,9 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "clarify_rounds",
         "clarify_timeout_min",
         "project_daily_budget",
+        "task_token_budget",
+        "compact_strategy",
+        "coordination",
         "shell",
         "personal_model",
         "project_model",
@@ -1524,6 +1547,9 @@ mod tests {
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
         assert_eq!(defaults.agents.project_daily_budget, 0);
+        assert_eq!(defaults.agents.task_token_budget, 0);
+        assert_eq!(defaults.agents.compact_strategy, "summary");
+        assert!(defaults.agents.coordination);
         assert_eq!(defaults.agents.shell, "auto");
         assert!(defaults.agents.personal_model.is_empty());
         assert!(defaults.agents.project_model.is_empty());
@@ -1555,6 +1581,9 @@ mod tests {
             clarify_rounds: 2,
             clarify_timeout_min: 45,
             project_daily_budget: 250_000,
+            task_token_budget: 100_000,
+            compact_strategy: "fresh".into(),
+            coordination: false,
             shell: "git_bash".into(),
             personal_model: "openai/gpt-5".into(),
             project_model: "anthropic/claude-sonnet".into(),
@@ -1571,6 +1600,9 @@ mod tests {
         assert_eq!(text.matches("project_model =").count(), 1);
         assert_eq!(text.matches("worker_model =").count(), 1);
         assert_eq!(text.matches("project_daily_budget =").count(), 1);
+        assert_eq!(text.matches("task_token_budget =").count(), 1);
+        assert_eq!(text.matches("compact_strategy =").count(), 1);
+        assert_eq!(text.matches("coordination =").count(), 1);
         let parsed = super::parse(&text, true).unwrap();
         assert_eq!(parsed.agents, next);
         assert_eq!(parsed.appearance.theme, "pure_black");
@@ -1587,6 +1619,8 @@ mod tests {
             clarify_rounds: 0,
             clarify_timeout_min: 1,
             project_daily_budget: u64::MAX,
+            task_token_budget: u64::MAX,
+            compact_strategy: "weird".into(),
             ..super::AgentsConfig::default()
         }
         .normalized();
@@ -1595,6 +1629,8 @@ mod tests {
         assert_eq!(clamped.clarify_rounds, 1);
         assert_eq!(clamped.clarify_timeout_min, 5);
         assert_eq!(clamped.project_daily_budget, 1_000_000_000);
+        assert_eq!(clamped.task_token_budget, 1_000_000_000);
+        assert_eq!(clamped.compact_strategy, "summary");
         let zero = super::AgentsConfig {
             project_workers: 0,
             clarify_rounds: 9,

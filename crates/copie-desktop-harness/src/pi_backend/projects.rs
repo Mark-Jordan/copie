@@ -204,6 +204,9 @@ pub struct ProjectRecord {
     pub status: String,
     pub last_summary: String,
     pub model: Option<String>,
+    /// The task id of the latest Personal dispatch; token usage and the task
+    /// budget are attributed to it until the next dispatch.
+    pub active_task_id: Option<String>,
     /// Overrides the default 3 active workers; valid range 1..=4.
     pub worker_limit: Option<u32>,
     pub created_at_ms: i64,

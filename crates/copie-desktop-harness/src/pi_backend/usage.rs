@@ -24,6 +24,7 @@ pub struct DayUsage {
     pub day: i64,
     pub total_tokens: u64,
     pub by_project: BTreeMap<String, u64>,
+    pub by_task: BTreeMap<String, u64>,
     pub by_session: BTreeMap<String, u64>,
     pub by_role: BTreeMap<String, u64>,
     pub updated_at_ms: i64,
@@ -32,6 +33,10 @@ pub struct DayUsage {
 impl DayUsage {
     pub fn project_tokens(&self, project_id: &str) -> u64 {
         self.by_project.get(project_id).copied().unwrap_or(0)
+    }
+
+    pub fn task_tokens(&self, task_id: &str) -> u64 {
+        self.by_task.get(task_id).copied().unwrap_or(0)
     }
 
     pub fn role_tokens(&self, role: &str) -> u64 {
@@ -126,6 +131,7 @@ pub fn record_at(
     directory: &Path,
     now_ms: i64,
     project_id: Option<&str>,
+    task_id: Option<&str>,
     session_id: &str,
     role: &str,
     tokens: u64,
@@ -141,6 +147,10 @@ pub fn record_at(
     usage.total_tokens = usage.total_tokens.saturating_add(tokens);
     if let Some(project_id) = project_id.filter(|id| !id.trim().is_empty()) {
         let counter = usage.by_project.entry(project_id.to_string()).or_default();
+        *counter = counter.saturating_add(tokens);
+    }
+    if let Some(task_id) = task_id.filter(|id| !id.trim().is_empty()) {
+        let counter = usage.by_task.entry(task_id.to_string()).or_default();
         *counter = counter.saturating_add(tokens);
     }
     if !session_id.trim().is_empty() {
@@ -202,13 +212,23 @@ mod tests {
     fn records_tokens_per_day_project_session_and_role() {
         let directory = tempfile::tempdir().unwrap();
         let now = 10 * DAY_MS + 5_000;
-        record_at(directory.path(), now, Some("proj-1"), "lead-1", "project", 100);
-        let after = record_at(directory.path(), now + 1_000, Some("proj-1"), "worker-1", "worker", 40);
+        record_at(directory.path(), now, Some("proj-1"), Some("task-1"), "lead-1", "project", 100);
+        let after = record_at(
+            directory.path(),
+            now + 1_000,
+            Some("proj-1"),
+            Some("task-1"),
+            "worker-1",
+            "worker",
+            40,
+        );
         assert_eq!(after.day, 10);
         assert_eq!(after.total_tokens, 140);
         assert_eq!(after.project_tokens("proj-1"), 140);
         assert_eq!(after.project_tokens("missing"), 0);
         assert_eq!(after.role_tokens("worker"), 40);
+        assert_eq!(after.task_tokens("task-1"), 140);
+        assert_eq!(after.task_tokens("missing"), 0);
         assert_eq!(after.by_session.get("lead-1"), Some(&100));
 
         // A restart reads the persisted day back.

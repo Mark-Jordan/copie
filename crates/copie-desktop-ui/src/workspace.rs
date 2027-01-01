@@ -8652,6 +8652,15 @@ impl Workspace {
                     next
                 },
             ))
+            .child(toggle(
+                "settings-coordination",
+                "Parallel session notices",
+                agents.coordination,
+                |mut next| {
+                    next.coordination = !next.coordination;
+                    next
+                },
+            ))
             .child(choice(
                 "settings-project-workers",
                 "Workers per project",
@@ -8709,6 +8718,23 @@ impl Workspace {
                 },
             ))
             .child(choice(
+                "settings-compact-strategy",
+                "Compaction mode",
+                if agents.compact_strategy == "fresh" {
+                    crate::i18n::tr("Fresh window").to_string()
+                } else {
+                    crate::i18n::tr("Summary").to_string()
+                },
+                |mut next| {
+                    next.compact_strategy = if next.compact_strategy == "fresh" {
+                        "summary".to_string()
+                    } else {
+                        "fresh".to_string()
+                    };
+                    next
+                },
+            ))
+            .child(choice(
                 "settings-project-budget",
                 "Project daily token budget",
                 match agents.project_daily_budget {
@@ -8721,6 +8747,24 @@ impl Workspace {
                     next.project_daily_budget = choices
                         .iter()
                         .position(|value| *value == next.project_daily_budget)
+                        .map(|index| choices[(index + 1) % choices.len()])
+                        .unwrap_or(choices[0]);
+                    next
+                },
+            ))
+            .child(choice(
+                "settings-task-budget",
+                "Task token budget",
+                match agents.task_token_budget {
+                    0 => crate::i18n::tr("Off").to_string(),
+                    value if value >= 1_000_000 => format!("{}M", value / 1_000_000),
+                    value => format!("{}k", value / 1_000),
+                },
+                |mut next| {
+                    let choices = crate::config::TASK_TOKEN_BUDGET_CHOICES;
+                    next.task_token_budget = choices
+                        .iter()
+                        .position(|value| *value == next.task_token_budget)
                         .map(|index| choices[(index + 1) % choices.len()])
                         .unwrap_or(choices[0]);
                     next
@@ -8786,6 +8830,30 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
                         "Background wake lets the Personal Assistant resume an idle Project Lead for results, questions and blocked reports.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Advisory file-activity notices let parallel sessions in the same project tree see who edited a shared file before overwriting it.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Fresh window compacts without an LLM call by writing a deterministic handoff; Summary asks the model to summarize.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Task token budget warns at 80% and stops new workers at 100% for one dispatched task; Off keeps only the project daily budget.",
                     )),
             )
             .child(
