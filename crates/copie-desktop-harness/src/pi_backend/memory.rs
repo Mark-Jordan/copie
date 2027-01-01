@@ -46,6 +46,8 @@ pub const MEMORY_READ_MAX_PER_TURN: usize = 2;
 pub const MEMORY_RECALL_BUDGET_TOKENS: usize = 320;
 pub const MEMORY_RECALL_MAX_HITS: usize = 3;
 pub const MEMORY_ARCHIVE_MAX_FILES: usize = 20;
+pub const MEMORY_CONSOLIDATE_CANDIDATE_STALE_DAYS: i64 = 60;
+pub const MEMORY_CONSOLIDATE_PROBATION_STALE_DAYS: i64 = 90;
 pub const MEMORY_ARCHIVE_MESSAGE_MAX_CHARS: usize = 20_000;
 pub const MEMORY_READ_MAX_TOKENS: usize = 1500;
 pub const MEMORY_SUMMARY_MAX_CHARS: usize = 200;
@@ -522,7 +524,7 @@ struct IndexEntry {
 impl IndexEntry {
     fn active(&self, now_ms: i64) -> bool {
         let status = self.status.as_str();
-        if status == "deprecated" || status == "superseded" || status == "removed" {
+        if status == "deprecated" || status == "superseded" || status == "removed" || status == "expired" {
             return false;
         }
         if let Some(expires) = self.expires_at_ms {
@@ -880,7 +882,7 @@ impl MemoryStore {
                 meta.normalized_key.as_deref() == Some(normalized_key.as_str())
                     && !matches!(
                         meta.status.as_str(),
-                        "deprecated" | "superseded" | "removed"
+                        "deprecated" | "superseded" | "removed" | "expired"
                     )
             })
         }) {
@@ -1145,7 +1147,8 @@ impl MemoryStore {
             meta.status = status.clone();
         }
         if let Some(expires) = request.expires_at_ms {
-            meta.expires_at_ms = Some(expires);
+            // 0 clears an expiry so an expired entry can be restored.
+            meta.expires_at_ms = (expires > 0).then_some(expires);
         }
         meta.updated_at_ms = now_ms();
         write_sections(&location.path, &sections)?;
@@ -1661,7 +1664,7 @@ impl MemoryStore {
                     if parsed.expires_at_ms.is_some_and(|expires| expires > 0 && expires < now)
                         && !matches!(
                             parsed.status.as_str(),
-                            "deprecated" | "superseded" | "removed"
+                            "deprecated" | "superseded" | "removed" | "expired"
                         )
                     {
                         issues.push(json!({
@@ -1709,7 +1712,10 @@ impl MemoryStore {
             .candidates
             .iter()
             .filter(|candidate| {
-                !matches!(candidate.status.as_str(), "approved" | "rejected" | "conflict")
+                !matches!(
+                    candidate.status.as_str(),
+                    "approved" | "rejected" | "conflict" | "expired"
+                )
             })
             .count();
         if issues.len() > 200 {
@@ -1722,6 +1728,258 @@ impl MemoryStore {
                 "scopes_scanned": scopes_scanned,
                 "entries_scanned": entries_scanned,
                 "pending_candidates": pending_candidates,
+            },
+        }))
+    }
+
+    /// Deterministic maintenance ("sleep-time" without an LLM): reports and,
+    /// with `apply=true`, marks expired entries and stale pending candidates as
+    /// `expired`. Never deletes content; every write is backed up and audited,
+    /// and `memory_update(status=active)` can restore an expired entry.
+    pub fn consolidate(
+        &self,
+        caller: &MemoryCaller,
+        scope: Option<&str>,
+        apply: bool,
+    ) -> Result<Value, MemoryError> {
+        if caller.role == AgentRole::Worker {
+            return Err(worker_denied());
+        }
+        let requested = match scope.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => Some(value.to_string()),
+            None if caller.role == AgentRole::Personal => Some("all".to_string()),
+            None => None,
+        };
+        let scopes = self.search_scopes(caller, requested.as_deref())?;
+        let now = now_ms();
+        let stale_candidate_cutoff =
+            now.saturating_sub(MEMORY_CONSOLIDATE_CANDIDATE_STALE_DAYS * 86_400_000);
+        let stale_probation_cutoff =
+            now.saturating_sub(MEMORY_CONSOLIDATE_PROBATION_STALE_DAYS * 86_400_000);
+        let mut actions: Vec<Value> = Vec::new();
+        let mut expire_groups: Vec<(MemoryScope, String, Vec<String>)> = Vec::new();
+        let mut duplicate_keys = 0usize;
+        let mut stale_probation = 0usize;
+        for scope in &scopes {
+            let dir = self.scope_dir(scope, caller)?;
+            let meta = ScopeMeta {
+                scope: scope.key(),
+                project_id: match scope {
+                    MemoryScope::Project(id) => Some(id.clone()),
+                    _ => None,
+                },
+            };
+            let index = self.load_index(&dir, &meta)?;
+            let mut active_by_key: std::collections::HashMap<String, Vec<(String, String, String)>> =
+                std::collections::HashMap::new();
+            for entry in &index.entries {
+                if entry.active(now) {
+                    if let Some(key) = entry
+                        .normalized_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|key| !key.is_empty())
+                    {
+                        active_by_key
+                            .entry(key.to_string())
+                            .or_default()
+                            .push((
+                                entry.id.clone(),
+                                entry.file.clone(),
+                                entry.heading.clone(),
+                            ));
+                    }
+                }
+                if matches!(entry.status.as_str(), "active" | "probation")
+                    && entry
+                        .expires_at_ms
+                        .is_some_and(|expires| expires > 0 && expires < now)
+                {
+                    actions.push(json!({
+                        "kind": "expire_entry",
+                        "scope": entry.scope,
+                        "file": entry.file,
+                        "id": entry.id,
+                        "heading": entry.heading,
+                    }));
+                    if apply {
+                        if let Some(group) = expire_groups
+                            .iter_mut()
+                            .find(|(group_scope, file, _)| {
+                                group_scope.key() == scope.key() && file == &entry.file
+                            })
+                        {
+                            group.2.push(entry.id.clone());
+                        } else {
+                            expire_groups.push((
+                                scope.clone(),
+                                entry.file.clone(),
+                                vec![entry.id.clone()],
+                            ));
+                        }
+                    }
+                }
+                if entry.status == "probation"
+                    && entry.neg_streak >= 2
+                    && entry.use_count == 0
+                    && entry.updated_at_ms > 0
+                    && entry.updated_at_ms < stale_probation_cutoff
+                {
+                    stale_probation += 1;
+                    actions.push(json!({
+                        "kind": "review_stale_probation",
+                        "scope": entry.scope,
+                        "file": entry.file,
+                        "id": entry.id,
+                        "heading": entry.heading,
+                    }));
+                }
+            }
+            for (key, entries) in active_by_key {
+                if entries.len() > 1 {
+                    duplicate_keys += 1;
+                    actions.push(json!({
+                        "kind": "duplicate_active_key",
+                        "scope": scope.key(),
+                        "key": key,
+                        "entries": entries
+                            .iter()
+                            .map(|(id, file, heading)| json!({
+                                "id": id,
+                                "file": file,
+                                "heading": heading,
+                            }))
+                            .collect::<Vec<_>>(),
+                    }));
+                }
+            }
+        }
+
+        let mut stale_candidates: Vec<String> = Vec::new();
+        let include_candidates = caller.role == AgentRole::Personal
+            && matches!(
+                requested.as_deref(),
+                None | Some("all") | Some("global")
+            );
+        if include_candidates {
+            let store = self.load_candidates()?;
+            for candidate in &store.candidates {
+                if matches!(candidate.status.as_str(), "pending" | "needs_user")
+                    && candidate.updated_at_ms > 0
+                    && candidate.updated_at_ms < stale_candidate_cutoff
+                {
+                    stale_candidates.push(candidate.candidate_id.clone());
+                    actions.push(json!({
+                        "kind": "expire_candidate",
+                        "candidate_id": candidate.candidate_id,
+                        "title": candidate.title,
+                        "status": candidate.status,
+                        "confidence": candidate.confidence,
+                    }));
+                }
+            }
+        }
+
+        let mut expired_entries = 0usize;
+        let mut changed_scopes: Vec<MemoryScope> = Vec::new();
+        if apply {
+            for (scope, file, ids) in expire_groups {
+                let dir = self.scope_dir(&scope, caller)?;
+                let path = dir.join(&file);
+                let Ok(text) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let mut sections = parse_sections(&text);
+                let mut changed = false;
+                for section in &mut sections {
+                    let Some(meta) = section.meta.as_mut() else {
+                        continue;
+                    };
+                    if ids.iter().any(|id| id == &meta.id)
+                        && matches!(meta.status.as_str(), "active" | "probation")
+                    {
+                        meta.status = "expired".to_string();
+                        meta.updated_at_ms = now;
+                        changed = true;
+                        expired_entries += 1;
+                    }
+                }
+                if changed {
+                    let relative = path
+                        .strip_prefix(&self.root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    self.backup_file(&relative)?;
+                    write_sections(&path, &sections)?;
+                    if !changed_scopes
+                        .iter()
+                        .any(|existing| existing.key() == scope.key())
+                    {
+                        changed_scopes.push(scope);
+                    }
+                }
+            }
+            for scope in changed_scopes {
+                let dir = self.scope_dir(&scope, caller)?;
+                let meta = ScopeMeta {
+                    scope: scope.key(),
+                    project_id: match &scope {
+                        MemoryScope::Project(id) => Some(id.clone()),
+                        _ => None,
+                    },
+                };
+                self.rebuild_index(&dir, &meta)?;
+            }
+            if !stale_candidates.is_empty() {
+                let mut store = self.load_candidates()?;
+                let _ = self.backup_file("promotion/candidates.json");
+                let mut changed = false;
+                for candidate in &mut store.candidates {
+                    if stale_candidates
+                        .iter()
+                        .any(|id| id == &candidate.candidate_id)
+                    {
+                        candidate.status = "expired".to_string();
+                        candidate.updated_at_ms = now;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.save_candidates(&mut store)?;
+                }
+            }
+            let _ = self.audit(
+                "consolidate",
+                &json!({
+                    "scope": requested,
+                    "expired_entries": expired_entries,
+                    "expired_candidates": stale_candidates,
+                    "review_actions": actions
+                        .iter()
+                        .filter(|action| matches!(
+                            action.get("kind").and_then(Value::as_str),
+                            Some("review_stale_probation" | "duplicate_active_key")
+                        ))
+                        .count(),
+                }),
+            )?;
+        }
+
+        Ok(json!({
+            "ok": true,
+            "dry_run": !apply,
+            "applied": apply,
+            "actions": actions,
+            "summary": {
+                "expired_entries": if apply {
+                    expired_entries
+                } else {
+                    actions.iter().filter(|action| action.get("kind").and_then(Value::as_str) == Some("expire_entry")).count()
+                },
+                "stale_candidates": stale_candidates.len(),
+                "duplicate_keys": duplicate_keys,
+                "stale_probation": stale_probation,
             },
         }))
     }
@@ -2126,7 +2384,7 @@ impl MemoryStore {
                 if let Some(meta) = &section.meta {
                     if matches!(
                         meta.status.as_str(),
-                        "deprecated" | "superseded" | "removed"
+                        "deprecated" | "superseded" | "removed" | "expired"
                     ) {
                         continue;
                     }
@@ -2643,7 +2901,7 @@ impl MemoryStore {
                 meta.normalized_key.as_deref() == Some(normalized_key.as_str())
                     && !matches!(
                         meta.status.as_str(),
-                        "deprecated" | "superseded" | "removed"
+                        "deprecated" | "superseded" | "removed" | "expired"
                     )
             })
         }) {
@@ -4579,6 +4837,17 @@ pub(crate) fn doctor_at(store: &MemoryStore, caller: &Caller, args: &Value) -> R
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let scope = args.get("scope").and_then(Value::as_str);
     store.doctor(&caller, scope).map_err(error_string)
+}
+
+pub(crate) fn consolidate_at(
+    store: &MemoryStore,
+    caller: &Caller,
+    args: &Value,
+) -> Result<Value, String> {
+    let caller = caller.to_memory_caller().map_err(error_string)?;
+    let scope = args.get("scope").and_then(Value::as_str);
+    let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
+    store.consolidate(&caller, scope, apply).map_err(error_string)
 }
 
 pub(crate) fn topics_at(
@@ -6593,6 +6862,128 @@ mod tests {
             .auto_recall(&personal, "回答先给结论")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn consolidate_dry_run_apply_is_scoped_reversible_and_expires_stale_candidates() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project = MemoryCaller::project("lead-1", "proj-a");
+        let worker = MemoryCaller::worker("worker-1");
+
+        let expired = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "临时规则：过期后不再有效".into(),
+                    topic: Some("temporary".into()),
+                    title: Some("临时规则".into()),
+                    expires_at_ms: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let project_expired = store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "项目临时约定：过期后不再有效".into(),
+                    topic: Some("temporary".into()),
+                    title: Some("项目临时约定".into()),
+                    expires_at_ms: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // A stale pending candidate in the promotion queue.
+        let project_live = store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "项目经验：迁移前先备份".into(),
+                    topic: Some("lessons".into()),
+                    title: Some("迁移经验".into()),
+                    kind: Some("lesson".into()),
+                    promote_hint: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(project_live.candidate_id.is_some());
+        let mut candidates = store.load_candidates().unwrap();
+        for candidate in &mut candidates.candidates {
+            candidate.updated_at_ms = now_ms() - 61 * 86_400_000;
+        }
+        store.save_candidates(&mut candidates).unwrap();
+
+        // Project lead can only consolidate its own project, never global entries.
+        let project_dry = store.consolidate(&project, None, false).unwrap();
+        assert_eq!(project_dry["dry_run"], true);
+        assert_eq!(project_dry["summary"]["expired_entries"], 1);
+        assert_eq!(project_dry["summary"]["stale_candidates"], 0);
+        let global_file = store.root().join("topics").join("temporary.md");
+        let project_file = store
+            .project_dir("proj-a")
+            .join("topics")
+            .join("temporary.md");
+        assert!(fs::read_to_string(&global_file).unwrap().contains("\"active\""));
+        assert!(fs::read_to_string(&project_file).unwrap().contains("\"active\""));
+
+        // Dry-run is read-only.
+        let global_dry = store.consolidate(&personal, Some("all"), false).unwrap();
+        assert_eq!(global_dry["summary"]["expired_entries"], 2);
+        assert_eq!(global_dry["summary"]["stale_candidates"], 1);
+        assert!(fs::read_to_string(&global_file).unwrap().contains("\"active\""));
+        assert!(store.candidates(&personal, None, None).unwrap().len() == 1);
+
+        // Apply expires entries and stale candidates, with backups/audit.
+        let applied = store.consolidate(&personal, Some("all"), true).unwrap();
+        assert_eq!(applied["applied"], true);
+        assert_eq!(applied["summary"]["expired_entries"], 2);
+        assert_eq!(applied["summary"]["stale_candidates"], 1);
+        assert!(fs::read_to_string(&global_file).unwrap().contains("\"expired\""));
+        assert!(fs::read_to_string(&project_file).unwrap().contains("\"expired\""));
+        assert!(store.candidates(&personal, None, None).unwrap().is_empty());
+        let after = store.doctor(&personal, Some("all")).unwrap();
+        assert_eq!(after["ok"], true, "{after}");
+        // Hidden from search and injection after expiry.
+        let hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "临时规则".into(),
+                    scope: Some("all".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(hits.is_empty(), "{hits:?}");
+
+        // Reversible: restoring the entry via update makes it active again.
+        store
+            .update(
+                &personal,
+                UpdateRequest {
+                    id: expired.id.clone(),
+                    status: Some("active".into()),
+                    expires_at_ms: Some(0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let restored = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "临时规则".into(),
+                    scope: Some("global".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(restored.len(), 1);
+        assert!(store.consolidate(&worker, None, false).is_err());
+        let _ = project_expired;
     }
 
 }

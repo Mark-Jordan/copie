@@ -1736,7 +1736,9 @@ pub(super) fn handle_rpc(
         // Memory tools: the caller identity comes from the Bridge's session
         // records, never from the tool parameters.
         "memory_search" | "memory_save" | "memory_update" | "memory_forget"
-        | "memory_read" | "memory_doctor" => memory_rpc(ctx, caller_session_id, method, params),
+        | "memory_read" | "memory_doctor" | "memory_consolidate" => {
+            memory_rpc(ctx, caller_session_id, method, params)
+        }
         "memory_candidates" | "memory_promote" | "memory_reject" | "memory_feedback"
         | "memory_demote" => memory_promotion_rpc(ctx, caller_session_id, method, params),
         "memory_topics" => {
@@ -2748,6 +2750,7 @@ fn memory_rpc(
         "memory_forget" => memory::forget_at(store, &caller, &params),
         "memory_read" => memory::read_at(store, &caller, &params),
         "memory_doctor" => memory::doctor_at(store, &caller, &params),
+        "memory_consolidate" => memory::consolidate_at(store, &caller, &params),
         other => Err(format!("E_LIMIT: unknown memory method {other}")),
     };
     if result.is_ok() && (method == "memory_search" || method == "memory_read") {
@@ -6151,6 +6154,48 @@ mod tests {
         )
         .unwrap();
         assert!(no_recall["sections"].get("copie_memory_recall").is_none());
+
+        // Deterministic consolidation is dry-run by default and expires only
+        // entries whose expires_at has passed.
+        handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "临时发布窗口，过期后不再有效",
+                "scope": "global",
+                "topic": "temporary",
+                "title": "临时发布窗口",
+                "expires_at_ms": 1
+            }),
+        )
+        .unwrap();
+        let dry = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_consolidate",
+            &json!({"scope": "global"}),
+        )
+        .unwrap();
+        assert_eq!(dry["dry_run"], true);
+        assert!(dry["summary"]["expired_entries"].as_u64().unwrap() >= 1);
+        let temporary_file = ctx.memory_store.root().join("topics").join("temporary.md");
+        let before_apply = fs::read_to_string(&temporary_file).unwrap();
+        assert!(!before_apply.contains("\"expired\""));
+        let applied = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_consolidate",
+            &json!({"scope": "global", "apply": true}),
+        )
+        .unwrap();
+        assert_eq!(applied["applied"], true);
+        assert!(applied["summary"]["expired_entries"].as_u64().unwrap() >= 1);
+        let after_apply = fs::read_to_string(&temporary_file).unwrap();
+        assert!(after_apply.contains("\"expired\""));
+        let worker_consolidate =
+            handle_rpc(&ctx, "w1", "memory_consolidate", &json!({})).unwrap_err();
+        assert!(worker_consolidate.starts_with("E_SCOPE_DENIED"), "{worker_consolidate}");
 
         // Read-only doctor is exposed to Personal/Project and reports healthy memory.
         let doctor = handle_rpc(

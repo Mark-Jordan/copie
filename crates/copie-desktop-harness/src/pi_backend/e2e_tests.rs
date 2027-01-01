@@ -2098,6 +2098,36 @@ fn memory_behavior(request: &MockRequest) -> MockReply {
     if role == "user" && last.contains("E2E_MEMORY_AUTO_RECALL") {
         return MockReply::Text("E2E_MEMORY_AUTO_RECALLED".into());
     }
+    if role == "user" && last.contains("E2E_MEMORY_EXPIRED_SAVE") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "memory_save".into(),
+                arguments: json!({
+                    "text": "临时发布窗口，过期后不再有效",
+                    "scope": "global",
+                    "topic": "temporary",
+                    "title": "临时发布窗口",
+                    "expires_at_ms": 1
+                }),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("topics/temporary.md") {
+        return MockReply::Text("E2E_MEMORY_EXPIRED_SAVED".into());
+    }
+    if role == "user" && last.contains("E2E_MEMORY_CONSOLIDATE") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "memory_consolidate".into(),
+                arguments: json!({"scope": "global", "apply": true}),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("Applied:") {
+        return MockReply::Text("E2E_MEMORY_CONSOLIDATED".into());
+    }
     MockReply::Text("FALLBACK_MEMORY".into())
 }
 
@@ -2205,6 +2235,39 @@ fn scenario_memory_save_and_recall() -> Result<(), String> {
     }
     if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_AUTO_RECALLED", E2E_TIMEOUT) {
         return Err("auto recall turn did not finish".into());
+    }
+
+    // Deterministic consolidation marks an expired entry without deleting it.
+    send_prompt(&bridge, &session, "E2E_MEMORY_EXPIRED_SAVE 记住临时发布窗口");
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_EXPIRED_SAVED", E2E_TIMEOUT) {
+        return Err("expired entry save turn did not finish".into());
+    }
+    let temporary_file = subagents::state_dir()
+        .join("memory")
+        .join("topics")
+        .join("temporary.md");
+    let before = std::fs::read_to_string(&temporary_file)
+        .map_err(|error| format!("topics/temporary.md missing: {error}"))?;
+    if !before.contains("\"active\"") {
+        return Err(format!("temporary entry was not active before consolidation: {before}"));
+    }
+    send_prompt(&bridge, &session, "E2E_MEMORY_CONSOLIDATE 清理过期记忆");
+    let consolidated = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool" && request.last_text().contains("Applied:")
+    });
+    if consolidated.is_none() {
+        return Err(format!(
+            "memory_consolidate did not return an applied summary: {:?}",
+            tool_result_texts(&server)
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_CONSOLIDATED", E2E_TIMEOUT) {
+        return Err("consolidation turn did not finish".into());
+    }
+    let after = std::fs::read_to_string(&temporary_file)
+        .map_err(|error| format!("topics/temporary.md missing after consolidation: {error}"))?;
+    if !after.contains("\"expired\"") {
+        return Err(format!("consolidation did not mark the entry expired: {after}"));
     }
     let _ = env;
     Ok(())

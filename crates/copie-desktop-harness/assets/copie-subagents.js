@@ -72,6 +72,7 @@ const ROLE_TOOL_MATRIX = {
       "memory_read",
       "memory_topics",
       "memory_doctor",
+      "memory_consolidate",
       "memory_candidates",
       "memory_promote",
       "memory_reject",
@@ -99,6 +100,7 @@ const ROLE_TOOL_MATRIX = {
       "memory_read",
       "memory_topics",
       "memory_doctor",
+      "memory_consolidate",
       "memory_feedback",
     ],
   },
@@ -134,6 +136,7 @@ const NEW_TOOL_NAMES = [
   "memory_read",
   "memory_topics",
   "memory_doctor",
+  "memory_consolidate",
   "memory_candidates",
   "memory_promote",
   "memory_reject",
@@ -1195,6 +1198,27 @@ export default function copieSubagents(pi) {
           1200,
           400,
         );
+      },
+    },
+    {
+      name: "memory_consolidate",
+      label: "Consolidate Memory",
+      description:
+        "Deterministic memory maintenance (no LLM): dry-run reports expired entries, stale pending candidates, stale probation and duplicate active keys; apply=true marks expired entries and stale pending candidates as expired (backed up and audited, never deleted; restore an entry with memory_update status=active).",
+      promptSnippet: "Run dry-run memory consolidation to find expired/stale entries",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", description: "global | project:<id> | all (Personal default all)" },
+          apply: { type: "boolean", description: "Default false (dry-run). true applies expire actions." },
+        },
+        additionalProperties: false,
+      },
+      method: "memory_consolidate",
+      render: (result) => {
+        const summary = result?.summary || {};
+        const actions = Array.isArray(result?.actions) ? result.actions.length : 0;
+        return `${result?.dry_run ? "Dry-run" : "Applied"}: ${actions} action(s), expired entries=${summary.expired_entries ?? 0}, stale candidates=${summary.stale_candidates ?? 0}, duplicate keys=${summary.duplicate_keys ?? 0}, stale probation=${summary.stale_probation ?? 0}.`;
       },
     },
     {

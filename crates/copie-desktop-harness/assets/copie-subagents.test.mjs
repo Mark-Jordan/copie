@@ -200,6 +200,8 @@ async function scenarioPersonalTools() {
     "memory_search",
     "memory_read",
     "memory_topics",
+    "memory_doctor",
+    "memory_consolidate",
     "memory_candidates",
     "memory_promote",
     "memory_reject",
@@ -269,6 +271,8 @@ async function scenarioProjectTools() {
     "memory_search",
     "memory_read",
     "memory_topics",
+    "memory_doctor",
+    "memory_consolidate",
     "memory_feedback",
   ]) {
     assert.ok(active.includes(allowed), `project lead must have ${allowed}: ${active}`);
