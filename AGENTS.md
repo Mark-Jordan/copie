@@ -44,6 +44,19 @@
   both public packages, then review both images before the separate website import.
   Never substitute a build checkout, draft, live session, or a redrawn UI.
 
+## Command Safety
+
+- Never run an unbounded recursive search from the filesystem root (`find /`,
+  `grep -r /`, `ls -R /`). Scope every search to the workspace or a known
+  directory. A root search on Windows can run for hours without producing a
+  usable result.
+- Give every shell command an explicit timeout, and start long work as a short
+  bounded step that is then polled, so progress and failure stay visible while
+  it runs.
+- When a command produces no output or runs longer than expected, stop it and
+  report that instead of waiting. Silence is a result: say so and change
+  approach rather than letting a command hold the session.
+
 ## Testing
 
 - For visual inspection, run `python3 scripts/screenshot.py target/ui-review.png`.
