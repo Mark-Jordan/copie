@@ -589,10 +589,11 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     let (tx, rx) = channel();
     let ctx_thread = ctx.clone();
     let worker_id = new_id.clone();
+    let worker_tx = tx.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("pi-session-{new_id}"))
         .spawn(move || {
-            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
+            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None, worker_tx);
             sessions::clear_personal_live(&worker_id);
         });
     if let Err(error) = spawned {
@@ -756,10 +757,11 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
     // pi has not written this session's file yet, so the catalog learns about
     // it from this marker until the first message flushes the file.
     sessions::mark_personal_live(&session_id);
+    let worker_tx = tx.clone();
     if std::thread::Builder::new()
         .name(format!("pi-session-{session_id}"))
         .spawn(move || {
-            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None);
+            session_worker(&worker_id, rpc, Some(state), rx, ctx_thread, None, worker_tx);
             sessions::clear_personal_live(&worker_id);
         })
         .is_err()
@@ -831,6 +833,7 @@ fn spawn_create(
             context.control.bind_token(&session_token, &session_id);
             let session = session_info_from_state(&session_id, &state, Some(&cwd));
             let (tx, rx) = channel();
+            let worker_tx = tx.clone();
             lock_workers(&context.workers).insert(session_id.clone(), tx);
             // Notify before the worker emits history so the panel exists first.
             let _ = updates.send(Update::SessionCreated { session, request_id });
@@ -838,7 +841,15 @@ fn spawn_create(
             let _ = std::thread::Builder::new()
                 .name(format!("pi-session-{session_id}"))
                 .spawn(move || {
-                    session_worker(&session_id, rpc, Some(state), rx, thread_context, None);
+                    session_worker(
+                        &session_id,
+                        rpc,
+                        Some(state),
+                        rx,
+                        thread_context,
+                        None,
+                        worker_tx,
+                    );
                 });
         });
 }
@@ -953,6 +964,10 @@ struct WorkerState {
     deferred_prompts: Vec<DeferredPrompt>,
     /// Whether pi reported `compaction_start` without a matching end.
     compacting: bool,
+    /// The worker's own command sender. `/clear` moves the worker to the new
+    /// session id pi reports, and the bridge routes by that key, so the worker
+    /// has to re-register itself to keep receiving commands.
+    self_tx: Option<Sender<PiSessionCommand>>,
 }
 
 /// A prompt held back because pi refuses submissions during compaction.
@@ -1024,6 +1039,7 @@ impl WorkerState {
             run_trigger: RunTrigger::Resume,
             deferred_prompts: Vec::new(),
             compacting: false,
+            self_tx: None,
         }
     }
 
@@ -1599,16 +1615,27 @@ impl WorkerState {
                 });
                 false
             }
-            SessionOperation::Clear => {
+            SessionOperation::Clear => match self.clear_session(rpc) {
+                ClearOutcome::Failed(reason) => {
+                    let _ = self.updates.send(Update::CommandFailed {
+                        session_id: self.session_id.clone(),
+                        reason,
+                    });
+                    false
+                }
                 // A fresh pi session has a new id; let the workspace heal the
                 // panel into a new draft instead of silently swapping ids.
-                let _ = rpc.request(json!({"type": "new_session"}), Duration::from_secs(15));
-                let _ = self.updates.send(Update::SessionMissing {
-                    session_id: self.session_id.clone(),
-                    reason: "session cleared".into(),
-                });
-                true
-            }
+                ClearOutcome::Replaced { previous_id } => {
+                    let _ = self.updates.send(Update::SessionMissing {
+                        session_id: previous_id,
+                        reason: "session cleared".into(),
+                    });
+                    true
+                }
+                // The Personal Agent keeps its worker: the panel is swapped in
+                // place, so the conversation stays one Personal session.
+                ClearOutcome::Personal => false,
+            },
             SessionOperation::Rewind(ordinal) => {
                 if self.streaming {
                     let _ = self.updates.send(Update::CommandFailed {
@@ -1632,6 +1659,62 @@ impl WorkerState {
             | SessionOperation::AppletAction { .. }
             | SessionOperation::CloseApplet(_) => false,
         }
+    }
+
+    /// Start a fresh pi session for `/clear`. A plain session keeps the existing
+    /// heal path; the Personal Agent must keep its ownership, directory and
+    /// role, so its record moves to the new id and the panel is replaced in
+    /// place instead of healing into an unrelated draft.
+    fn clear_session(&mut self, rpc: &PiRpc) -> ClearOutcome {
+        if let Err(reason) = rpc.request(json!({"type": "new_session"}), Duration::from_secs(15)) {
+            return ClearOutcome::Failed(reason);
+        }
+        let previous_id = self.session_id.clone();
+        let state = rpc.request_default(json!({ "type": "get_state" })).ok();
+        let new_id = state
+            .as_ref()
+            .and_then(|state| state.get("sessionId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|id| *id != previous_id);
+        let personal = projects::load_personal_at(&self.ctx.personal_dir)
+            .filter(|record| record.session_id == previous_id);
+        // Without the replacement id the session cannot be followed, so a plain
+        // panel heals instead of staying on a session pi has left. The Personal
+        // Agent must not heal: that would recreate it as a plain session in the
+        // default directory instead of keeping its own identity.
+        let Some(new_id) = new_id else {
+            return match personal {
+                Some(_) => ClearOutcome::Failed(
+                    tr("pi started a new session but did not report its id").into(),
+                ),
+                None => ClearOutcome::Replaced { previous_id },
+            };
+        };
+        let Some(previous) = personal else {
+            return ClearOutcome::Replaced { previous_id };
+        };
+        let session_file = state
+            .as_ref()
+            .and_then(|state| state.get("sessionFile"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let meta = match move_personal_after_clear(&self.ctx, &previous, &new_id, session_file) {
+            Ok(meta) => meta,
+            Err(reason) => return ClearOutcome::Failed(reason),
+        };
+        // Register the new id before the panel can ask to watch it, so the swap
+        // never races a resume of a session pi has not written yet.
+        if let Some(tx) = &self.self_tx {
+            rekey_worker(&self.ctx, &previous_id, &new_id, tx);
+        }
+        self.session_id = new_id;
+        self.streaming = false;
+        let _ = self.updates.send(Update::PersonalRelocated {
+            session: meta.info("idle"),
+            previous_session_id: previous_id,
+        });
+        ClearOutcome::Personal
     }
 
     /// Truncate pi's context so it ends just before user prompt `ordinal`
@@ -2227,6 +2310,65 @@ impl WorkerActivity {
     }
 }
 
+/// What `/clear` did to the session that asked for it.
+enum ClearOutcome {
+    /// The runtime refused to start a fresh session.
+    Failed(String),
+    /// A plain session: pi moved to a new id and the panel heals into a draft.
+    Replaced { previous_id: String },
+    /// The Personal Agent: its record moved to the new id and the panel is
+    /// replaced in place, so the conversation never leaves the Personal slot.
+    Personal,
+}
+
+/// Move the Personal Agent's ownership to the session `/clear` left behind.
+///
+/// `personal.json` is the only place that records which id is the Personal
+/// Agent, so leaving it on the cleared id is what dropped the panel into a
+/// plain session in the home directory on the next heal.
+fn move_personal_after_clear(
+    ctx: &BridgeContext,
+    previous: &projects::PersonalRecord,
+    new_id: &str,
+    session_file: Option<String>,
+) -> Result<sessions::SessionMeta, String> {
+    let mut record = previous.clone();
+    record.previous_session_ids.push(previous.session_id.clone());
+    record.session_id = new_id.to_string();
+    record.session_file = session_file;
+    record.updated_at_ms = subagents::now_ms();
+    projects::save_personal_at(&ctx.personal_dir, &record)?;
+    if let Some(mut old_record) = ctx.subagents.get(&previous.session_id) {
+        old_record.role = None;
+        old_record.label = subagents::personal_previous_label();
+        old_record.updated_at_ms = subagents::now_ms();
+        ctx.subagents.put(old_record);
+    }
+    sessions::clear_personal_live(&previous.session_id);
+    sessions::mark_personal_live(new_id);
+    // The control token still authorizes the same agent under its new id.
+    ctx.control
+        .reparent_session(&previous.session_id, new_id);
+    ctx.subagents
+        .reparent_children(&previous.session_id, new_id);
+    ctx.subagents.move_pending(&previous.session_id, new_id);
+    Ok(sessions::find_session(new_id).unwrap_or_else(|| sessions::personal_meta(&record)))
+}
+
+/// Route the live worker under the id its pi process now reports. The bridge
+/// only holds the sender registered at creation and the receiver still belongs
+/// to this worker, so the worker re-registers its own sender under the new key.
+fn rekey_worker(
+    ctx: &BridgeContext,
+    previous_id: &str,
+    new_id: &str,
+    self_tx: &Sender<PiSessionCommand>,
+) {
+    let mut map = lock_workers(&ctx.workers);
+    map.remove(previous_id);
+    map.insert(new_id.to_string(), self_tx.clone());
+}
+
 fn session_worker(
     session_id: &str,
     rpc: PiRpc,
@@ -2234,6 +2376,7 @@ fn session_worker(
     commands: Receiver<PiSessionCommand>,
     context: BridgeContext,
     subagent: Option<SubagentBinding>,
+    self_tx: Sender<PiSessionCommand>,
 ) {
     let updates = context.updates.clone();
     let mut state = WorkerState::new(
@@ -2242,6 +2385,10 @@ fn session_worker(
         subagent,
         context.clone(),
     );
+    state.self_tx = Some(self_tx);
+    // A cleared session moves to the id pi reports; keep the cleanup paths on
+    // whichever id this worker currently owns.
+    let mut current = session_id.to_string();
     let initial_state = match initial {
         Some(state) => state,
         None => match fetch_state(&rpc) {
@@ -2304,6 +2451,7 @@ fn session_worker(
                 stop = true;
                 break;
             }
+            current.clone_from(&state.session_id);
         }
         if stop {
             detached = true;
@@ -2322,8 +2470,8 @@ fn session_worker(
         }
         if activity.timed_out(Instant::now())
             && !state.streaming
-            && !lock_watched(&context.watched).contains(session_id)
-            && !sessions::is_live_personal(session_id)
+            && !lock_watched(&context.watched).contains(&current)
+            && !sessions::is_live_personal(&current)
         {
             // A command routed while we were deciding must be handled, not
             // dropped. Holding the workers lock keeps routing out until the
@@ -2333,7 +2481,7 @@ fn session_worker(
                 match commands.try_recv() {
                     Ok(command) => Some(command),
                     Err(_) => {
-                        map.remove(session_id);
+                        map.remove(&current);
                         None
                     }
                 }
@@ -2344,6 +2492,7 @@ fn session_worker(
                     detached = true;
                     break;
                 }
+                current.clone_from(&state.session_id);
                 continue;
             }
             let reason = format!(
@@ -2370,10 +2519,10 @@ fn session_worker(
             binding.deliver_report("crashed", &reason);
         }
         let _ = updates.send(Update::SessionLost {
-            session_id: session_id.to_string(),
+            session_id: current.clone(),
             reason,
         });
-        lock_workers(&context.workers).remove(session_id);
+        lock_workers(&context.workers).remove(&current);
     }
     rpc.shutdown();
 }
@@ -2403,6 +2552,39 @@ mod tests {
             updated_at_ms: 7,
             bytes: 12,
         }
+    }
+
+    #[test]
+    fn clearing_the_personal_session_moves_its_record_to_the_new_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = subagents::test_context_with(directory.path());
+        let previous = projects::PersonalRecord {
+            session_id: "personal-old".into(),
+            session_file: Some("/tmp/personal-old.jsonl".into()),
+            cwd: "/home/user".into(),
+            previous_session_ids: Vec::new(),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        };
+        projects::save_personal_at(&ctx.personal_dir, &previous).unwrap();
+
+        let meta = move_personal_after_clear(
+            &ctx,
+            &previous,
+            "personal-new",
+            Some("/tmp/personal-new.jsonl".into()),
+        )
+        .expect("moving the record must succeed");
+
+        let record = projects::load_personal_at(&ctx.personal_dir).unwrap();
+        assert_eq!(record.session_id, "personal-new");
+        assert_eq!(record.previous_session_ids, vec!["personal-old"]);
+        assert_eq!(record.session_file.as_deref(), Some("/tmp/personal-new.jsonl"));
+        assert_eq!(record.cwd, "/home/user", "the directory must not move");
+        assert_eq!(record.created_at_ms, 1, "the agent keeps its creation time");
+        assert!(record.updated_at_ms >= 2);
+        assert_eq!(meta.id, "personal-new");
+        assert_eq!(meta.cwd.as_deref(), Some("/home/user"));
     }
 
     #[test]

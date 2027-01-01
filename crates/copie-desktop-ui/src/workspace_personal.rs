@@ -383,6 +383,87 @@ mod tests {
     }
 
     #[gpui::test]
+    fn cleared_personal_session_keeps_its_notice_and_stays_personal(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (bridge, commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            let old = personal("session_fox_old", Some("/home/user"));
+            workspace.sessions = vec![old.clone()];
+            workspace.active = workspace.open_session(old, cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        while commands.try_recv().is_ok() {}
+
+        let panel = workspace.read_with(vcx, |workspace, _| {
+            workspace.slots[workspace.active].panel.clone()
+        });
+        panel.update(vcx, |panel, cx| {
+            panel.items.push(crate::panel::Item::User("old question".into()));
+            panel
+                .items
+                .push(crate::panel::Item::Assistant("old answer".into()));
+            panel.clear_conversation();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+
+        // The Bridge moved Personal ownership to the id pi reported.
+        workspace.update(vcx, |workspace, cx| {
+            workspace.apply(
+                Update::PersonalRelocated {
+                    session: personal("session_owl_new", Some("/home/user")),
+                    previous_session_id: "session_fox_old".into(),
+                },
+                cx,
+            );
+            workspace.apply(
+                Update::History {
+                    session_id: "session_owl_new".into(),
+                    messages: Vec::new(),
+                    images: Vec::new(),
+                },
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        assert_eq!(panel_session(&workspace, vcx), "session_owl_new");
+        workspace.read_with(vcx, |workspace, cx| {
+            let panel = workspace.slots[workspace.active].panel.read(cx);
+            assert_eq!(
+                panel.items.len(),
+                1,
+                "the cleared transcript must not come back: {:?}",
+                *panel.items
+            );
+            assert!(matches!(panel.items[0], crate::panel::Item::ContextCleared));
+            let current = workspace
+                .personal_session()
+                .expect("the panel is still the Personal Agent");
+            assert_eq!(current.session_id, "session_owl_new");
+            assert_eq!(current.role.as_deref(), Some("personal"));
+            assert_eq!(current.working_dir.as_deref(), Some("/home/user"));
+        });
+        let mut created = Vec::new();
+        while let Ok(command) = commands.try_recv() {
+            if matches!(
+                command,
+                Command::CreateSession { .. } | Command::CreateRemoteSession { .. }
+            ) {
+                created.push(command);
+            }
+        }
+        assert!(
+            created.is_empty(),
+            "a cleared Personal session must never heal into a plain session"
+        );
+    }
+
+    #[gpui::test]
     fn relocate_folder_picker_sends_relocate_command_only_on_confirm(
         cx: &mut gpui::TestAppContext,
     ) {

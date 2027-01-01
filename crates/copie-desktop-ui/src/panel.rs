@@ -299,6 +299,10 @@ pub enum Item {
     CacheMiss(cache_miss::CacheMissNotice),
     /// pi asked for a dialog the desktop cannot display, so it was refused.
     ExtensionDialog(extension_dialog::ExtensionDialogNotice),
+    /// `/clear` ended the previous context here. Keeping the boundary in the
+    /// transcript means an emptied panel never reads like a session that had no
+    /// conversation, and a later history reply cannot fill the old rows back in.
+    ContextCleared,
     /// An applet instance placed in this transcript that is not anchored to
     /// a tool call. Only ever a derived render row, never stored in `items`.
     #[serde(skip)]
@@ -2408,10 +2412,7 @@ impl Panel {
                     self.streaming_text.clear();
                     self.streaming_reasoning.clear();
                 }
-                "/clear" => self.run_session_operation(
-                    SessionOperation::Clear,
-                    crate::i18n::tr("Conversation history cleared."),
-                ),
+                "/clear" => self.clear_conversation(),
                 "/compact" => self.run_session_operation(
                     SessionOperation::Compact,
                     crate::i18n::tr("Context compacted."),
@@ -2659,18 +2660,54 @@ impl Panel {
         true
     }
 
-    fn run_session_operation(&mut self, operation: SessionOperation, _message: impl Into<String>) {
+    fn run_session_operation(&mut self, operation: SessionOperation, message: impl Into<String>) {
         if self.is_side_document() || self.preview_state.is_some() {
+            return;
+        }
+        if matches!(operation, SessionOperation::Clear) {
+            self.clear_conversation();
             return;
         }
         self.bridge.send(Command::SessionOperation {
             session_id: self.session_id.clone(),
             operation,
         });
-        self.items.push(Item::Assistant(
-            crate::i18n::tr("Requested the session change. The conversation will refresh after the runtime confirms it.")
-                .into(),
-        ));
+        self.items.push(Item::Assistant(message.into()));
+    }
+
+    /// `/clear` drops the visible conversation at once and leaves one notice
+    /// marking where the cleared context ended. The runtime confirms with a new
+    /// session; that confirmation keeps only this row, so the old transcript
+    /// can never come back into view.
+    pub(crate) fn clear_conversation(&mut self) {
+        if self.is_side_document() || self.preview_state.is_some() {
+            return;
+        }
+        self.bridge.send(Command::SessionOperation {
+            session_id: self.session_id.clone(),
+            operation: SessionOperation::Clear,
+        });
+        self.startup_layout = None;
+        self.image_pane_selected = None;
+        self.response_stats = response_stats::Tracker::default();
+        self.streaming_text.clear();
+        self.streaming_reasoning.clear();
+        // Every row index below belonged to the conversation that just ended.
+        self.pending_users.clear();
+        self.accepted_users.clear();
+        self.local_echoes.clear();
+        self.prompt_times.clear();
+        self.expanded_prompts.clear();
+        self.hovered_prompt = None;
+        self.pinned_prompt_history = None;
+        self.pending_rewind = None;
+        self.reconnect_response = None;
+        self.provisional_items = 0;
+        self.provisional_task = None;
+        *self.items = vec![Item::ContextCleared];
+        self.transcript_measurements.dirty = true;
+        self.stick_to_bottom = true;
+        self.transcript_list.scroll_to_end();
     }
 
     fn submit_command_prompt(&mut self, prompt: &str, cx: &mut Context<Self>) {
@@ -4171,6 +4208,32 @@ impl Panel {
             Item::ExtensionDialog(notice) => {
                 self.render_extension_dialog_notice(index, notice, window, cx)
             }
+            Item::ContextCleared => div()
+                .debug_selector(|| "context-cleared-notice".into())
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(1.))
+                        .bg(Theme::global().PANEL_BORDER),
+                )
+                .child(
+                    div()
+                        .text_size(markdown::scaled_px(11.))
+                        .text_color(Theme::global().TEXT_DIM)
+                        .child(text_selection::plain(
+                            self.transcript_selection.clone(),
+                            format!("{index}-context-cleared"),
+                            crate::i18n::tr("Context cleared by /clear."),
+                            window,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
             Item::ResponseStats(stats) => stats.render(index).into_any_element(),
             Item::User(text) if jcode_sdk::todo::is_auto_poke_message(text) => {
                 self.render_auto_poke_notice(index, text, window, cx)
@@ -6170,6 +6233,7 @@ fn role_of(item: &Item) -> Option<&'static str> {
         | Item::Stopped(_)
         | Item::CacheMiss(_)
         | Item::ExtensionDialog(_)
+        | Item::ContextCleared
         | Item::Applet(_)
         | Item::Error(_) => None,
     }
@@ -9926,6 +9990,62 @@ mod tests {
                 operation: SessionOperation::Clear,
             }) if session_id == "session-a"
         ));
+    }
+
+    #[gpui::test]
+    fn slash_clear_empties_the_transcript_and_marks_where_it_ended(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| crate::input::bind_keys(cx));
+        let (bridge, commands) = crate::harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace =
+                crate::workspace::Workspace::for_test(crate::learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            workspace.push_test_panel("session-clear", cx);
+            workspace
+        });
+        let mut panel = None;
+        workspace.update(vcx, |workspace, _| panel = workspace.test_panel(0));
+        let panel = panel.expect("test panel exists");
+        panel.update(vcx, |panel, cx| {
+            panel.items.push(Item::User("what broke?".into()));
+            panel.items.push(Item::Assistant("a stale answer".into()));
+            panel.pending_users.push_back(0);
+            panel.streaming_text = "half a thought".into();
+            cx.notify();
+        });
+        vcx.update(|window, cx| {
+            let handle = panel.read(cx).input.read(cx).focus_handle.clone();
+            window.focus(&handle, cx);
+        });
+
+        vcx.simulate_input("/clear");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+
+        assert!(matches!(
+            commands.recv_timeout(std::time::Duration::from_millis(100)),
+            Ok(Command::SessionOperation {
+                session_id,
+                operation: SessionOperation::Clear,
+            }) if session_id == "session-clear"
+        ));
+        panel.read_with(vcx, |panel, _| {
+            assert_eq!(
+                panel.items.len(),
+                1,
+                "the cleared conversation must leave only its boundary: {:?}",
+                *panel.items
+            );
+            assert!(matches!(panel.items[0], Item::ContextCleared));
+            assert!(panel.pending_users.is_empty());
+            assert!(panel.streaming_text.is_empty());
+        });
+        assert!(
+            vcx.debug_bounds("context-cleared-notice").is_some(),
+            "the clear notice has to render, not be replaced by the next frame"
+        );
     }
 
     #[gpui::test]

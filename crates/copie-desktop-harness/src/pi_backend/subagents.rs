@@ -1221,6 +1221,22 @@ impl ControlInfo {
             .retain(|_, bound| bound != session_id);
     }
 
+    /// Keep the tokens that authorize a session valid after it moves to a new
+    /// id (pi starts a fresh session on `/clear`) instead of revoking them and
+    /// leaving the agent unable to call back.
+    pub(super) fn reparent_session(&self, previous: &str, session_id: &str) {
+        let mut tokens = self
+            .tokens
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for bound in tokens.values_mut() {
+            if bound == previous {
+                bound.clear();
+                bound.push_str(session_id);
+            }
+        }
+    }
+
     pub(super) fn session_for_token(&self, token: &str) -> Option<String> {
         self.tokens
             .lock()
@@ -2153,6 +2169,7 @@ fn spawn_child_inner(
     let worker_id = child_id.clone();
     let worker_ctx = ctx.clone();
     let worker_binding = binding.clone();
+    let worker_tx = tx.clone();
     if let Err(error) = std::thread::Builder::new()
         .name(format!("pi-session-{child_id}"))
         .spawn(move || {
@@ -2163,6 +2180,7 @@ fn spawn_child_inner(
                 rx,
                 worker_ctx,
                 Some(worker_binding),
+                worker_tx,
             );
         })
     {
@@ -2254,10 +2272,11 @@ pub(super) fn start_resume(ctx: &BridgeContext, session_id: &str) -> Result<(), 
     let (tx, rx) = channel();
     let ctx_thread = ctx.clone();
     let worker_id = session_id.to_string();
+    let worker_tx = tx.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("pi-session-{session_id}"))
         .spawn(move || {
-            session_worker(&worker_id, rpc, None, rx, ctx_thread, binding);
+            session_worker(&worker_id, rpc, None, rx, ctx_thread, binding, worker_tx);
         })
         .map_err(|error| format!("could not start session worker: {error}"));
     if let Err(error) = spawned {

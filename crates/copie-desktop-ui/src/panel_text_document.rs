@@ -139,6 +139,7 @@ fn fingerprint(item: &Item, prompt_expanded: bool, tool_expanded: bool) -> u64 {
         }
         Item::CacheMiss(notice) => notice.text().hash(&mut state),
         Item::ExtensionDialog(notice) => notice.text().hash(&mut state),
+        Item::ContextCleared => {}
         Item::Image(_) | Item::ResponseStats(_) | Item::Todos(_) => {}
         Item::Applet(instance) => instance.hash(&mut state),
     }
@@ -277,6 +278,10 @@ pub(super) fn segments_with_display(
             push(format!("background-summary-{index}"), summary.clone());
         }
         Item::CacheMiss(notice) => push(format!("{index}-kv-cache-miss"), notice.text()),
+        Item::ContextCleared => push(
+            format!("{index}-context-cleared"),
+            crate::i18n::tr("Context cleared by /clear.").to_string(),
+        ),
         Item::ExtensionDialog(notice) => {
             push(format!("{index}-extension-dialog-heading"), notice.heading());
             if let Some(title) = notice.title_line() {

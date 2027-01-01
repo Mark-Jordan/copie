@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- `/clear` in the Personal Assistant now actually clears the conversation and says so: the transcript is emptied immediately and ends with a divider plus “Context cleared by /clear.” instead of the old generic “Requested the session change…” line that left every earlier message on screen. The pi backend also keeps the cleared Personal session personal — it moves `personal.json` (new session id, old id appended, same directory), the live-session marker, the control token and any child/pending ownership to the new id and swaps the panel in place, so `/clear` can no longer drop the Personal Assistant into a plain session in the default directory (covered by `copie-desktop-harness` and `copie-desktop-ui` tests; the notice state needs a live `/clear`, so it stays text-only).
+
 - Switching models while a turn is running now applies to the next prompt instead of only updating the composer label. The desktop sends the switch before any queued or steered message, the pi backend re-asserts the selected model before every prompt (failing the send instead of silently using the old model), and the legacy session worker applies a deferred switch before draining queued input or auto-retrying (covered by `copie-desktop-ui` and `copie-desktop-harness` tests plus the live pi E2E scenario `live_model_switch_during_turn_e2e`).
 
 - A prompt sent while the agent is compacting no longer fails with “message failed: Cannot submit a prompt while compaction is in progress”. The desktop now treats that refusal as backpressure: it holds the prompt, shows **Compacting context** while it waits, and delivers the message automatically once compaction ends (covered by `copie-desktop-harness` tests; the race needs a live compaction, so it stays text-only).

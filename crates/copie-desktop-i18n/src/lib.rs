@@ -619,6 +619,7 @@ zh_hans_table! {
     "Usage: `/rewind <message number|undo>`." => "用法：`/rewind <消息编号|undo>`。",
     "Use `/rewind <message number>` to rewind, or `/rewind undo` to restore." => "使用 `/rewind <消息编号>` 回退，或用 `/rewind undo` 恢复。",
     "Conversation history cleared." => "对话历史已清空。",
+    "Context cleared by /clear." => "上下文已通过 /clear 清除。",
     "Context compacted." => "上下文已压缩。",
     "Checking for copie updates…" => "正在检查 copie 更新…",
     "copie is already checking for updates." => "copie 已在检查更新。",

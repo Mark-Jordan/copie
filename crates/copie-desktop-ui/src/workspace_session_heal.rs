@@ -9,6 +9,15 @@ use super::*;
 
 impl Workspace {
     pub(super) fn heal_missing_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        // The Personal Agent owns its own session record (`personal.json`), so
+        // healing it here would recreate it as a plain session in the default
+        // directory. Only a replacement the Bridge reports moves it.
+        if self
+            .personal_session()
+            .is_some_and(|session| session.session_id == session_id)
+        {
+            return;
+        }
         self.set_cloud_transport_connected(session_id, false);
         self.sessions.retain(|s| s.session_id != session_id);
 
