@@ -1,6 +1,6 @@
 # Personal Agent（默认会话窗口）— 用户可见行为
 
-> 设计定稿：`docs/personal-agent-design.md`（v19）。接口/数据契约：`docs/personal-agent-contract.md`。
+> 设计定稿：`docs/personal-agent-design.md`（v20）。接口/数据契约：`docs/personal-agent-contract.md`。
 > 记忆系统：`docs/personal-agent-memory.md`。本文只写桌面端用户能看到、能操作的部分。
 
 ## 1. 启动与固定会话
@@ -77,7 +77,22 @@
 置顶的 Personal 行（无子行）、Agent 创建的项目组（Project Lead + 6 种 worker 功能各自的
 颜色与 pill）、以及用户自己的项目组。用于检查 v16 侧栏的配色、底纹与分组。
 
-## 7. MVP 未包含（阶段 2/3）
+## 7. 工具与职责边界（v20）
+
+- **Personal 是完整 Agent**：保留普通 Agent 的全部工具能力（读/搜/写/改文件、shell、
+  后台命令、MCP、skills 等），不再在工具层禁用 `bash`/`edit`/`write`/MCP/skills。
+  它可以用这些工具查证仓库/项目事实、补全用户省略的需求、回答问题和完成必要的小事。
+- **默认分工是软约束**：Personal 默认优先理解、转译、补全真实意图，再拆分/派发给最合适的
+  项目总管，尽量不亲自实施具体开发任务；是否亲自做由提示词中的效率×成本判断，而不是
+  工具硬限制。项目总管同理：默认把实现交给 worker，但保留普通工具以便核实与最小必要操作。
+- **仅协作协议工具按角色收窄**：Personal 用 `project_*`/`ask_user`/`question_answer` 管理
+  项目总管与问题；项目总管用 `subagent`/`swarm` 管理 worker；worker 不可派生、只通过
+  `subagent_report` 回报。这些是协作角色定义，不是普通能力阉割。
+- **派发必须补全需求**：`project_dispatch` 必须带结构化 `intent`（IntentBrief），至少包含
+  `goal`、`scope_in`、`scope_out`、`acceptance_criteria`、`refs`；缺项会被 Bridge 拒绝并
+  返回缺项，Personal 应先查证/补全（必要时问用户）再派发，不能把模糊原话直接甩给项目总管。
+
+## 8. MVP 未包含（阶段 2/3）
 
 - Personal transcript 里的项目总览/回报卡片、交互式问题卡片、问题中心、代答记录查看。
 - 面板头部的目录徽标点击切换（当前入口在侧栏 Personal 行的悬停动作）。

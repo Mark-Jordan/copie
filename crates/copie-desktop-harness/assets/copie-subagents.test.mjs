@@ -158,22 +158,24 @@ async function scenarioPersonalTools() {
   await pi.emit("session_start");
   const active = pi.activeTools();
   for (const denied of [
-    "bash",
-    "edit",
-    "write",
     "subagent",
     "swarm",
     "subagent_send",
     "subagent_report",
-    "bash_task",
-    "codemode",
-    "tool_search",
-    "mcp__serena__find_symbol",
   ]) {
     assert.ok(!active.includes(denied), `personal must not have ${denied}: ${active}`);
   }
   for (const allowed of [
     "read",
+    "bash",
+    "edit",
+    "write",
+    "grep",
+    "ls",
+    "bash_task",
+    "codemode",
+    "tool_search",
+    "mcp__serena__find_symbol",
     "project_list",
     "project_create",
     "project_dispatch",
@@ -202,14 +204,14 @@ async function scenarioPersonalTools() {
   assert.ok(pi.tools.has("project_dispatch"));
   assert.ok(pi.tools.has("memory_promote"));
   assert.ok(calls.some((call) => call.method === "config"));
-  // Personal skips the installed coding-skills list (~14.6k tokens).
+  // Personal is a full agent and keeps the normal skills list.
   const event = {
     messageType: "user",
     prompt: "hi",
     systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
   };
   await pi.emit("before_agent_start", event, testContext());
-  assert.deepEqual(event.systemPromptOptions.skills, []);
+  assert.deepEqual(event.systemPromptOptions.skills, [{ name: "tdd" }]);
   await close();
 }
 
@@ -222,8 +224,6 @@ async function scenarioProjectTools() {
   await pi.emit("session_start");
   const active = pi.activeTools();
   for (const denied of [
-    "edit",
-    "write",
     "ask_user",
     "project_dispatch",
     "project_answer",
@@ -234,15 +234,17 @@ async function scenarioProjectTools() {
     "memory_promote",
     "memory_reject",
     "memory_demote",
-    "codemode",
-    "tool_search",
-    "mcp__serena__find_symbol",
   ]) {
     assert.ok(!active.includes(denied), `project lead must not have ${denied}: ${active}`);
   }
   for (const allowed of [
     "bash",
     "read",
+    "edit",
+    "write",
+    "codemode",
+    "tool_search",
+    "mcp__serena__find_symbol",
     "subagent",
     "swarm",
     "subagent_send",
@@ -269,7 +271,7 @@ async function scenarioProjectTools() {
     systemPromptOptions: { sections: {}, skills: [{ name: "tdd" }] },
   };
   await pi.emit("before_agent_start", event, testContext());
-  assert.deepEqual(event.systemPromptOptions.skills, []);
+  assert.deepEqual(event.systemPromptOptions.skills, [{ name: "tdd" }]);
   await close();
 }
 
@@ -531,7 +533,19 @@ async function scenarioToolCalls() {
   const ctx = testContext("personal-1");
   const dispatch = await pi.tools.get("project_dispatch").execute(
     "call-1",
-    { project_id: "proj-a", task: "改登录页", involved_projects: ["proj-a"], ops: ["read", "write"] },
+    {
+      project_id: "proj-a",
+      task: "改登录页",
+      intent: {
+        goal: "让登录页支持记住我",
+        scope_in: ["登录页"],
+        scope_out: ["注册页"],
+        acceptance_criteria: ["勾选后重启仍保持登录"],
+        refs: ["src/login.rs"],
+      },
+      involved_projects: ["proj-a"],
+      ops: ["read", "write"],
+    },
     undefined,
     undefined,
     ctx,
@@ -540,7 +554,7 @@ async function scenarioToolCalls() {
   assert.ok(dispatchCall, "project_dispatch uses project_send");
   assert.equal(dispatchCall.params.kind, "dispatch");
   assert.equal(dispatchCall.params.project_id, "proj-a");
-  assert.equal(dispatchCall.params.task, "改登录页");
+  assert.equal(dispatchCall.params.intent.goal, "让登录页支持记住我");
   assert.deepEqual(dispatchCall.params.involved_projects, ["proj-a"]);
   assert.ok(dispatch.content[0].text.includes("accepted"));
 

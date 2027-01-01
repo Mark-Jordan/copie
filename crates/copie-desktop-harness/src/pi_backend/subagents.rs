@@ -1259,9 +1259,8 @@ pub(super) fn base_options(
     session_token: &str,
 ) -> PiSpawnOptions {
     let mut options = PiSpawnOptions::default();
-    // Personal and project sessions never need MCP: no servers connect and no
-    // MCP tools reach the model. Workers keep MCP.
-    options.no_mcp = matches!(env.role.as_str(), "personal" | "project");
+    // Every role keeps the normal agent toolset (including MCP): role
+    // boundaries are a prompt-level soft constraint, not a tool cutoff.
     // pi must read and write only copie's own agent directory, never the
     // stock `~/.pi/agent`. Setting the variables also overrides any inherited
     // values from the shell that launched the desktop.
@@ -2746,17 +2745,34 @@ fn project_send(
     let now = now_ms();
     match kind.as_str() {
         "dispatch" => {
-            let task = param_string(params, "task")
-                .ok_or_else(|| "E_LIMIT: task is required".to_string())?;
+            let task_id = projects::new_id("task");
+            let message_id = projects::new_id("msg");
+            // A dispatch must carry a completed IntentBrief: the project lead
+            // cannot see the Personal conversation, so a raw one-line user
+            // message is not a usable requirement. The Bridge renders the
+            // structured intent into the task segment and reports every
+            // missing required field at once.
             let intent = params
                 .get("intent")
                 .or_else(|| params.get("intent_brief"))
                 .filter(|value| value.is_object());
-            let segment = match intent {
-                Some(fields) => prompts::render_task(prompts::TaskTemplate::ProjectDispatch, fields)
-                    .map_err(|error| error.to_string())?,
-                None => task.clone(),
+            let Some(intent) = intent else {
+                return Err(
+                    "E_INVALID: project_dispatch requires a structured intent (IntentBrief) with goal, scope_in, scope_out, acceptance_criteria and refs; fill missing user/project context before dispatching".into(),
+                );
             };
+            let mut fields = intent.clone();
+            if fields
+                .get("task_id")
+                .and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                if let Some(object) = fields.as_object_mut() {
+                    object.insert("task_id".into(), json!(task_id));
+                }
+            }
+            let segment = prompts::render_task(prompts::TaskTemplate::ProjectDispatch, &fields)
+                .map_err(|error| error.to_string())?;
             // Cross-project declaration: Personal's dispatch authorizes the
             // target projects/directories for this task only.
             let ops = grants::parse_ops(params)?;
@@ -2764,8 +2780,6 @@ fn project_send(
             let expiry_mode = param_string(params, "expiry_mode");
             let stale_ttl_ms = params.get("stale_ttl").and_then(Value::as_i64);
             let max_lifetime_ms = params.get("max_lifetime").and_then(Value::as_i64);
-            let task_id = projects::new_id("task");
-            let message_id = projects::new_id("msg");
             let mut targets: Vec<(Option<String>, String)> = Vec::new();
             for involved in string_list(params, "involved_projects") {
                 let target = ctx
@@ -4618,6 +4632,13 @@ mod tests {
                 "project_id": "proj-1",
                 "kind": "dispatch",
                 "task": "Update the backend contract",
+                "intent": {
+                    "goal": "Update the backend contract",
+                    "scope_in": ["contract"],
+                    "scope_out": ["unrelated services"],
+                    "acceptance_criteria": ["contract matches the new API"],
+                    "refs": ["src/contract.rs"]
+                },
                 "allowed_roots": [target.path().to_string_lossy()],
                 "ops": ["read", "write"],
                 "memory_topics": ["interfaces"]
@@ -4638,6 +4659,17 @@ mod tests {
             content.contains(&format!("[Message from {}]", personal_display_name())),
             "{content}"
         );
+        assert!(content.contains("## 任务 task-"), "the Bridge injects task_id: {content}");
+        // A raw one-line dispatch without a completed IntentBrief is refused.
+        let missing = handle_rpc(
+            &ctx,
+            "personal-1",
+            "project_send",
+            &json!({"project_id": "proj-1", "kind": "dispatch", "task": "x"}),
+        )
+        .unwrap_err();
+        assert!(missing.starts_with("E_INVALID:"), "{missing}");
+        assert!(missing.contains("IntentBrief"), "{missing}");
 
         // A dispatch that names another project creates a grant with read-only
         // memory access limited to the declared topics.
@@ -4659,6 +4691,13 @@ mod tests {
                 "project_id": "proj-1",
                 "kind": "dispatch",
                 "task": "Change the contract",
+                "intent": {
+                    "goal": "Change the contract",
+                    "scope_in": ["contract"],
+                    "scope_out": ["unrelated services"],
+                    "acceptance_criteria": ["contract matches the new API"],
+                    "refs": ["src/contract.rs"]
+                },
                 "involved_projects": ["proj-2"],
                 "ops": ["read"],
                 "memory_topics": ["interfaces"]
@@ -4680,6 +4719,13 @@ mod tests {
                 "project_id": "proj-1",
                 "kind": "dispatch",
                 "task": "x",
+                "intent": {
+                    "goal": "x",
+                    "scope_in": ["x"],
+                    "scope_out": ["unrelated"],
+                    "acceptance_criteria": ["x"],
+                    "refs": ["x"]
+                },
                 "involved_projects": ["proj-nope"]
             }),
         )
@@ -4980,8 +5026,9 @@ mod tests {
         assert_eq!(value("COPIE_AGENT_ROLE"), Some("project".into()));
         assert_eq!(value("COPIE_PROJECT_ID"), Some("proj-1".into()));
         assert_eq!(value("COPIE_WORKER_FUNCTION"), None);
-        // Personal and project sessions never connect MCP servers.
-        assert!(options.no_mcp);
+        // Every role keeps MCP: role boundaries are a prompt-level soft
+        // constraint, not a tool cutoff.
+        assert!(!options.no_mcp);
         let prompt = options.append_system_prompt.unwrap();
         let expected = prompts::static_system(&prompts::PromptProfile::project_lead())
             .unwrap()
@@ -4992,7 +5039,7 @@ mod tests {
             role: "personal".into(),
             ..Default::default()
         };
-        assert!(base_options(&ctx, None, &personal, "token").no_mcp);
+        assert!(!base_options(&ctx, None, &personal, "token").no_mcp);
 
         let worker = AgentEnv {
             role: "worker".into(),
@@ -5000,7 +5047,6 @@ mod tests {
             worker_function: Some("verify".into()),
         };
         let options = base_options(&ctx, None, &worker, "token");
-        // Workers keep MCP.
         assert!(!options.no_mcp);
         let value = |key: &str| {
             options

@@ -151,7 +151,7 @@ project_id: Option<String>,
 worker_function: Option<String>,  // dev|verify|review|research|docs|general；默认 general
 needs_user: Option<bool>,
 question_id: Option<String>,
-prompt_version: Option<String>,   // 如 "common:v2,personal:v7"
+prompt_version: Option<String>,   // 如 "common:v2,personal:v10"
 prompt_hash: Option<String>,
 task_brief: Option<String>,       // 渲染后的任务段（IntentBrief/TaskBrief 产物）
 ```
@@ -209,7 +209,7 @@ struct TaskBrief {
 |---|---|---|
 | `project_list` | `{}` | `{projects:[{project_id,name,root,status,last_summary,agent_session_id,updated_at_ms}]}` |
 | `project_create` | `{name, root?, goal?}` | `{project_id, agent_session_id, status, created_dir}`；同 canonical root 幂等；缺省 root = `<personal cwd>/<slug>`（允许自动建目录，拒绝 `..`/符号链接穿越，已存在非空目录直接登记，失败回滚条目） |
-| `project_send` | `{project_id, kind:"dispatch"\|"answer", task?, intent?, mode?:"auto"\|"steer"\|"follow_up", answer?, question_id?, basis?, involved_projects?, allowed_roots?, ops?, memory_topics?, expiry_mode?, stale_ttl?, max_lifetime?}` | dispatch: `{accepted, delivery, grant_ids?}`；answer: `{accepted, delivery, question_id?}`（`project_dispatch`/`project_answer` 工具共用此 RPC，按 `kind` 区分） |
+| `project_send` | `{project_id, kind:"dispatch"\|"answer", task?, intent, mode?:"auto"\|"steer"\|"follow_up", answer?, question_id?, basis?, involved_projects?, allowed_roots?, ops?, memory_topics?, expiry_mode?, stale_ttl?, max_lifetime?}` | dispatch: `{accepted, delivery, grant_ids?}`；answer: `{accepted, delivery, question_id?}`（`project_dispatch`/`project_answer` 工具共用此 RPC，按 `kind` 区分）；dispatch 必须带结构化 `intent`（IntentBrief），Bridge 自动补 `task_id` 并渲染任务段，缺必填字段（`goal`/`scope_in`/`scope_out`/`acceptance_criteria`/`refs`）返回 `E_INVALID` |
 | `project_clarify` | `{project_id, question_id, questions:[{q,why,impact,expected?}]}` | `{accepted, clarify_round}`；≤4 问、≤3 轮、≤400 字，超限拒绝 |
 | `project_status` | `{project_id?, detail?:"summary"\|"full"\|"grants"}` | `{projects:[...]}`；默认不含 worker |
 | `ask_user` | `{background, question, options?, recommendation?, project_id?, question_id?, urgency?}` | `{question_id, state}`；写 QuestionRecord、置项目 `waiting_user`；卡片 ≤600 字/≤3 问 |
@@ -220,6 +220,8 @@ struct TaskBrief {
 | `personal_relocate` | `{working_dir}` | 与 `Command::RelocatePersonal` 同处理：fork 新 Personal 会话、更新 `personal.json`、`reparent_children`/`move_pending`，发 `Update::PersonalRelocated { session, previous_session_id }` |
 
 扩展工具名（`copie-subagents.js`，B 实现）：`project_list`、`project_create`、`project_dispatch`、`project_answer`、`project_clarify`、`project_status`、`ask_user`（仅 `role=personal`）；`request_cross_project_access`、`cross_project_grants`、`memory_search/memory_save/memory_update`（`role=project`）；`memory_*` + `memory_candidates/memory_promote/memory_reject/memory_feedback/memory_demote`（仅 `role=personal`）。工具 → RPC 映射固定为：`project_dispatch→project_send(kind=dispatch)`、`project_answer→project_send(kind=answer)`，其余同名。
+
+**角色工具矩阵（v20 修正）**：普通 Agent 工具（`read`/`grep`/`find`/`ls`/`edit`/`write`/`bash`/`powershell`/`bash_task`、`codemode`/`tool_search`/`mcp__*`、skills）对所有角色保留；只有协作协议工具按角色收窄：Personal 用 `project_*`/`ask_user`/`question_answer`，项目总管用 `subagent`/`swarm`/`subagent_send`/`subagent_status`/`subagent_abort`，worker 只保留 `subagent_report`（swarm worker 加 `swarm_post`）。「Personal 默认不亲自实施、项目总管默认不亲自实现」是提示词软约束，不是工具层禁用。
 
 ### 2.2 现有 RPC 的扩展参数
 
@@ -234,7 +236,7 @@ struct TaskBrief {
 
 - `E_SCOPE_DENIED` — 越权访问记忆/项目/会话（如写 global、写对方项目记忆、worker 调记忆工具、跨 scope 读）。
 - `E_SCOPE_AUTH_REQUIRED` — 跨 root/跨项目无有效 grant；载荷含 `required{target_project_id?, target_root, ops, paths}`、`how_to_authorize[]`、`request_tool="request_cross_project_access"`。
-- `E_ROLE_TOOL_DENIED` — 角色工具矩阵禁止（Personal 调写/执行、项目总管调 `edit`/`write`/实现类命令、verify/review 调写）。
+- `E_ROLE_TOOL_DENIED` — 协作协议工具/角色权限禁止（例如 worker 派生或调用 `project_*`、项目总管调用 Personal 专属工具、verify/review 调写）。普通读写/命令/MCP 工具不再因 Personal 或项目总管角色被硬禁。
 - `E_TEST_EVIDENCE_REQUIRED` — dev/改代码 result 缺 `test_evidence` 或 `test_integrity`，或声称 pass 无证据。
 - `E_TEST_INTEGRITY` — `test_changes` 非空但缺 `reason`/`spec_ref`/`assertions_changed`，或跳过/删除测试未声明理由。
 - 其他上限拒绝（clarify 超轮次、卡片超字数、超 worker 上限、消息超限）返回 `E_LIMIT: ...`（A 统一实现；B 只透传，不硬编码别的字符串）。
@@ -265,8 +267,8 @@ independent_verification: Option<{ by_worker_function: "verify"|"review", worker
 
 | profile key | 组成 | 版本 |
 |---|---|---|
-| `personal` | common + `roles/personal.md` | common **v2** / personal **v7** |
-| `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v7** |
+| `personal` | common + `roles/personal.md` | common **v2** / personal **v10** |
+| `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v8** |
 | `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v2** / worker_base **v4** / worker_functions **v2** |
 
 任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。

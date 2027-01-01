@@ -461,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_and_project_processes_get_no_mcp_and_workers_do() {
+    fn no_mcp_flag_is_forwarded_when_requested() {
         let args = |options: &PiSpawnOptions| -> Vec<String> {
             pi_args(None, options)
                 .into_iter()

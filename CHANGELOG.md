@@ -6,6 +6,8 @@
 
 - Settings → Terminal now has separate **Terminal panel shell** and **Agent shell** choices. Agent commands honor the selected shell (including a configured Git Bash path), expose only the matching shell tool (`bash` or `powershell`) to the agent, and pick up changes in already-open sessions before their next turn instead of silently falling back to PowerShell.
 
+- The Personal Assistant keeps the full normal agent toolset (file read/search/edit/write, shell and background commands, MCP and skills) instead of being hard-limited to read-only tools. Its default role — complete the user's intent and route work to the right project lead — is now a prompt-level soft constraint, and `project_dispatch` requires a structured IntentBrief so the project lead receives a self-contained requirement.
+
 ### copie 0.9.4
 
 - Editing or resending a prompt after a failed turn no longer shows a false "pi did not rewind the session" error when the session was compacted: the rewind now verifies that pi moved the active leaf to the prompt's parent instead of comparing current-context user message counts, and it picks the prompt from the active branch so earlier rewinds cannot shift the numbering.
