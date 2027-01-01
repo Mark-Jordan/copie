@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- Settings → Providers now ships a curated preset list of 14 common providers instead of 44 long-tail presets. OpenAI, Anthropic, Google, DeepSeek, OpenRouter, xAI, Groq, Mistral, Moonshot/Kimi, Z.AI, MiniMax, GitHub Copilot, OpenAI Codex, and Kimi For Coding remain built in; other OpenAI- or Anthropic-compatible APIs are added with **Add custom provider**, and the list footer now points there.
+
 - Settings → Agents can bind a model to each agent tier — Personal Assistant, Project Lead, and Workers — from the enabled, configured models. Leaving a tier on Default keeps every agent on the same current model, so single-model setups are unchanged. Bound models apply to new and resumed sessions and to running sessions on their next turn; a model that was later disabled or removed falls back to the current model instead of breaking session startup. Agent prompts also now let the Personal Assistant handle small tasks directly and let a Project Lead self-execute tiny low-risk tasks (defaulting to one worker unless parallel work pays for the extra startup), shortening the chain for small requests.
 - Renaming a provider or model in Settings → Providers now updates the provider name under the composer input and the `/model` picker headers, and clearing a display name restores the default. Provider settings also gain All / Configured / Custom list filters, a wider dialog, an unsaved-changes indicator, a Refresh action, delete confirmation, capped model lists with Show all, editable optional model fields, and Fetch that preserves hand-edited names and metadata. The OAuth sign-in command now uses the same bundled pi runtime the desktop launches.
 

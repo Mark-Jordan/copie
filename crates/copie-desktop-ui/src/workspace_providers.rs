@@ -1664,7 +1664,7 @@ impl Workspace {
                     .flex_none()
                     .text_size(px(9.0))
                     .text_color(theme.TEXT_FAINT)
-                    .child(tr("Missing a provider? Install a Pi extension, then reopen this page.")),
+                    .child(tr("Missing a provider? Add a custom provider for any OpenAI- or Anthropic-compatible API, or install a Pi extension.")),
             )
             .into_any_element()
     }

@@ -22,38 +22,49 @@ from PIL import Image
 from windows_screenshots import capture
 
 
-EXPECTED_STATE = [
-    "sidebar=Settings",
-    "providers section=providers",
-    "selected=acme-local",
-    "filter=Configured",
-    "configured=[acme-local=Acme Local (2 models), deepseek=My DeepSeek (1 models)]",
-]
+EXPECTED_STATES = {
+    "providers": [
+        "sidebar=Settings",
+        "providers section=providers",
+        "selected=acme-local",
+        "filter=Configured",
+        "presets=14",
+        "configured=[acme-local=Acme Local (2 models), deepseek=My DeepSeek (1 models)]",
+    ],
+    "providers-catalog": [
+        "sidebar=Settings",
+        "providers section=providers",
+        "selected=openai",
+        "filter=All",
+        "presets=14",
+        "configured=[]",
+    ],
+}
 
 
-def verify(out_dir: Path):
-    state_path = out_dir / "providers.state.txt"
-    image_path = out_dir / "providers.png"
+def verify_state(out_dir: Path, name: str):
+    state_path = out_dir / f"{name}.state.txt"
+    image_path = out_dir / f"{name}.png"
     if not state_path.is_file():
         raise AssertionError(f"missing state dump: {state_path}")
     if not image_path.is_file():
         raise AssertionError(f"missing screenshot: {image_path}")
     state = state_path.read_text(encoding="utf-8")
-    for expected in EXPECTED_STATE:
+    for expected in EXPECTED_STATES[name]:
         if expected not in state:
-            raise AssertionError(f"state is missing {expected!r}:\n{state}")
+            raise AssertionError(f"{name}: state is missing {expected!r}:\n{state}")
     image = Image.open(image_path).convert("RGB")
     if image.width < 1200 or image.height < 800:
-        raise AssertionError(f"screenshot is unexpectedly small: {image.size}")
+        raise AssertionError(f"{name}: screenshot is unexpectedly small: {image.size}")
     colors = Counter(image.getdata())
     if len(colors) < 100:
-        raise AssertionError(f"screenshot looks blank: only {len(colors)} colors")
+        raise AssertionError(f"{name}: screenshot looks blank: only {len(colors)} colors")
     return {
         "screenshot": str(image_path),
         "size": list(image.size),
         "distinct_colors": len(colors),
         "state": str(state_path),
-        "checks": EXPECTED_STATE,
+        "checks": EXPECTED_STATES[name],
     }
 
 
@@ -67,8 +78,11 @@ def main():
         raise SystemExit("accept-providers.py uses the native Windows offline screenshot harness")
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    capture("providers", args.binary.resolve(strict=True), out_dir, args.timeout)
-    evidence = verify(out_dir)
+    binary = args.binary.resolve(strict=True)
+    evidence = {}
+    for name in EXPECTED_STATES:
+        capture(name, binary, out_dir, args.timeout)
+        evidence[name] = verify_state(out_dir, name)
     (out_dir / "acceptance.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print("Providers acceptance passed: " + json.dumps(evidence, ensure_ascii=False))
 

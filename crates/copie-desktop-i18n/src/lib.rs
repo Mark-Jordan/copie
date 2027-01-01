@@ -258,6 +258,7 @@ zh_hans_table! {
     "Manage API keys, endpoints, and models for Pi." => "管理 Pi 的 API 密钥、端点和模型。",
     "Max tokens" => "最大输出 Token",
     "Missing a provider? Install a Pi extension, then reopen this page." => "缺少提供商？安装 Pi 扩展后重新打开此页面。",
+    "Missing a provider? Add a custom provider for any OpenAI- or Anthropic-compatible API, or install a Pi extension." => "缺少提供商？可为任意兼容 OpenAI 或 Anthropic 接口的 API 添加自定义提供商，或安装 Pi 扩展。",
     "Model id" => "模型 ID",
     "Model id: {}" => "模型 ID：{}",
     "Model ids" => "模型 ID",

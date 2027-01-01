@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// Curated preset providers: common services that need a dedicated endpoint,
+/// auth flow, or model list. Other OpenAI/Anthropic-compatible APIs belong in
+/// Settings > Providers > Add custom provider instead of the preset catalog.
 const CATALOG_JSON: &str = include_str!("../assets/provider-catalog.json");
 const PREFERENCES_FILE: &str = "copie-providers.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -23,49 +26,19 @@ const MAX_ERROR_BODY: usize = 300;
 
 const POPULAR_PROVIDERS: &[&str] = &[
     "openai",
+    "openai-codex",
     "anthropic",
     "google",
+    "github-copilot",
     "deepseek",
     "openrouter",
-    "groq",
     "xai",
+    "groq",
     "mistral",
     "moonshotai",
-    "zai",
     "kimi-coding",
-    "cerebras",
-    "github-copilot",
-    "azure",
-    "amazon-bedrock",
-    "google-vertex",
-    "huggingface",
-    "together",
-    "fireworks",
-    "baseten",
-    "nvidia",
+    "zai",
     "minimax",
-    "vercel-ai-gateway",
-    "cloudflare-ai-gateway",
-    "cloudflare-workers-ai",
-    "opencode",
-    "opencode-go",
-    "qwen-token-plan",
-    "xiaomi",
-    "meta",
-    "ant-ling",
-    "typesafe",
-    "radius",
-    "google-ai-ultra",
-    "openai-codex",
-    "zai-coding-cn",
-    "moonshotai-cn",
-    "minimax-cn",
-    "qwen-token-plan-cn",
-    "qwen-token-plan-individual",
-    "qwen-token-plan-individual-cn",
-    "xiaomi-token-plan-ams",
-    "xiaomi-token-plan-cn",
-    "xiaomi-token-plan-sgp",
 ];
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -2477,7 +2450,30 @@ mod tests {
     #[test]
     fn catalog_is_available_and_has_expected_providers() {
         let catalog = catalog();
-        assert!(catalog.len() > 40);
+        let ids = catalog
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            vec![
+                "openai",
+                "openai-codex",
+                "anthropic",
+                "google",
+                "github-copilot",
+                "deepseek",
+                "openrouter",
+                "xai",
+                "groq",
+                "mistral",
+                "moonshotai",
+                "kimi-coding",
+                "zai",
+                "minimax",
+            ],
+            "the preset catalog stays curated; long-tail compatible APIs use custom providers"
+        );
         let deepseek = catalog_provider("deepseek").expect("deepseek");
         assert_eq!(deepseek.name, "DeepSeek");
         assert_eq!(deepseek.base_url, "https://api.deepseek.com");

@@ -5124,11 +5124,19 @@ impl Workspace {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
+            let presets = self
+                .providers_ui
+                .settings
+                .providers
+                .iter()
+                .filter(|provider| provider.builtin)
+                .count();
             format!(
-                "\nproviders section={} selected={} filter={:?} configured=[{configured}]",
+                "\nproviders section={} selected={} filter={:?} presets={} configured=[{configured}]",
                 self.settings_section.id(),
                 self.providers_ui.selected.as_deref().unwrap_or("-"),
                 self.providers_ui.filter,
+                presets,
             )
         } else {
             String::new()
