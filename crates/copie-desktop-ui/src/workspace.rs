@@ -884,6 +884,8 @@ pub struct Workspace {
     providers_ui: provider_settings::ProviderState,
     skills_ui: skill_settings::SkillState,
     settings_return_view: Option<SidebarView>,
+    /// Which per-tier agent model picker is expanded in Settings.
+    agent_model_picker: Option<&'static str>,
     /// Track bounds for the settings background-opacity slider, filled by its
     /// canvas so pointer events map to the current slider width.
     background_opacity_slider_bounds:
@@ -1252,6 +1254,7 @@ impl Workspace {
             providers_ui: provider_settings::ProviderState::new(cx),
             skills_ui: skill_settings::SkillState::new(),
             settings_return_view: None,
+            agent_model_picker: None,
             background_opacity_slider_bounds: Default::default(),
             worktrees: sidebar_worktrees::State::default(),
             tutorial_page: 0,
@@ -1692,6 +1695,7 @@ impl Workspace {
             settings_open: false,
             settings_section: SettingsSection::default(),
             settings_return_view: None,
+            agent_model_picker: None,
             providers_ui: provider_settings::ProviderState::new_for_test(cx),
             skills_ui: skill_settings::SkillState::new_for_test(),
             background_opacity_slider_bounds: Default::default(),
@@ -8341,6 +8345,143 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Enabled, configured model routes offered by the per-tier model picker.
+    fn agent_model_options(&self) -> Vec<(String, String)> {
+        let mut options = Vec::new();
+        let mut seen = HashSet::new();
+        for provider in &self.providers_ui.settings.providers {
+            if !provider.enabled || !provider.configured {
+                continue;
+            }
+            for model in &provider.models {
+                if !model.enabled {
+                    continue;
+                }
+                let key = format!("{}/{}", provider.id, model.id);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let model_name = if model.name.trim().is_empty() {
+                    model.id.as_str()
+                } else {
+                    model.name.as_str()
+                };
+                options.push((key, format!("{} · {}", provider.name, model_name)));
+            }
+        }
+        options.sort_by(|left, right| left.1.to_lowercase().cmp(&right.1.to_lowercase()));
+        options
+    }
+
+    fn render_agent_model_row(
+        &self,
+        tier: &'static str,
+        label: &'static str,
+        route: &str,
+        apply: fn(crate::config::AgentsConfig, String) -> crate::config::AgentsConfig,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let options = self.agent_model_options();
+        let display = if route.trim().is_empty() {
+            crate::i18n::tr("Default (current model)").to_string()
+        } else {
+            options
+                .iter()
+                .find(|(key, _)| key == route)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| route.to_string())
+        };
+        let open = self.agent_model_picker == Some(tier);
+        let mut column = div().flex().flex_col().gap_1().child(
+            div()
+                .id(format!("settings-{tier}-model"))
+                .debug_selector(move || format!("settings-{tier}-model"))
+                .px_3()
+                .py_2()
+                .rounded_full()
+                .flex()
+                .justify_between()
+                .gap_2()
+                .cursor_pointer()
+                .bg(Theme::global().PANEL_BG)
+                .hover(|el| el.bg(Theme::global().TOOL_BG))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.agent_model_picker =
+                            if this.agent_model_picker == Some(tier) { None } else { Some(tier) };
+                        cx.notify();
+                    }),
+                )
+                .child(crate::i18n::tr(label))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(320.0))
+                        .truncate()
+                        .text_color(Theme::global().TEXT)
+                        .child(display),
+                ),
+        );
+        if open {
+            let agents = crate::config::agents();
+            let current = match tier {
+                "personal" => agents.personal_model,
+                "project" => agents.project_model,
+                _ => agents.worker_model,
+            };
+            let mut entries = vec![(
+                String::new(),
+                crate::i18n::tr("Default (current model)").to_string(),
+            )];
+            entries.extend(options);
+            let mut list = div()
+                .id(format!("settings-{tier}-model-options"))
+                .debug_selector(move || format!("settings-{tier}-model-options"))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pl_3()
+                .max_h(px(220.0))
+                .overflow_y_scroll();
+            for (index, (key, label)) in entries.into_iter().enumerate() {
+                let selected = current == key;
+                let key_for_click = key.clone();
+                list = list.child(
+                    div()
+                        .id(format!("settings-{tier}-model-option-{index}"))
+                        .debug_selector(move || format!("settings-{tier}-model-option-{index}"))
+                        .px_3()
+                        .py_1p5()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .bg(if selected {
+                            Theme::global().ACCENT_DIM
+                        } else {
+                            Theme::global().PANEL_BG
+                        })
+                        .hover(|el| el.bg(Theme::global().TOOL_BG))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                let next =
+                                    apply(crate::config::agents(), key_for_click.clone());
+                                if let Err(error) = crate::config::set_agents(next) {
+                                    eprintln!("failed to persist agent settings: {error}");
+                                }
+                                this.agent_model_picker = None;
+                                cx.notify();
+                            }),
+                        )
+                        .child(label),
+                );
+            }
+            column = column.child(list);
+        }
+        column.into_any_element()
+    }
+
     /// Built-in pi agents. The pi backend reads the same config file before
     /// each turn, so toggling this takes effect on the next turn. The Personal
     /// Agent is on by default; the assistant limits clamp to the ranges the
@@ -8524,6 +8665,36 @@ impl Workspace {
                     next
                 },
             ))
+            .child(self.render_agent_model_row(
+                "personal",
+                "Personal model",
+                &agents.personal_model,
+                |mut next, model| {
+                    next.personal_model = model;
+                    next
+                },
+                cx,
+            ))
+            .child(self.render_agent_model_row(
+                "project",
+                "Project Lead model",
+                &agents.project_model,
+                |mut next, model| {
+                    next.project_model = model;
+                    next
+                },
+                cx,
+            ))
+            .child(self.render_agent_model_row(
+                "worker",
+                "Worker model",
+                &agents.worker_model,
+                |mut next, model| {
+                    next.worker_model = model;
+                    next
+                },
+                cx,
+            ))
             .child(
                 div()
                     .text_size(px(10.0))
@@ -8554,6 +8725,14 @@ impl Workspace {
                     .text_color(Theme::global().TEXT_FAINT)
                     .child(crate::i18n::tr(
                         "Background wake lets the Personal Assistant resume an idle Project Lead for results, questions and blocked reports.",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(Theme::global().TEXT_FAINT)
+                    .child(crate::i18n::tr(
+                        "Each tier can bind its own model. Default uses the current model for every agent, so a single-model setup needs no changes.",
                     )),
             )
             .into_any_element()

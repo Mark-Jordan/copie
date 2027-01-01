@@ -48,7 +48,7 @@ const SESSION_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const ABORT_CONVERGE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Built-in pi agent switches, read from the same config file as Desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentsConfig {
     pub subagents: bool,
@@ -65,6 +65,12 @@ pub struct AgentsConfig {
     pub clarify_rounds: u32,
     /// Minutes before a waiting question is treated as timed out.
     pub clarify_timeout_min: u32,
+    /// Optional model route (`provider/id`) bound to the Personal Assistant.
+    pub personal_model: String,
+    /// Optional model route bound to Project Leads.
+    pub project_model: String,
+    /// Optional model route bound to Workers.
+    pub worker_model: String,
 }
 
 impl Default for AgentsConfig {
@@ -78,6 +84,9 @@ impl Default for AgentsConfig {
             compact_percent: 80,
             clarify_rounds: questions::CLARIFY_ROUND_MAX,
             clarify_timeout_min: 30,
+            personal_model: String::new(),
+            project_model: String::new(),
+            worker_model: String::new(),
         }
     }
 }
@@ -127,6 +136,14 @@ fn config_at(path: &Path) -> AgentsConfig {
             .and_then(|value| u32::try_from(value).ok())
             .unwrap_or(default)
     };
+    let text = |key: &str| {
+        table
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
     let default = AgentsConfig::default();
     let has = |key: &str| table.get(key).is_some();
     AgentsConfig {
@@ -148,7 +165,57 @@ fn config_at(path: &Path) -> AgentsConfig {
         clarify_rounds: number("clarify_rounds", default.clarify_rounds)
             .clamp(1, questions::CLARIFY_ROUND_MAX),
         clarify_timeout_min: number("clarify_timeout_min", default.clarify_timeout_min),
+        personal_model: text("personal_model"),
+        project_model: text("project_model"),
+        worker_model: text("worker_model"),
     }
+}
+
+/// The configured model route for a role, ignoring an empty setting.
+fn configured_model_for_role(config: &AgentsConfig, role: &str) -> Option<String> {
+    let raw = match role {
+        "personal" => &config.personal_model,
+        "project" => &config.project_model,
+        "worker" => &config.worker_model,
+        _ => return None,
+    };
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Only apply a tier model that is still enabled in Providers; a stale or
+/// disabled route falls back to the current model instead of breaking spawn.
+fn model_route_available(route: &str) -> bool {
+    let Some((provider_id, model_id)) = route.split_once('/') else {
+        return false;
+    };
+    let filter = copie_desktop_model::providers::ProviderFilter::load();
+    if !filter.allows(provider_id, model_id) {
+        return false;
+    }
+    let settings = copie_desktop_model::providers::load();
+    settings.providers.iter().any(|provider| {
+        provider.id == provider_id
+            && provider.enabled
+            && provider.configured
+            && provider
+                .models
+                .iter()
+                .any(|model| model.id == model_id && model.enabled)
+    })
+}
+
+/// Model bound to an agent tier, or `None` to inherit the single current model.
+pub(super) fn tier_model_for_role(role: &str) -> Option<String> {
+    let config = config();
+    let route = configured_model_for_role(&config, role)?;
+    if !model_route_available(&route) {
+        eprintln!(
+            "copie: configured {role} model {route} is not enabled in Providers; using the current model"
+        );
+        return None;
+    }
+    Some(route)
 }
 
 pub(super) fn state_dir() -> PathBuf {
@@ -1321,6 +1388,7 @@ pub(super) fn base_options(
                 .env
                 .push(("COPIE_WORKER_FUNCTION".into(), function.clone()));
         }
+        options.model = tier_model_for_role(&env.role);
     }
     if let Some(binding) = binding {
         options.env.push((
@@ -1527,6 +1595,9 @@ pub(super) fn handle_rpc(
                 "compact_percent": config.compact_percent,
                 "clarify_rounds": config.clarify_rounds,
                 "clarify_timeout_min": config.clarify_timeout_min,
+                "personal_model": config.personal_model,
+                "project_model": config.project_model,
+                "worker_model": config.worker_model,
             }))
         }
         "spawn" => spawn_child(ctx, caller_session_id, params),
@@ -1827,7 +1898,9 @@ fn spawn_child_inner(
             .env
             .push(("COPIE_SWARM_TASK_ID".into(), task_id.to_string()));
     }
-    options.model = param_string(params, "model");
+    if let Some(model) = param_string(params, "model") {
+        options.model = Some(model);
+    }
     options.thinking = param_string(params, "thinking");
     let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
         Ok(rpc) => rpc,
@@ -3730,6 +3803,40 @@ mod tests {
     }
 
     #[test]
+    fn per_tier_models_default_to_empty_and_parse_from_config() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        let defaults = AgentsConfig::default();
+        assert_eq!(configured_model_for_role(&defaults, "personal"), None);
+        assert_eq!(configured_model_for_role(&defaults, "project"), None);
+        assert_eq!(configured_model_for_role(&defaults, "worker"), None);
+        assert_eq!(configured_model_for_role(&defaults, "root"), None);
+
+        fs::write(
+            &path,
+            "[agents]\npersonal_model = \"  openai/gpt-5 \"\nproject_model = \"anthropic/claude-sonnet\"\nworker_model = \"deepseek/deepseek-chat\"\n",
+        )
+        .unwrap();
+        let config = config_at(&path);
+        assert_eq!(config.personal_model, "openai/gpt-5");
+        assert_eq!(config.project_model, "anthropic/claude-sonnet");
+        assert_eq!(config.worker_model, "deepseek/deepseek-chat");
+        assert_eq!(
+            configured_model_for_role(&config, "personal").as_deref(),
+            Some("openai/gpt-5")
+        );
+        assert_eq!(
+            configured_model_for_role(&config, "project").as_deref(),
+            Some("anthropic/claude-sonnet")
+        );
+        assert_eq!(
+            configured_model_for_role(&config, "worker").as_deref(),
+            Some("deepseek/deepseek-chat")
+        );
+        assert_eq!(configured_model_for_role(&config, "root"), None);
+    }
+
+    #[test]
     fn config_without_agents_section_keeps_the_personal_agent_on() {
         // Existing users have a config with only [workspace]/[appearance].
         let directory = tempfile::tempdir().unwrap();
@@ -3746,6 +3853,9 @@ mod tests {
         assert_eq!(config.compact_percent, 80);
         assert_eq!(config.clarify_rounds, 3);
         assert_eq!(config.clarify_timeout_min, 30);
+        assert!(config.personal_model.is_empty());
+        assert!(config.project_model.is_empty());
+        assert!(config.worker_model.is_empty());
         assert!(!config.subagents);
         assert!(!config.swarm);
         // Turning it off explicitly is respected.

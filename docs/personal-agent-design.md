@@ -1,6 +1,6 @@
 # Personal Agent（默认会话窗口）调研与设计方案
 
-状态：v19 + v20 实现修正（角色分工改为提示词软约束：Personal/项目总管保留完整普通 Agent 工具与 MCP/skills，仅协作协议工具按角色收窄；Personal 默认优先补全意图并派发给项目总管，项目总管默认把实现交给 worker；project_dispatch 必须带结构化 IntentBrief），已纳入产品负责人拍板（旧 Personal 会话保留 + 长期记忆、Personal 强制自动压缩、项目自动建目录、项目总管 worker 上限默认 3 / 可配 1~4、归属层级、token 硬约束、助理机制与代答软约束）以及协作架构的独立判断（6.9）。**v7：项目级记忆独立隔离（`~/.copie/memory/projects/<project_id>/`）。v8：项目记忆默认位置 `~/.copie`；跨项目共享推荐（memory 4.4.1）：默认 a+b、阶段 2 c（`ProjectLink`）、阶段 3 d（项目组）、同仓库合并为一个项目。v9：项目记忆→全局记忆提炼/晋升（memory 第 5 节）。v10：跨项目共享方案已采纳；新增「跨项目/跨目录执行与记忆访问的软边界/显式授权」（memory 4.5）：默认 own project root/scope；有明确指令（Personal `project_dispatch` 声明 `involved_projects/allowed_roots/ops`、用户直接指令/确认、阶段 2 `ProjectLink` 仅记忆只读）时可跨项目目录执行并审计；不做硬性物理隔离/死板路径限制，也不完全放开（默认拒绝 + `E_SCOPE_AUTH_REQUIRED` 可操作提示 + grant 可追溯/可过期/可撤销 + 审计 `~/.copie/audit/cross_project.jsonl`）；授权执行时目标项目记忆只读（默认 MEMORY/topics/archive 摘要，不含 sessions/daily）、不写对方、不把对方记忆复制进己方；跨项目结论由 Personal 汇总/转发。**v11 修订授权有效期：取消默认 2h TTL，改为生命周期绑定（task/once/session/long_term；任务结束/settle/会话结束/归档/删除失效）+ 时间兜底（默认 24h 空闲超时 + 7d 最长寿命，可配）；2h 仅作为可选短 TTL，不再默认（详见 memory 4.5.2）。**v12：明确「效率 × 成本」总则（净收益公式、可量化预算口径、何时派活/自己做、何时多花/省 token、soft 80%/hard 100% 降级与升级），检查并统一各章预算；三份角色提示词（Personal/项目总管/worker）加入成本与效率规范；静态角色规则 + 动态预算注入 + Bridge 强制校验分层；给出 5 条可执行规则与验证指标/单测/预算检查（见 6.10/6.4.10）。** **v13：新增第 7 节「工程化通向 AGI：意图理解与完整交付」——意图分级 L0–L3（用户-facing 功能默认 L2 完整切片）、追问 vs 假设补全权衡、IntentBrief/假设/非目标记录与纠正回写、按任务类型 Definition of Done、Personal→项目总管→Worker 契约衔接、单位 token 完成度等指标、分阶段（MVP 零额外 LLM）与风险/5 条建议（见第 7 节；原分阶段/风险/参考/待确认顺延为第 8–11 节）。** **v14：确立「专业分工」原则——技术/实现细节不推给用户，由 Personal/项目总管/worker 按专业判断决定并记录；只有产品方向/范围/优先级/花钱/不可逆/合规/用户偏好才需用户确认或知情（判定标准 7.3.4/11.1）；新增 §7.0 大白话说明；Personal/项目总管/worker 提示词升 v5/v5/v2（技术问题不上报、产品方向才问用户）；第 11 节第 21 项改为已按专业判断定稿默认（含理由/可调性），只保留真正产品方向项待确认（1/2/10/12/13/16/18/19），其余技术默认（3–9/11/14/15/20）定稿并注明用户知情即可。** **v15：多角色视角评估（用户/开发者/架构师/测试/产品）；11.2 剩余待选 5 项改为大白话+选项/影响/推荐（1 侧栏分组、2 默认开关、10 硬升级规则、18 记忆晋升、19 跨项目软边界）；已确认：项目总管可直连用户（主要仍走 Personal；Personal 创建的项目会话在侧栏可见，像用户自己创建的会话，区别是角色系统提示词更规范专业）、代答记录必须保留（可查可纠正）、实现顺序属技术问题由架构/开发决定（不再问用户）；其余技术默认定稿（11.3）。** **v16 定稿：第 11.2 节全部拍板——侧栏按负责人方案（Personal 独立置顶、不挂子行、不归项目组；每个项目总管为独立项目组；Agent 创建项目底纹/标识与用户项目不同；项目总管/不同功能 worker 配色与底纹区分；见 5.5/5.5.1/5.5.2）；默认开关=默认开启（可关、老用户升级提示一次）；硬升级规则=保持 10 类+自定义 must_ask、技术细节不在内；记忆提炼/晋升=半自动（自动晋升默认关、MVP 零额外 LLM、可撤销/过期）；跨项目软边界=默认本项目+明确授权可跨（task 生命周期+24h 空闲/7d 最长兜底、审计、只读不写不复制、敏感项目每次确认）；第 11.2 节已标为已拍板/定稿，无剩余待选项。** **v17：补齐外部调研（Bing 联网成功；Muse 官网超时/百科403，但 Microsoft Store 官方描述可读；Claude Code 官方文档、Codex/DeepSeek Harness/MiniMax Code GitHub 可读）；新增第 10 节 Muse/Alma/Claude Code/Codex/DeepSeek Harness/MiniMax Code 调研、可借鉴/不可借鉴总表（含 token 影响）、选型背景与「效率×成本最高原则/单位 token 效果最大化」、10 条调研设计调整（工具输出 spill、零 LLM/fresh-window 压缩、durable token 计量、AGENTS 字节预算、子 Agent fresh/复用/分级、验收驱动、skills 渐进披露、注入不触发回合、审批/审计、模型效率）与不做清单；6.10 同步强化。** 详见 `docs/personal-agent-memory.md` 第 4（4.5）、5 节。**v18：角色化系统提示词体系（6.11）——公共基础段 + 角色基础段 + 任务定制段 + 动态上下文；Personal 意图理解/转译、项目总管管理角色（不直接写代码/不跑实现任务，实现交 worker）、worker 解决问题 + 证据，可选 reviewer/verifier；模板化任务段/预算/拼装/验证/迭代；6.4.10 三份草案升级合并。v19：测试与验收真实性（7.10：单元测试只是基础、功能/端到端/真实行为验证、anti-test-gaming 禁止改门槛/放宽断言/跳过删除/伪造通过；按风险分级平衡 token；验收不只看测试绿）、最终评估（11.5：无剩余阻塞，可进入实施）、实施阶段 3 个开发子 Agent 并行拆分 + 整合验收（8.5）、实施原则（成本效率平衡、避免为 100% 反复审查）。** 本轮只改文档，未修改源码、未提交。
+状态：v19 + v20 实现修正（角色分工改为提示词软约束：Personal/项目总管保留完整普通 Agent 工具与 MCP/skills，仅协作协议工具按角色收窄；Personal 默认优先补全意图并派发给项目总管，项目总管默认把实现交给 worker；project_dispatch 必须带结构化 IntentBrief）+ v21 弹性协作与模型分层（小任务 Personal/项目总管可直接自做，避免为小事走三层；默认 1 worker、并行收益 > 启动成本才多开；`[agents]` 新增 `personal_model`/`project_model`/`worker_model` 按层级绑定模型，默认空值继承同一当前模型；运行中会话下一回合同步，失效配置安全回退），已纳入产品负责人拍板（旧 Personal 会话保留 + 长期记忆、Personal 强制自动压缩、项目自动建目录、项目总管 worker 上限默认 3 / 可配 1~4、归属层级、token 硬约束、助理机制与代答软约束）以及协作架构的独立判断（6.9）。**v7：项目级记忆独立隔离（`~/.copie/memory/projects/<project_id>/`）。v8：项目记忆默认位置 `~/.copie`；跨项目共享推荐（memory 4.4.1）：默认 a+b、阶段 2 c（`ProjectLink`）、阶段 3 d（项目组）、同仓库合并为一个项目。v9：项目记忆→全局记忆提炼/晋升（memory 第 5 节）。v10：跨项目共享方案已采纳；新增「跨项目/跨目录执行与记忆访问的软边界/显式授权」（memory 4.5）：默认 own project root/scope；有明确指令（Personal `project_dispatch` 声明 `involved_projects/allowed_roots/ops`、用户直接指令/确认、阶段 2 `ProjectLink` 仅记忆只读）时可跨项目目录执行并审计；不做硬性物理隔离/死板路径限制，也不完全放开（默认拒绝 + `E_SCOPE_AUTH_REQUIRED` 可操作提示 + grant 可追溯/可过期/可撤销 + 审计 `~/.copie/audit/cross_project.jsonl`）；授权执行时目标项目记忆只读（默认 MEMORY/topics/archive 摘要，不含 sessions/daily）、不写对方、不把对方记忆复制进己方；跨项目结论由 Personal 汇总/转发。**v11 修订授权有效期：取消默认 2h TTL，改为生命周期绑定（task/once/session/long_term；任务结束/settle/会话结束/归档/删除失效）+ 时间兜底（默认 24h 空闲超时 + 7d 最长寿命，可配）；2h 仅作为可选短 TTL，不再默认（详见 memory 4.5.2）。**v12：明确「效率 × 成本」总则（净收益公式、可量化预算口径、何时派活/自己做、何时多花/省 token、soft 80%/hard 100% 降级与升级），检查并统一各章预算；三份角色提示词（Personal/项目总管/worker）加入成本与效率规范；静态角色规则 + 动态预算注入 + Bridge 强制校验分层；给出 5 条可执行规则与验证指标/单测/预算检查（见 6.10/6.4.10）。** **v13：新增第 7 节「工程化通向 AGI：意图理解与完整交付」——意图分级 L0–L3（用户-facing 功能默认 L2 完整切片）、追问 vs 假设补全权衡、IntentBrief/假设/非目标记录与纠正回写、按任务类型 Definition of Done、Personal→项目总管→Worker 契约衔接、单位 token 完成度等指标、分阶段（MVP 零额外 LLM）与风险/5 条建议（见第 7 节；原分阶段/风险/参考/待确认顺延为第 8–11 节）。** **v14：确立「专业分工」原则——技术/实现细节不推给用户，由 Personal/项目总管/worker 按专业判断决定并记录；只有产品方向/范围/优先级/花钱/不可逆/合规/用户偏好才需用户确认或知情（判定标准 7.3.4/11.1）；新增 §7.0 大白话说明；Personal/项目总管/worker 提示词升 v5/v5/v2（技术问题不上报、产品方向才问用户）；第 11 节第 21 项改为已按专业判断定稿默认（含理由/可调性），只保留真正产品方向项待确认（1/2/10/12/13/16/18/19），其余技术默认（3–9/11/14/15/20）定稿并注明用户知情即可。** **v15：多角色视角评估（用户/开发者/架构师/测试/产品）；11.2 剩余待选 5 项改为大白话+选项/影响/推荐（1 侧栏分组、2 默认开关、10 硬升级规则、18 记忆晋升、19 跨项目软边界）；已确认：项目总管可直连用户（主要仍走 Personal；Personal 创建的项目会话在侧栏可见，像用户自己创建的会话，区别是角色系统提示词更规范专业）、代答记录必须保留（可查可纠正）、实现顺序属技术问题由架构/开发决定（不再问用户）；其余技术默认定稿（11.3）。** **v16 定稿：第 11.2 节全部拍板——侧栏按负责人方案（Personal 独立置顶、不挂子行、不归项目组；每个项目总管为独立项目组；Agent 创建项目底纹/标识与用户项目不同；项目总管/不同功能 worker 配色与底纹区分；见 5.5/5.5.1/5.5.2）；默认开关=默认开启（可关、老用户升级提示一次）；硬升级规则=保持 10 类+自定义 must_ask、技术细节不在内；记忆提炼/晋升=半自动（自动晋升默认关、MVP 零额外 LLM、可撤销/过期）；跨项目软边界=默认本项目+明确授权可跨（task 生命周期+24h 空闲/7d 最长兜底、审计、只读不写不复制、敏感项目每次确认）；第 11.2 节已标为已拍板/定稿，无剩余待选项。** **v17：补齐外部调研（Bing 联网成功；Muse 官网超时/百科403，但 Microsoft Store 官方描述可读；Claude Code 官方文档、Codex/DeepSeek Harness/MiniMax Code GitHub 可读）；新增第 10 节 Muse/Alma/Claude Code/Codex/DeepSeek Harness/MiniMax Code 调研、可借鉴/不可借鉴总表（含 token 影响）、选型背景与「效率×成本最高原则/单位 token 效果最大化」、10 条调研设计调整（工具输出 spill、零 LLM/fresh-window 压缩、durable token 计量、AGENTS 字节预算、子 Agent fresh/复用/分级、验收驱动、skills 渐进披露、注入不触发回合、审批/审计、模型效率）与不做清单；6.10 同步强化。** 详见 `docs/personal-agent-memory.md` 第 4（4.5）、5 节。**v18：角色化系统提示词体系（6.11）——公共基础段 + 角色基础段 + 任务定制段 + 动态上下文；Personal 意图理解/转译、项目总管管理角色（不直接写代码/不跑实现任务，实现交 worker）、worker 解决问题 + 证据，可选 reviewer/verifier；模板化任务段/预算/拼装/验证/迭代；6.4.10 三份草案升级合并。v19：测试与验收真实性（7.10：单元测试只是基础、功能/端到端/真实行为验证、anti-test-gaming 禁止改门槛/放宽断言/跳过删除/伪造通过；按风险分级平衡 token；验收不只看测试绿）、最终评估（11.5：无剩余阻塞，可进入实施）、实施阶段 3 个开发子 Agent 并行拆分 + 整合验收（8.5）、实施原则（成本效率平衡、避免为 100% 反复审查）。** v20 工具边界与 v21 模型分层/弹性路径已落地并提交。
 
 调研对象：copie（本仓库，底座是 pi `pi --mode rpc`，每个会话一个 pi 子进程）。相关文档：`docs/parallel-agents-research.md`（多代理并行防冲突调研，本方案与其兼容，见 5.8）；`docs/personal-agent-memory.md`（记忆系统展开版：Alma 调研、分层存储、检索/注入预算、压缩归档、多 Agent 隔离）。
 
@@ -332,7 +332,7 @@ struct ProjectRecord {
     - 全局活跃 worker：默认 8~12（可配置）。
   - `SWARM_MAX_TASKS = 4` 保持不变；worker 数决策规则见 6.10。
 - **成本**（**token 含 Agent 间通信是硬约束**，完整规则/派发界限见 6.10）：
-  - 模型分级：Personal Agent 用较强模型做路由/汇总；项目总管可按项目指定 `model`/`thinking`（`spawn` 已支持，注册表记录）；worker 默认继承项目总管。
+  - 模型分层（v21）：`[agents]` 支持按层级绑定 `personal_model`/`project_model`/`worker_model`（空值默认继承同一个当前模型，单模型用户无需配置）；Personal 可用较强模型做路由/汇总，项目总管/worker 可按成本选择模型；同一层级的具体任务仍可通过 Bridge `model` 参数覆盖。Bridge 在新会话/恢复/目录切换与运行中下一回合应用，只接受已启用且已配置的模型，失效时回退当前模型。
   - 空闲回收：worker 与项目总管 30 分钟无活动回收（现有）；项目总管被回收后下次 `project_dispatch` 会 `start_resume`，会话历史保留（按需存在，见 6.9）。
   - 上下文体积：Personal Agent 只拿项目清单 + 摘要 + 记忆上限，不拿项目细节；进度回报合并/节流；消息只带结论 + 指针。
   - **效率 × 成本（v12 总则，见 6.10）**：质量/验收/安全优先，但不为低价值步骤烧 token；MVP 先用结构硬上限 + 角色提示词规则；阶段 2 做每任务/项目/全局 token 计数与 soft 80%/hard 100% 预算（超限压缩/降级/停自动动作/升级）；阶段 3 做自动降速与模型分级策略。
@@ -1183,8 +1183,8 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | profile key | role | worker_function | 核心职责 | 写/执行权限（工具矩阵硬约束） | 提示词组成 | 备注 |
 |---|---|---|---|---|---|---|
-| `personal` | personal | - | 理解用户表达/言行习惯，转译并补全真实意图，形成 IntentBrief；路由/派发/项目创建；审核项目总管问题、代答/澄清/上报；维护记忆；默认优先派发、不亲自实施（软约束） | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ 路由/项目/记忆/问答工具 | common + personal v10 + 任务段（当前用户输入/事件 + 输出 IntentBrief）+ 动态上下文 | 固定 root 会话；侧栏置顶 |
-| `project_lead` | project | - | **管理角色**：拆解/规划/派 worker/进度/验收/回报；项目内技术取舍决策；默认不直接写代码/不跑实现任务（软约束） | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ `subagent`/`swarm` 管理 + `subagent_report` + 项目工具 | common + project_lead v8 + 任务段（IntentBrief 模板）+ 动态上下文 | 独立项目组 root；归属仍挂 Personal |
+| `personal` | personal | - | 理解用户表达/言行习惯，转译并补全真实意图，形成 IntentBrief；路由/派发/项目创建；审核项目总管问题、代答/澄清/上报；维护记忆；小任务可直接完成，复杂/实现类默认派发（软约束） | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ 路由/项目/记忆/问答工具 | common + personal v11 + 任务段（当前用户输入/事件 + 输出 IntentBrief）+ 动态上下文 | 固定 root 会话；侧栏置顶；可选层级模型 |
+| `project_lead` | project | - | **管理角色**：拆解/规划/派 worker/进度/验收/回报；项目内技术取舍决策；默认不直接写代码/不跑实现任务，极小低风险任务可自做（软约束）；默认 1 worker、按并行收益多开 | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ `subagent`/`swarm` 管理 + `subagent_report` + 项目工具 | common + project_lead v9 + 任务段（IntentBrief 模板）+ 动态上下文 | 独立项目组 root；归属仍挂 Personal；可选层级模型 |
 | `worker.dev` | worker | dev | 实现/修复/重构/测试代码；把具体小任务做好、不留 bug/不引入回归、给证据 | 完整编码工具（限 brief 范围/授权路径/ops） | common + worker_base v4 + dev 功能段 + worker brief + 动态 0 | 真正动手的主力 |
 | `worker.verify` | worker | verify | 验证/测试/复现/验收核对；只读 + 跑测试/构建，不改代码 | 只读 + 测试/构建/验收命令；禁 `edit`/`write` | common + worker_base v4 + verify 功能段 + reviewer brief + 动态 0 | 可选；高风险/实现+验证配对；发现问题回报项目总管派 dev 修 |
 | `worker.review` | worker | review | 独立审查：对照 spec/验收找正确性/安全/数据/API/回归缺口；明确 `skip style` | 只读（读文件/只读 git diff）；禁 `edit`/`write`/改代码 | common + worker_base v4 + review 功能段 + reviewer brief + 动态 0 | 可选；不默认额外 LLM critic；只报缺口+证据 |
@@ -1192,6 +1192,8 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 | `worker.docs` / `worker.general` | worker | docs/general | 文档/changelog/配置/小型任务；按 brief 收窄 | docs 仅写文档；general 按 brief 收窄 | common + worker_base v4 + docs/general 功能段 + brief + 动态 0 | 可选；不扩大权限 |
 
 **软约束边界（v20）**：角色分工（Personal 默认不亲自实施、项目总管默认不亲自实现、verify/review/research 只读）主要由提示词约束；工具层只强制协作协议与权限边界（谁可派生/派发/回报、记忆 scope、跨项目 grant、worker 不可派生等）。普通读写/命令/MCP/skills 工具对所有 Agent 保留，避免把 Agent 阉割成无法查证和补全信息的残废状态。
+
+**弹性执行路径与模型分层（v21）**：角色边界是弹性软约束，不是每次都必须走满三层。Personal 对小/明确/只读任务可直接完成，避免为小事启动项目总管；项目总管对极小且低风险任务可直接完成并给证据，默认只派生 1 个 worker，只有独立文件集且并行收益 > 启动成本才多开（仍受 `project_workers` 上限）。每个层级可选绑定模型（`personal_model`/`project_model`/`worker_model`，默认空值 = 所有 Agent 继承同一当前模型），设置 UI 只列出已启用且已配置的模型；运行中会话在下一回合同步，失效/禁用配置回退当前模型，避免破坏 spawn。
 
 #### 6.11.2 分层结构与物理拼装（逻辑系统提示词 = 四层）
 
@@ -1245,7 +1247,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 > 以下代码块是**内容要点/骨架**（不是逐字照抄的最终资产）；落地时必须按 6.11.7 预算压缩措辞、删重复，确保实际 token 在硬上限内。
 
-##### Personal Agent（`role=personal`，v10，≤1.0k tokens）
+##### Personal Agent（`role=personal`，v11，≤1.0k tokens）
 
 核心侧重点（负责人描述）：**深入理解用户表达（言行/说话习惯），把用户不专业、精简、甚至没明说的需求（潜在习惯、默认预期）转译成专业、准确的表述；补全真实意图，形成清晰的意图/任务描述，派发给对应项目总管**。不直接干活。
 
@@ -1278,7 +1280,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 - 给用户：结论先行 + 你的理解/关键假设 + 需要确认项；合并 digest，不逐条刷屏；可纠正代答要告知。
 ```
 
-##### 项目总管（`role=project`，v8，≤0.8k tokens）
+##### 项目总管（`role=project`，v9，≤0.8k tokens）
 
 核心侧重点（负责人描述）：**管理角色，不直接写代码/跑任务**；把目标拆解、规划、分派给下一层干活 Agent（worker），管理进度、验收、回报；提示词偏向管理、拆解、协调、判断，而不是编码细节。
 
@@ -1666,7 +1668,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
   - `project_dispatch` 支持携带 IntentBrief 字段（goal/scope_in/scope_out/assumptions/acceptance/refs/budget，可选；缺省从 task 文本生成）；`active-work` 记录假设/非目标/验收清单；`result` 返回验收清单+证据+偏差/风险。
   - 验证：现有测试/lint/build/手动检查 + self-check checklist；高风险加实现+验证配对（现有 worker 能力）；不新增 UI/LLM。
   - 指标基线：任务完成/返工/澄清轮次/假设/纠正简单记录（先日志/字段，阶段 2 聚合展示）。
-  - 不做：持久化 IntentRecord/看板、DoD playbook 库、自动 verifier/critic、自动指标看板、模型分级、额外 LLM 反思/分类器。
+  - 不做：持久化 IntentRecord/看板、DoD playbook 库、自动 verifier/critic、自动指标看板、自动模型分级（v21 已支持按层级手动绑定）、额外 LLM 反思/分类器。
 - **阶段 2（体验/度量）**：
   - IntentRecord 持久化（`~/.copie/intents/<intent_id>.json` 或任务板）+ 审计/回放；DoD/意图 playbook 库（项目/全局，按需读，走记忆 §5 晋升）；风险分级验证策略 + 可选 verifier/reviewer worker（高风险，默认关/按风险）；`project_archive` 提取假设/教训/DoD 改进为晋升候选；用户纠正自动回写偏好/模板；指标看板（完成度/单位 token 完成度/首轮交付率/返工率/澄清轮次/假设返工率/token 分解）；少量评测集（20–50 条代表性短需求 → 期望意图层级/验收项）做回归。
   - 成本控制：指标采集本地聚合（无 LLM）；verifier 仅高风险/预算内；DoD playbook 只索引按需读；澄清/假设仍受 6.4/6.10 上限。
@@ -1815,7 +1817,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 1. **固定 Personal Agent 会话 + 目录**
    - Bridge 记录 `~/.copie/personal.json`（`session_id`、`session_file`、`cwd`、`previous_session_ids`、`created_at_ms`）；首次启用时 `spawn_create` 一个 root 会话（cwd 默认 `sessions::home_dir()`，`COPIE_AGENT_ROLE=personal`，`set_session_name("Personal Agent")`）。
-   - `base_options` 支持角色化提示词（6.11）：静态段 = 公共基础 + 角色基础（Personal v10 / 项目总管 v8 / Worker v4 + `worker_function` 功能段），任务段 = 结构化 IntentBrief/TaskBrief 模板渲染后作为任务首条消息，动态段 = `before_agent_start` 注入；扩展 `syncTools` 保留普通 Agent 工具（读写/搜索/shell/MCP/skills），只按角色收窄协作协议工具（v20：Personal 用 project_*；项目总管用 subagent/swarm；worker 用 subagent_report；verify/review/research 只读）；MVP 执行结构硬上限与提示词预算/黄金测试，阶段 2 加 token 计数/预算、`copie_budget` 动态注入与遵循度评估集。
+   - `base_options` 支持角色化提示词（6.11）：静态段 = 公共基础 + 角色基础（Personal v11 / 项目总管 v9 / Worker v4 + `worker_function` 功能段），任务段 = 结构化 IntentBrief/TaskBrief 模板渲染后作为任务首条消息，动态段 = `before_agent_start` 注入；扩展 `syncTools` 保留普通 Agent 工具（读写/搜索/shell/MCP/skills），只按角色收窄协作协议工具（v20：Personal 用 project_*；项目总管用 subagent/swarm；worker 用 subagent_report；verify/review/research 只读）；MVP 执行结构硬上限与提示词预算/黄金测试，阶段 2 加 token 计数/预算、`copie_budget` 动态注入与遵循度评估集。
    - UI：启动时若启用且存在 Personal 会话则打开它（而不是新建草稿）；侧栏按 v16 方案（5.5）：Personal 置顶独立无子行、项目总管各自项目组、Agent 项目/角色/worker 功能配色与底纹区分（`ProjectRecord.origin`、`worker_function`）。
    - **切换目录（5.9）**：侧栏 Personal 行/面板目录徽标 → 复用现有文件夹选择器 → `Command::RelocatePersonal` → Bridge 用 `pi --fork` 在新目录建新 Personal 会话 + 重挂项目总管控制归属（侧栏项目组不变）；Personal 行始终置顶独立 `SubagentRecord.parent_session_id` + 迁移 pending + 更新 `personal.json`；UI 用新会话替换面板。`sessions.rs::SessionMeta::info` 改为优先 `SubagentRecord.parent_session_id`。
 2. **项目注册表 + 路由工具**（扩展 + control RPC）
@@ -1850,7 +1852,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
    - `project_dispatch` 支持携带 IntentBrief 字段（可选；缺省从 task 文本生成）；`active-work` 记录目标/假设/非目标/验收清单；`result` 返回验收清单（通过/未通过/原因）+ 证据/测试命令 + 偏差/假设/未做/风险 + refs。
    - 默认策略：用户-facing 功能请求默认 L2 完整切片（UI+交互+状态+校验+API+数据+错误/加载/空态+测试+必要文档），仅当用户明确「只改 UI/样式/文案/别动后端」或项目非目标时降为 L1；低风险可逆按假设补全并一行说明，高风险/不可逆/方向性/只有用户知道才追问（≤4 问带推荐默认、≤3 轮）。
    - 验证：**测试与验收真实性（7.10）**——worker 必须测试（单测只是基础，按风险功能/集成/E2E/真实流程/手动）；禁止 test gaming；项目总管验收逐项对照真实行为证据/检查 test_changes/高风险独立 verifier/review；结果字段 `test_evidence/test_changes/test_integrity/acceptance_evidence/verification_level` + Bridge 必填校验/拒绝（`E_TEST_EVIDENCE_REQUIRED`/`E_TEST_INTEGRITY`）+ 审计；现有测试/lint/build/手动检查 + self-check checklist；验证按风险分级、轮次/预算封顶（不追求 100% 穷尽、不反复审查）；不新增 UI/LLM/分类器；任务日志记录完成/返工/澄清轮次/假设/纠正/测试真实性/验收证据完整率作为阶段 2 指标基线。
-   - 不做：持久化 IntentRecord/看板、DoD playbook 库、自动 verifier/critic、自动指标看板、模型分级、额外 LLM 反思/分类器（均阶段 2/3）。
+   - 不做：持久化 IntentRecord/看板、DoD playbook 库、自动 verifier/critic、自动指标看板、自动模型分级（v21 已支持按层级手动绑定）、额外 LLM 反思/分类器（均阶段 2/3）。
 
 7. **改动文件清单（预估）**
 

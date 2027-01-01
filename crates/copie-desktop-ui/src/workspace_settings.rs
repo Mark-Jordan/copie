@@ -49,6 +49,7 @@ impl Workspace {
             return;
         }
         self.settings_open = false;
+        self.agent_model_picker = None;
         if let Some(view) = self.settings_return_view.take() {
             self.sidebar_view = view;
         } else if self.sidebar_view == SidebarView::Settings {
@@ -1034,6 +1035,9 @@ mod tests {
             ("agents", "settings-clarify-rounds"),
             ("agents", "settings-clarify-timeout"),
             ("agents", "settings-compact-percent"),
+            ("agents", "settings-personal-model"),
+            ("agents", "settings-project-model"),
+            ("agents", "settings-worker-model"),
             ("skills", "settings-skills"),
         ] {
             let navigation = vcx

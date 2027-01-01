@@ -145,6 +145,13 @@ pub struct AgentsConfig {
     /// Shell used by agent commands: `auto`, `git_bash`, `powershell`, or a
     /// custom executable path. Independent of the terminal panel shell.
     pub shell: String,
+    /// Optional model route (`provider/id`) bound to the Personal Assistant.
+    /// Empty means inherit the single current model (the default).
+    pub personal_model: String,
+    /// Optional model route bound to Project Leads. Empty inherits the default.
+    pub project_model: String,
+    /// Optional model route bound to Workers. Empty inherits the default.
+    pub worker_model: String,
 }
 
 impl Default for AgentsConfig {
@@ -159,6 +166,9 @@ impl Default for AgentsConfig {
             clarify_rounds: CLARIFY_ROUNDS_DEFAULT,
             clarify_timeout_min: CLARIFY_TIMEOUT_MIN_DEFAULT,
             shell: copie_desktop_model::terminal_shell::AUTO.into(),
+            personal_model: String::new(),
+            project_model: String::new(),
+            worker_model: String::new(),
         }
     }
 }
@@ -176,6 +186,9 @@ impl AgentsConfig {
         if self.shell.is_empty() {
             self.shell = copie_desktop_model::terminal_shell::AUTO.into();
         }
+        self.personal_model = self.personal_model.trim().to_string();
+        self.project_model = self.project_model.trim().to_string();
+        self.worker_model = self.worker_model.trim().to_string();
         self
     }
 }
@@ -520,6 +533,9 @@ fn persist_agents_at(path: &std::path::Path, next: &AgentsConfig) -> Result<(), 
         "clarify_rounds",
         "clarify_timeout_min",
         "shell",
+        "personal_model",
+        "project_model",
+        "worker_model",
     ] {
         persist_value_at(path, true, "agents", key, &values[key].to_string()).map_err(|error| {
             crate::i18n::tr_fmt(
@@ -1500,6 +1516,9 @@ mod tests {
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
         assert_eq!(defaults.agents.shell, "auto");
+        assert!(defaults.agents.personal_model.is_empty());
+        assert!(defaults.agents.project_model.is_empty());
+        assert!(defaults.agents.worker_model.is_empty());
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(&path, "[appearance]\ntheme = \"pure_black\"\n").unwrap();
@@ -1527,14 +1546,20 @@ mod tests {
             clarify_rounds: 2,
             clarify_timeout_min: 45,
             shell: "git_bash".into(),
+            personal_model: "openai/gpt-5".into(),
+            project_model: "anthropic/claude-sonnet".into(),
+            worker_model: "deepseek/deepseek-chat".into(),
         };
         super::persist_agents_at(&path, &next).unwrap();
         // A second save must replace the same keys instead of duplicating them.
         super::persist_agents_at(&path, &next).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.matches("project_workers").count(), 1);
-        assert_eq!(text.matches("personal").count(), 1);
+        assert_eq!(text.matches("personal =").count(), 1);
         assert_eq!(text.matches("shell =").count(), 1);
+        assert_eq!(text.matches("personal_model =").count(), 1);
+        assert_eq!(text.matches("project_model =").count(), 1);
+        assert_eq!(text.matches("worker_model =").count(), 1);
         let parsed = super::parse(&text, true).unwrap();
         assert_eq!(parsed.agents, next);
         assert_eq!(parsed.appearance.theme, "pure_black");
