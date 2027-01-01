@@ -4110,13 +4110,16 @@ fn recall_terms(prompt: &str) -> Vec<String> {
         "was", "were", "has", "not", "but", "you", "your", "our", "let", "make", "use",
         "using", "does", "did", "how", "why", "who", "all", "any", "one", "two", "also",
         "only", "like", "get", "got", "new", "old", "see", "look", "check", "run", "fix",
-        "add", "update", "continue", "memory", "e2e", "auto", "recall",
+        "add", "update", "continue", "we", "us", "me", "my", "to", "in", "on",
+        "at", "is", "it", "be", "do", "there", "their", "they", "them", "if",
+        "or", "as", "by", "of", "so", "no", "up", "out", "off", "over",
+        "under", "again",
         "我们", "你们", "他们", "这个", "那个", "这次", "一下", "一个", "可以", "需要",
         "应该", "怎么", "如何", "什么", "为什么", "现在", "然后", "还是", "或者", "但是",
         "如果", "因为", "所以", "继续", "帮我", "请你", "请帮", "看看", "是否", "有没有",
         "进行", "处理", "问题", "情况", "时候", "东西", "一些", "这里", "那里", "已经",
         "可能", "不能", "不要", "没有", "就是", "不是", "只是", "还有", "并且", "关于",
-        "对于", "通过", "使用", "实现", "要做", "做什",
+        "对于", "通过", "使用", "实现", "要做", "做什", "项目", "方式",
     ];
     let lower: String = prompt.chars().take(2000).collect::<String>().to_lowercase();
     let mut terms: Vec<String> = Vec::new();
@@ -4141,7 +4144,7 @@ fn recall_terms(prompt: &str) -> Vec<String> {
                 {
                     terms.push(term);
                 }
-                if terms.len() >= 24 {
+                if terms.len() >= 32 {
                     break;
                 }
             }
@@ -4163,13 +4166,49 @@ fn recall_terms(prompt: &str) -> Vec<String> {
             flush_ascii(&mut ascii, &mut terms);
             flush_wide(&mut wide, &mut terms);
         }
-        if terms.len() >= 24 {
+        if terms.len() >= 32 {
             break;
         }
     }
     flush_ascii(&mut ascii, &mut terms);
     flush_wide(&mut wide, &mut terms);
-    terms.truncate(24);
+    const SYNONYM_GROUPS: &[&[&str]] = &[
+        &["发布", "发版", "上线", "release", "deploy", "部署"],
+        &["测试", "验证", "test", "verify"],
+        &["数据库", "db", "database"],
+        &["迁移", "migrate", "migration"],
+        &["备份", "backup"],
+        &["登录", "认证", "login", "auth"],
+        &["接口", "api", "endpoint"],
+        &["设置", "配置", "settings", "config"],
+        &["按钮", "button"],
+        &["偏好", "风格", "preference", "style"],
+        &["阻塞", "卡住", "卡在", "卡点", "blocker", "blocked", "等待", "waiting"],
+        &["缓存", "cache"],
+        &["文档", "docs", "documentation"],
+        &["规则", "约束", "rule", "constraint"],
+        &["依赖", "dependency", "deps"],
+        &["刷新", "refresh"],
+    ];
+    let contains_member = |member: &str| -> bool {
+        if member.is_ascii() {
+            lower
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|part| part == member)
+        } else {
+            lower.contains(member)
+        }
+    };
+    for group in SYNONYM_GROUPS {
+        if group.iter().any(|member| contains_member(member)) {
+            for member in group.iter() {
+                if !terms.iter().any(|existing| existing == member) && terms.len() < 40 {
+                    terms.push((*member).to_string());
+                }
+            }
+        }
+    }
+    terms.truncate(40);
     terms
 }
 
@@ -7199,6 +7238,142 @@ mod tests {
             )
             .unwrap();
         assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn copie_recall_eval_fixture_meets_quality_budget_and_isolation() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../assets/memory_recall_eval.json"
+        ))
+        .expect("valid recall eval fixture");
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-eval");
+        let project_caller = |project_id: &str| {
+            MemoryCaller::project(&format!("lead-{project_id}"), project_id)
+        };
+        let caller_for_scope = |scope: &str| -> MemoryCaller {
+            if scope == "global" {
+                personal.clone()
+            } else if let Some(project_id) = scope.strip_prefix("project:") {
+                project_caller(project_id)
+            } else {
+                panic!("unsupported fixture scope: {scope}");
+            }
+        };
+        for entry in fixture["entries"].as_array().expect("entries") {
+            let scope = entry["scope"].as_str().expect("scope");
+            let caller = caller_for_scope(scope);
+            let tags: Vec<String> = entry["tags"]
+                .as_array()
+                .map(|tags| {
+                    tags.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let saved = store
+                .save(
+                    &caller,
+                    SaveRequest {
+                        text: entry["text"].as_str().unwrap_or_default().to_string(),
+                        scope: Some(scope.to_string()),
+                        topic: entry["topic"].as_str().map(str::to_string),
+                        title: entry["title"].as_str().map(str::to_string),
+                        kind: entry["kind"].as_str().map(str::to_string),
+                        tags,
+                        confirmed_by: entry["confirmed_by"].as_str().map(str::to_string),
+                        expires_at_ms: entry["expires_at_ms"].as_i64(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            if let Some(signals) = entry["feedback"].as_array() {
+                for signal in signals.iter().filter_map(Value::as_str) {
+                    store.feedback(&caller, &saved.id, signal, None).unwrap();
+                }
+            }
+        }
+
+        let mut total_expect = 0usize;
+        let mut found_expect = 0usize;
+        let mut false_injections = 0usize;
+        let mut total_tokens = 0usize;
+        let mut max_tokens = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        let queries = fixture["queries"].as_array().expect("queries");
+        for (index, query) in queries.iter().enumerate() {
+            let caller_name = query["caller"].as_str().expect("caller");
+            let caller = if caller_name == "personal" {
+                personal.clone()
+            } else if let Some(project_id) = caller_name.strip_prefix("project:") {
+                project_caller(project_id)
+            } else {
+                panic!("unsupported fixture caller: {caller_name}");
+            };
+            let prompt = query["prompt"].as_str().unwrap_or_default();
+            let recall = store.auto_recall(&caller, prompt).unwrap();
+            let tokens = if recall.is_empty() {
+                0
+            } else {
+                estimate_tokens_line(&recall)
+            };
+            total_tokens += tokens;
+            max_tokens = max_tokens.max(tokens);
+            if tokens > MEMORY_RECALL_BUDGET_TOKENS {
+                failures.push(format!(
+                    "q{index} exceeded token budget: {tokens} > {MEMORY_RECALL_BUDGET_TOKENS}"
+                ));
+            }
+            if query["expect_empty"].as_bool().unwrap_or(false) && !recall.is_empty() {
+                failures.push(format!("q{index} expected empty recall, got: {recall}"));
+            }
+            for expected in query["expect"].as_array().into_iter().flatten() {
+                let expected = expected.as_str().unwrap_or_default();
+                total_expect += 1;
+                if recall.contains(expected) {
+                    found_expect += 1;
+                } else {
+                    failures.push(format!(
+                        "q{index} missing expected `{expected}` in: {recall}"
+                    ));
+                }
+            }
+            for forbidden in query["forbid"].as_array().into_iter().flatten() {
+                let forbidden = forbidden.as_str().unwrap_or_default();
+                if recall.contains(forbidden) {
+                    false_injections += 1;
+                    failures.push(format!(
+                        "q{index} injected forbidden `{forbidden}` in: {recall}"
+                    ));
+                }
+            }
+        }
+        let recall_rate = if total_expect == 0 {
+            1.0
+        } else {
+            found_expect as f64 / total_expect as f64
+        };
+        let avg_tokens = total_tokens as f64 / queries.len().max(1) as f64;
+        eprintln!(
+            "Copie recall eval: queries={} recall={:.1}% ({}/{}) false_injections={} avg_tokens={:.1} max_tokens={}",
+            queries.len(),
+            recall_rate * 100.0,
+            found_expect,
+            total_expect,
+            false_injections,
+            avg_tokens,
+            max_tokens
+        );
+        assert!(
+            failures.is_empty(),
+            "recall eval failures:\n{}",
+            failures.join("\n")
+        );
+        assert_eq!(false_injections, 0);
+        assert!(recall_rate >= 0.95, "recall rate too low: {recall_rate}");
+        assert!(max_tokens <= MEMORY_RECALL_BUDGET_TOKENS);
+        assert!(avg_tokens <= 180.0, "avg recall tokens too high: {avg_tokens}");
     }
 
 }

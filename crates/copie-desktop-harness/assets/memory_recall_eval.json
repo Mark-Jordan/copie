@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "description": "Copie offline memory recall evaluation fixture (deterministic, no LLM).",
+  "entries": [
+    {
+      "scope": "global",
+      "topic": "deployment",
+      "title": "部署约定",
+      "kind": "decision",
+      "text": "发布前必须先跑 smoke 测试，通过后再打 tag",
+      "tags": ["deploy", "release"]
+    },
+    {
+      "scope": "global",
+      "topic": "database",
+      "title": "数据库迁移",
+      "kind": "decision",
+      "text": "数据库迁移前先做备份，并在低峰期执行",
+      "tags": ["db", "backup"]
+    },
+    {
+      "scope": "global",
+      "topic": "interfaces",
+      "title": "登录接口约定",
+      "kind": "decision",
+      "text": "登录接口兼容旧 token，新接口使用 /v2/auth",
+      "tags": ["auth", "api"]
+    },
+    {
+      "scope": "global",
+      "topic": "style",
+      "title": "输出偏好",
+      "kind": "preference",
+      "text": "回答先给结论，再给依据，少用客套话",
+      "tags": ["preference", "style"]
+    },
+    {
+      "scope": "global",
+      "topic": "frontend",
+      "title": "设置页规范",
+      "kind": "rule",
+      "text": "设置页按钮统一使用胶囊形状",
+      "tags": ["ui", "button"]
+    },
+    {
+      "scope": "global",
+      "topic": "user",
+      "title": "回答风格",
+      "kind": "preference",
+      "text": "回答先给结论，再给依据",
+      "tags": ["preference", "style"],
+      "confirmed_by": "user"
+    },
+    {
+      "scope": "global",
+      "topic": "legacy",
+      "title": "旧缓存约定",
+      "kind": "note",
+      "text": "旧缓存策略已废弃",
+      "tags": ["cache"],
+      "expires_at_ms": 1
+    },
+    {
+      "scope": "global",
+      "topic": "unverified",
+      "title": "待验证经验",
+      "kind": "note",
+      "text": "待验证：发布前先跑 smoke 测试",
+      "tags": ["deploy"],
+      "feedback": ["wrong", "wrong"]
+    },
+    {
+      "scope": "global",
+      "topic": "english",
+      "title": "Refresh token decision",
+      "kind": "decision",
+      "text": "Refresh tokens are stored in httpOnly cookies; decided in ADR-12",
+      "tags": ["auth", "api"]
+    },
+    {
+      "scope": "global",
+      "topic": "lessons",
+      "title": "测试经验",
+      "kind": "lesson",
+      "text": "迁移脚本必须可重复执行",
+      "tags": ["migration", "db"]
+    },
+    {
+      "scope": "project:proj-a",
+      "topic": "interfaces",
+      "title": "登录接口兼容",
+      "kind": "decision",
+      "text": "登录接口保留旧 token 字段以兼容移动端",
+      "tags": ["auth", "api"]
+    },
+    {
+      "scope": "project:proj-a",
+      "topic": "architecture",
+      "title": "事件总线",
+      "kind": "decision",
+      "text": "项目 A 采用异步事件总线，禁止跨模块直接调用",
+      "tags": ["architecture"]
+    },
+    {
+      "scope": "project:proj-a",
+      "topic": "progress",
+      "title": "项目A进展",
+      "kind": "fact",
+      "text": "项目 A 当前阻塞：等待用户确认登录方案，下一步补 smoke 测试",
+      "tags": ["progress", "blocker"]
+    },
+    {
+      "scope": "project:proj-b",
+      "topic": "ui",
+      "title": "项目B设置页",
+      "kind": "rule",
+      "text": "项目 B 设置页按钮采用胶囊样式",
+      "tags": ["ui", "button"]
+    },
+    {
+      "scope": "project:proj-b",
+      "topic": "deploy",
+      "title": "项目B发布",
+      "kind": "decision",
+      "text": "项目 B 发版前需要先跑数据库备份",
+      "tags": ["deploy", "db"]
+    },
+    {
+      "scope": "project:proj-b",
+      "topic": "auth",
+      "title": "项目B认证",
+      "kind": "decision",
+      "text": "项目 B 认证使用 SSO 单点登录",
+      "tags": ["auth"]
+    }
+  ],
+  "queries": [
+    {
+      "caller": "personal",
+      "prompt": "发版前要检查什么？",
+      "expect": ["部署约定", "smoke"],
+      "forbid": ["数据库迁移", "旧缓存约定", "待验证经验"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "数据库迁移要注意什么？",
+      "expect": ["数据库迁移"],
+      "forbid": ["旧缓存约定", "部署约定"]
+    },
+    {
+      "caller": "project:proj-a",
+      "prompt": "上次登录接口 token 兼容怎么说的？",
+      "expect": ["登录接口兼容"],
+      "forbid": ["项目B认证", "设置页规范"]
+    },
+    {
+      "caller": "project:proj-a",
+      "prompt": "项目 A 现在卡在哪？",
+      "expect": ["项目A进展"],
+      "forbid": ["项目B设置页", "项目B认证"]
+    },
+    {
+      "caller": "project:proj-a",
+      "prompt": "设置页胶囊按钮",
+      "expect": ["设置页规范"],
+      "forbid": ["项目B设置页"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "设置页按钮规范是什么？",
+      "expect": ["设置页规范", "项目B设置页"],
+      "forbid": []
+    },
+    {
+      "caller": "personal",
+      "prompt": "where did we decide to store refresh tokens?",
+      "expect": ["Refresh token decision"],
+      "forbid": ["登录接口约定"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "迁移脚本怎么保证可重复？",
+      "expect": ["测试经验"],
+      "forbid": ["旧缓存约定"]
+    },
+    {
+      "caller": "project:proj-b",
+      "prompt": "项目 B 认证方式",
+      "expect": ["项目B认证"],
+      "forbid": ["project:proj-a", "项目A进展"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "继续",
+      "expect": [],
+      "expect_empty": true,
+      "forbid": []
+    },
+    {
+      "caller": "personal",
+      "prompt": "旧缓存约定还有效吗？",
+      "expect": [],
+      "forbid": ["旧缓存约定"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "待验证经验是什么？",
+      "expect": [],
+      "forbid": ["待验证经验"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "回答风格",
+      "expect": ["输出偏好"],
+      "forbid": ["回答风格"]
+    },
+    {
+      "caller": "personal",
+      "prompt": "ADR-12 refresh token",
+      "expect": ["Refresh token decision"],
+      "forbid": []
+    }
+  ]
+}
