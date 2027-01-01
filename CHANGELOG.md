@@ -27,6 +27,8 @@
 
 - The Personal Assistant keeps the full normal agent toolset (file read/search/edit/write, shell and background commands, MCP and skills) instead of being hard-limited to read-only tools. Its default role — complete the user's intent and route work to the right project lead — is now a prompt-level soft constraint, and `project_dispatch` requires a structured IntentBrief so the project lead receives a self-contained requirement.
 
+- Agent replies are shorter by construction, not by asking for brevity: the shared prompt replaced the self-contradicting “结论先行、结构化、简洁” with a checkable shape (one paragraph by default, at most five list items, no multi-level headings) while keeping the “expand when the user asks for detail” escape, so evidence requirements and concision no longer pull against each other. Agent-to-agent reports over 4000 characters now keep both ends with an exact omitted-character count instead of dropping the head, so a parent still sees the worker's conclusion before the deviations (covered by `copie-desktop-harness` tests; the golden prompt hash moved to `common@v4`).
+
 ### copie 0.9.4
 
 - Editing or resending a prompt after a failed turn no longer shows a false "pi did not rewind the session" error when the session was compacted: the rewind now verifies that pi moved the active leaf to the prompt's parent instead of comparing current-context user message counts, and it picks the prompt from the active branch so earlier rewinds cannot shift the numbering.

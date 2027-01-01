@@ -984,15 +984,22 @@ fn truncate_report(text: &str) -> String {
     truncate_report_to(text, MAX_REPORT_CHARS)
 }
 
+/// Bound a report to `limit` characters while keeping both ends: the head
+/// carries the conclusion, the tail carries deviations and unverified items.
+/// Keeping only one end hides half of what the parent must accept or reject.
 fn truncate_report_to(text: &str, limit: usize) -> String {
     let text = text.trim();
     let count = text.chars().count();
     if count <= limit {
         return text.to_string();
     }
-    let tail: String = text.chars().skip(count - limit).collect();
+    let head_len = limit / 2;
+    let tail_len = limit - head_len;
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text.chars().skip(count - tail_len).collect();
     format!(
-        "… (showing the last {limit} characters; use subagent_status for the full content)\n{tail}"
+        "{head}\n… (omitted {} of {count} characters; use subagent_status for the full content)\n{tail}",
+        count - limit
     )
 }
 
@@ -4696,12 +4703,13 @@ mod tests {
     }
 
     #[test]
-    fn auto_reports_keep_the_tail_and_point_at_subagent_status() {
+    fn auto_reports_keep_both_ends_and_point_at_subagent_status() {
         let text = format!("HEAD{}TAIL", "a".repeat(200));
         let truncated = truncate_report_to(&text, 12);
+        assert!(truncated.starts_with("HEAD"), "the conclusion must survive: {truncated}");
         assert!(truncated.contains("TAIL"));
+        assert!(truncated.contains("omitted 196 of 208 characters"));
         assert!(truncated.contains("subagent_status"));
-        assert!(!truncated.contains("HEAD"));
         assert_eq!(truncate_report_to("short", 12), "short");
     }
 
@@ -4714,9 +4722,10 @@ mod tests {
         handle_rpc(&ctx, "child", "report", &json!({"message": message})).unwrap();
         let pending = ctx.subagents.take_pending("parent-a");
         assert_eq!(pending.len(), 1);
+        assert!(pending[0].contains("HEAD"));
         assert!(pending[0].contains("TAIL"));
+        assert!(pending[0].contains("omitted 1008 of 5008 characters"));
         assert!(pending[0].contains("subagent_status"));
-        assert!(!pending[0].contains("HEAD"));
         assert!(ctx.subagents.get("child").unwrap().last_output.contains("HEAD"));
     }
 

@@ -1314,8 +1314,11 @@ fn scenario_report_truncation() -> Result<(), String> {
         .iter()
         .find(|content| content.contains("TAIL_MARKER"))
         .ok_or("truncated report was not found")?;
-    if report.contains("HEAD_MARKER") {
-        return Err("parent report was not truncated from the front".into());
+    if !report.contains("HEAD_MARKER") {
+        return Err("parent report lost the conclusion at the front".into());
+    }
+    if !report.contains("omitted ") {
+        return Err("truncated report did not state the omitted character count".into());
     }
     if !report.contains("subagent_status") {
         return Err("truncated report did not point at subagent_status".into());

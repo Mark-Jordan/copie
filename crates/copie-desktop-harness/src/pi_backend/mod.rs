@@ -2593,9 +2593,10 @@ mod tests {
         let PiSessionCommand::Inject { content, .. } = parent_rx.recv().unwrap() else {
             panic!("expected an auto report");
         };
+        assert!(content.contains("HEAD"), "{content}");
         assert!(content.contains("TAIL"), "{content}");
+        assert!(content.contains("omitted"), "{content}");
         assert!(content.contains("subagent_status"), "{content}");
-        assert!(!content.contains("HEAD"), "{content}");
     }
 
     #[test]
