@@ -2364,10 +2364,7 @@ impl Panel {
                 ));
             } else {
                 let title = (title != "--clear").then(|| title.to_string());
-                self.run_session_operation(
-                    SessionOperation::Rename(title),
-                    crate::i18n::tr("Session renamed."),
-                );
+                self.run_session_operation(SessionOperation::Rename(title));
             }
         } else if trimmed == "/save" || trimmed.starts_with("/save ") {
             let label = trimmed["/save".len()..].trim();
@@ -2377,19 +2374,13 @@ impl Panel {
             self.request_session_saved(false, None);
         } else if let Some(target) = trimmed.strip_prefix("/rewind ").map(str::trim) {
             if target == "undo" {
-                self.run_session_operation(
-                    SessionOperation::RewindUndo,
-                    crate::i18n::tr("Rewind undone."),
-                );
+                self.run_session_operation(SessionOperation::RewindUndo);
             } else if let Ok(index) = target.parse::<usize>() {
                 if index == 0 {
                     self.items
                         .push(Item::Error(crate::i18n::tr("Rewind numbering starts at 1.").into()));
                 } else {
-                    self.run_session_operation(
-                        SessionOperation::Rewind(index - 1),
-                        crate::i18n::tr_fmt("Rewound to message {}.", &[&index.to_string()]),
-                    );
+                    self.run_session_operation(SessionOperation::Rewind(index - 1));
                 }
             } else {
                 self.items.push(Item::Error(
@@ -2413,10 +2404,7 @@ impl Panel {
                     self.streaming_reasoning.clear();
                 }
                 "/clear" => self.clear_conversation(),
-                "/compact" => self.run_session_operation(
-                    SessionOperation::Compact,
-                    crate::i18n::tr("Context compacted."),
-                ),
+                "/compact" => self.run_session_operation(SessionOperation::Compact),
                 "/help" | "/commands" | "/?" => {
                     self.items.push(Item::Assistant(help_markdown()))
                 }
@@ -2660,7 +2648,7 @@ impl Panel {
         true
     }
 
-    fn run_session_operation(&mut self, operation: SessionOperation, message: impl Into<String>) {
+    fn run_session_operation(&mut self, operation: SessionOperation) {
         if self.is_side_document() || self.preview_state.is_some() {
             return;
         }
@@ -2672,7 +2660,38 @@ impl Panel {
             session_id: self.session_id.clone(),
             operation,
         });
-        self.items.push(Item::Assistant(message.into()));
+        // The runtime has not confirmed anything yet, so this line must not
+        // claim the change already happened.
+        self.items.push(Item::Assistant(
+            crate::i18n::tr(
+                "Requested the session change. The conversation will refresh after the runtime confirms it.",
+            )
+            .into(),
+        ));
+    }
+
+    /// `/clear` failed after the transcript was already dropped, so the panel
+    /// must stop claiming the context is gone.
+    pub(crate) fn note_clear_failed(&mut self, reason: String, cx: &mut Context<Self>) {
+        if matches!(self.items.as_slice(), [Item::ContextCleared]) {
+            self.items.clear();
+        }
+        self.items.push(Item::Error(reason));
+        cx.notify();
+    }
+
+    /// A Personal Agent session went missing. Healing it here would recreate it
+    /// as a plain session in the default directory, so report it instead of
+    /// leaving a panel stuck on an id the runtime no longer has.
+    pub(crate) fn note_session_unavailable(&mut self, reason: String, cx: &mut Context<Self>) {
+        if !self
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Error(text) if *text == reason))
+        {
+            self.items.push(Item::Error(reason));
+        }
+        cx.notify();
     }
 
     /// `/clear` drops the visible conversation at once and leaves one notice

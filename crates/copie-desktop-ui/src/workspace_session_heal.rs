@@ -11,11 +11,32 @@ impl Workspace {
     pub(super) fn heal_missing_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         // The Personal Agent owns its own session record (`personal.json`), so
         // healing it here would recreate it as a plain session in the default
-        // directory. Only a replacement the Bridge reports moves it.
+        // directory. Stop watching the dead id and report it instead of leaving
+        // the panel silently attached to a session the runtime no longer has.
         if self
             .personal_session()
             .is_some_and(|session| session.session_id == session_id)
         {
+            if !Panel::is_pending_session_id(session_id) {
+                self.bridge.send(Command::Unwatch {
+                    session_id: session_id.to_owned(),
+                });
+            }
+            for slot in &self.slots {
+                if slot.panel.read(cx).session_id == session_id {
+                    slot.panel.update(cx, |panel, cx| {
+                        panel.note_session_unavailable(
+                            crate::i18n::tr(
+                                "The Personal Assistant session is no longer available. Restart copie to reopen it.",
+                            )
+                            .into(),
+                            cx,
+                        );
+                    });
+                    break;
+                }
+            }
+            cx.notify();
             return;
         }
         self.set_cloud_transport_connected(session_id, false);
@@ -382,6 +403,58 @@ mod tests {
             assert_eq!(panel.session_id, "session_replacement");
             assert_eq!(panel.title.as_ref(), "Important debugging thread");
             assert_eq!(panel.items.len(), 2, "visible transcript must not be wiped");
+        });
+    }
+
+    #[gpui::test]
+    fn missing_personal_session_reports_instead_of_creating_a_plain_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx, commands) = setup(cx, "personal_session_dead", Some("/home/user"));
+        let mut personal = created_session("personal_session_dead", Some("/home/user"));
+        personal.role = Some("personal".into());
+        workspace.update(vcx, |w, _| {
+            w.sessions = vec![personal];
+        });
+        vcx.run_until_parked();
+        while commands.try_recv().is_ok() {}
+
+        workspace.update(vcx, |w, cx| {
+            w.apply(
+                Update::SessionMissing {
+                    session_id: "personal_session_dead".into(),
+                    reason: "session cleared".into(),
+                },
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        let mut unwatched = false;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::Unwatch { session_id } if session_id == "personal_session_dead" => {
+                    unwatched = true;
+                }
+                Command::CreateSession { .. } | Command::CreateRemoteSession { .. } => panic!(
+                    "the Personal Assistant must never heal into a plain session"
+                ),
+                _ => {}
+            }
+        }
+        assert!(unwatched, "the dead Personal session id must stop being watched");
+        workspace.read_with(vcx, |w, cx| {
+            let panel = w.slots[0].panel.read(cx);
+            assert_eq!(panel.session_id, "personal_session_dead");
+            assert!(
+                panel.items.iter().any(|item| matches!(
+                    item,
+                    crate::panel::Item::Error(text)
+                        if text.contains("Personal Assistant session is no longer available")
+                )),
+                "a missing Personal session must be reported: {:?}",
+                *panel.items
+            );
         });
     }
 }

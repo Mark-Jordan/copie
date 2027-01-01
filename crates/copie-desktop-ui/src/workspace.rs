@@ -2923,6 +2923,17 @@ impl Workspace {
                     }
                 }
             }
+            Update::ClearFailed { session_id, reason } => {
+                for slot in &self.slots {
+                    if slot.panel.read(cx).session_id == session_id {
+                        slot.panel.update(cx, |panel, cx| {
+                            panel.note_clear_failed(reason.clone(), cx);
+                            crate::sounds::play(crate::sounds::Cue::Error, cx);
+                        });
+                        break;
+                    }
+                }
+            }
             Update::ExtensionDialogCancelled {
                 session_id,
                 method,

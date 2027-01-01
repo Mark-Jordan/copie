@@ -618,7 +618,7 @@ mod tests {
             for command in ["/cancel", "/model some-model", "/login", "/clear"] {
                 assert!(panel.handle_slash_command(command, cx));
             }
-            panel.run_session_operation(SessionOperation::Clear, "must not clear");
+            panel.run_session_operation(SessionOperation::Clear);
             panel.submit_command_prompt("must not send", cx);
             assert!(!panel.recovery_picker_open);
             assert!(!panel.model_picker_open);

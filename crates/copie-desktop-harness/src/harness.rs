@@ -158,6 +158,12 @@ pub enum Update {
         session_id: String,
         reason: String,
     },
+    /// `/clear` failed after the panel had already dropped its transcript. The
+    /// panel must stop claiming the context was cleared.
+    ClearFailed {
+        session_id: String,
+        reason: String,
+    },
     /// A reasoning effort request finished. `error` is the provider's refusal.
     EffortSettled {
         session_id: String,

@@ -464,6 +464,58 @@ mod tests {
     }
 
     #[gpui::test]
+    fn failed_clear_replaces_the_boundary_with_an_error(cx: &mut gpui::TestAppContext) {
+        let (bridge, _commands) = harness::spawn_recording();
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut workspace = Workspace::for_test(learning::Coach::new(), cx);
+            workspace.set_test_bridge(bridge);
+            let old = personal("session_fox_old", Some("/home/user"));
+            workspace.sessions = vec![old.clone()];
+            workspace.active = workspace.open_session(old, cx);
+            workspace
+        });
+        vcx.run_until_parked();
+        let panel = workspace.read_with(vcx, |workspace, _| {
+            workspace.slots[workspace.active].panel.clone()
+        });
+        panel.update(vcx, |panel, _| {
+            panel.items.push(crate::panel::Item::User("old question".into()));
+            panel.clear_conversation();
+            assert!(matches!(panel.items[0], crate::panel::Item::ContextCleared));
+        });
+
+        workspace.update(vcx, |workspace, cx| {
+            workspace.apply(
+                Update::ClearFailed {
+                    session_id: "session_fox_old".into(),
+                    reason: "Could not clear the context: pi died".into(),
+                },
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        panel.read_with(vcx, |panel, _| {
+            assert!(
+                !panel
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, crate::panel::Item::ContextCleared)),
+                "a failed clear must not keep claiming the context was cleared: {:?}",
+                *panel.items
+            );
+            assert!(
+                panel.items.iter().any(|item| matches!(
+                    item,
+                    crate::panel::Item::Error(text) if text.contains("Could not clear the context")
+                )),
+                "the failure must be visible: {:?}",
+                *panel.items
+            );
+        });
+    }
+
+    #[gpui::test]
     fn relocate_folder_picker_sends_relocate_command_only_on_confirm(
         cx: &mut gpui::TestAppContext,
     ) {

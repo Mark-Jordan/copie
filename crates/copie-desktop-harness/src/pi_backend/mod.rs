@@ -1617,7 +1617,7 @@ impl WorkerState {
             }
             SessionOperation::Clear => match self.clear_session(rpc) {
                 ClearOutcome::Failed(reason) => {
-                    let _ = self.updates.send(Update::CommandFailed {
+                    let _ = self.updates.send(Update::ClearFailed {
                         session_id: self.session_id.clone(),
                         reason,
                     });
@@ -1667,7 +1667,7 @@ impl WorkerState {
     /// place instead of healing into an unrelated draft.
     fn clear_session(&mut self, rpc: &PiRpc) -> ClearOutcome {
         if let Err(reason) = rpc.request(json!({"type": "new_session"}), Duration::from_secs(15)) {
-            return ClearOutcome::Failed(reason);
+            return ClearOutcome::Failed(tr_fmt("Could not clear the context: {}", &[&reason]));
         }
         let previous_id = self.session_id.clone();
         let state = rpc.request_default(json!({ "type": "get_state" })).ok();
@@ -1699,10 +1699,11 @@ impl WorkerState {
             .and_then(|state| state.get("sessionFile"))
             .and_then(Value::as_str)
             .map(str::to_string);
-        let meta = match move_personal_after_clear(&self.ctx, &previous, &new_id, session_file) {
-            Ok(meta) => meta,
-            Err(reason) => return ClearOutcome::Failed(reason),
-        };
+        let (meta, warning) =
+            match move_personal_after_clear(&self.ctx, &previous, &new_id, session_file) {
+                Ok(moved) => moved,
+                Err(reason) => return ClearOutcome::Failed(reason),
+            };
         // Register the new id before the panel can ask to watch it, so the swap
         // never races a resume of a session pi has not written yet.
         if let Some(tx) = &self.self_tx {
@@ -1714,6 +1715,14 @@ impl WorkerState {
             session: meta.info("idle"),
             previous_session_id: previous_id,
         });
+        if let Some(reason) = warning {
+            // The panel has already moved to the new id, so this is the only
+            // place a record problem can still reach it.
+            let _ = self.updates.send(Update::CommandFailed {
+                session_id: self.session_id.clone(),
+                reason,
+            });
+        }
         ClearOutcome::Personal
     }
 
@@ -2331,13 +2340,25 @@ fn move_personal_after_clear(
     previous: &projects::PersonalRecord,
     new_id: &str,
     session_file: Option<String>,
-) -> Result<sessions::SessionMeta, String> {
+) -> Result<(sessions::SessionMeta, Option<String>), String> {
     let mut record = previous.clone();
     record.previous_session_ids.push(previous.session_id.clone());
     record.session_id = new_id.to_string();
     record.session_file = session_file;
     record.updated_at_ms = subagents::now_ms();
-    projects::save_personal_at(&ctx.personal_dir, &record)?;
+    // pi has already left the old session, so a record that cannot be written
+    // must not abort the move: the panel would stay on the old id while the
+    // runtime runs the new one. Retry once, then carry the failure to the UI.
+    let mut saved = projects::save_personal_at(&ctx.personal_dir, &record);
+    if saved.is_err() {
+        saved = projects::save_personal_at(&ctx.personal_dir, &record);
+    }
+    let warning = saved.err().map(|error| {
+        tr_fmt(
+            "Cleared the context but could not save the Personal Assistant record: {}",
+            &[&error],
+        )
+    });
     if let Some(mut old_record) = ctx.subagents.get(&previous.session_id) {
         old_record.role = None;
         old_record.label = subagents::personal_previous_label();
@@ -2352,7 +2373,10 @@ fn move_personal_after_clear(
     ctx.subagents
         .reparent_children(&previous.session_id, new_id);
     ctx.subagents.move_pending(&previous.session_id, new_id);
-    Ok(sessions::find_session(new_id).unwrap_or_else(|| sessions::personal_meta(&record)))
+    Ok((
+        sessions::find_session(new_id).unwrap_or_else(|| sessions::personal_meta(&record)),
+        warning,
+    ))
 }
 
 /// Route the live worker under the id its pi process now reports. The bridge
@@ -2525,6 +2549,10 @@ fn session_worker(
         lock_workers(&context.workers).remove(&current);
     }
     rpc.shutdown();
+    // The worker may have moved to a cleared session's id, so forget whichever
+    // id it actually owns. The creation closures only know the id they were
+    // handed, which leaves `live_personal` pointing at a dead worker.
+    sessions::clear_personal_live(&current);
 }
 
 /// A string field of a pi record, empty when absent.
@@ -2568,13 +2596,14 @@ mod tests {
         };
         projects::save_personal_at(&ctx.personal_dir, &previous).unwrap();
 
-        let meta = move_personal_after_clear(
+        let (meta, warning) = move_personal_after_clear(
             &ctx,
             &previous,
             "personal-new",
             Some("/tmp/personal-new.jsonl".into()),
         )
         .expect("moving the record must succeed");
+        assert!(warning.is_none(), "the record is writable in this fixture");
 
         let record = projects::load_personal_at(&ctx.personal_dir).unwrap();
         assert_eq!(record.session_id, "personal-new");
