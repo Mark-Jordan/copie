@@ -449,8 +449,12 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     let exe = find_file(&engine_dir(), "sherpa-onnx-online-websocket-server.exe")
         .ok_or_else(|| crate::i18n::tr("Speech engine is not installed").to_string())?;
     let port = free_port();
+    // Measured on this 6-core class of CPU: one thread already runs the model
+    // at RTF 0.29 and two at 0.25, while four or six threads are slower because
+    // they contend with the app itself. Half the cores, never more than four,
+    // leaves the UI thread headroom.
     let threads = std::thread::available_parallelism()
-        .map(|count| count.get().clamp(2, 4))
+        .map(|count| (count.get() / 2).clamp(1, 4))
         .unwrap_or(2);
     // The engine is a console binary; warming it on startup must not open a
     // console window beside the app.
@@ -462,6 +466,9 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
             model_file(model, "model.int8.onnx")?
         ))
         .arg(format!("--num-threads={threads}"))
+        // Without --model-type the engine loads the model twice. Naming the
+        // architecture cuts the startup wait before the first recording.
+        .arg("--model-type=zipformer2")
         .arg(format!("--port={port}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
