@@ -48,8 +48,10 @@ capped at 256 KiB, and images must be a recognised type under 20 MB.
   public address receive 403.
 - At most eight connections are served at once, and repeated failed pairing or
   token attempts from one address are throttled.
-- Closing the switch stops the listener. Hot reload restarts it with the UI, and
-  the phone page reconnects on its own.
+- Closing the switch stops the listener. Every desktop window shares one
+  listener, so opening another window does not change the address. A UI hot
+  reload releases the port before the replacement generation takes over and
+  binds it again, and the phone page reconnects on its own.
 
 ## Configuration
 

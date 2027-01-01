@@ -66,11 +66,24 @@ def wait_for_health(port, deadline):
     return False
 
 
+def activations(log):
+    """How many UI generations the host has activated so far."""
+    if not log.exists():
+        return 0
+    return log.read_text(encoding="utf-8", errors="replace").count("activated UI generation")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--timeout", type=float, default=90.0)
+    parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="also rebuild and hot reload the UI, then re-check the gateway",
+    )
+    parser.add_argument("--reload-timeout", type=float, default=300.0)
     args = parser.parse_args()
 
     binary = args.binary.resolve(strict=True)
@@ -110,6 +123,14 @@ def main():
                 "COMSPEC",
                 "NUMBER_OF_PROCESSORS",
                 "PROCESSOR_ARCHITECTURE",
+                # A rebuild spawned by the app runs cargo with this profile, and
+                # an empty cargo home would fetch the registry from scratch.
+                "CARGO_HOME",
+                "RUSTUP_HOME",
+                "RUSTUP_TOOLCHAIN",
+                "CARGO",
+                "RUSTC",
+                "CARGO_TARGET_DIR",
             )
             if key in os.environ
         }
@@ -130,7 +151,20 @@ def main():
                 "RUST_BACKTRACE": "1",
             }
         )
+        if args.reload:
+            # Offline screenshot mode disables hot reload by default. Pointing
+            # at the plugin explicitly keeps the fixture window while letting
+            # the rebuild-and-reload action run. A rebuild spawns the rustup
+            # shims, so they must find the real toolchain homes instead of
+            # bootstrapping one inside the isolated profile.
+            env["JCODE_DESKTOP_UI"] = str(binary.parent / "copie_desktop_ui.dll")
+            real_home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
+            env.setdefault("RUSTUP_HOME", str(real_home / ".rustup"))
+            env.setdefault("CARGO_HOME", str(real_home / ".cargo"))
         log_path = out_dir / "copie.log"
+        # The app redirects its diagnostics into the isolated profile, so a
+        # reload report and a failed build both land there, not on stdout.
+        diagnostics_log = root / "home" / ".copie" / "copie.log"
         with log_path.open("w") as log:
             app = subprocess.Popen(
                 [str(binary)], env=env, cwd=root, stdout=log, stderr=subprocess.STDOUT
@@ -157,6 +191,50 @@ def main():
                         status == 403 and "token" not in payload,
                         status,
                     )
+                    if args.reload:
+                        # The replacement generation must serve the port too:
+                        # the old library is never unloaded, so only an explicit
+                        # release frees it.
+                        before = activations(diagnostics_log)
+                        result = subprocess.run(
+                            [str(binary), "--reload-ui"],
+                            env=env,
+                            cwd=root,
+                            capture_output=True,
+                            timeout=60,
+                        )
+                        check(
+                            "the reload request was accepted",
+                            result.returncode == 0,
+                            result.stderr.decode("utf-8", "replace")[-160:],
+                        )
+                        deadline = time.monotonic() + args.reload_timeout
+                        reloaded = False
+                        while time.monotonic() < deadline:
+                            if activations(diagnostics_log) > before:
+                                reloaded = True
+                                break
+                            time.sleep(0.5)
+                        check("the UI hot reloaded", reloaded)
+                        if reloaded:
+                            check(
+                                "the reloaded gateway listens again",
+                                wait_for_health(PORT, time.monotonic() + 30.0),
+                                PORT,
+                            )
+                            status, _ = http(PORT, "/api/sidebar")
+                            check(
+                                "the reloaded gateway still refuses unpaired requests",
+                                status == 401,
+                                status,
+                            )
+                            # If the replaced generation had kept the port, the
+                            # new one would have reported a bind failure.
+                            text = diagnostics_log.read_text("utf-8", "replace")
+                            check(
+                                "the reloaded generation owns the port",
+                                "Could not listen on port" not in text,
+                            )
             finally:
                 app.terminate()
                 try:
@@ -164,6 +242,10 @@ def main():
                 except subprocess.TimeoutExpired:
                     app.kill()
                     app.wait(timeout=20)
+        # The diagnostics log is the only place a failed reload explains itself,
+        # and the isolated profile is removed with this block.
+        if diagnostics_log.exists():
+            (out_dir / "copie-app.log").write_bytes(diagnostics_log.read_bytes())
 
     time.sleep(0.5)
     check("closing the app releases the port", not port_open(PORT), PORT)

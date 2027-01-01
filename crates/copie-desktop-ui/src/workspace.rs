@@ -1855,6 +1855,9 @@ impl Workspace {
         {
             eprintln!("voice: hot reload is replacing the UI while a recording is active");
         }
+        // Nothing drops the replaced library, so its listener must be released
+        // while it is still mapped.
+        lan_access::stop_gateway_for_reload();
         self.snapshot_inner(window, cx, true)
     }
 

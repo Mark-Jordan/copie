@@ -30,6 +30,16 @@ fn gateway_port() -> Option<u16> {
     gateway().as_ref().map(|(port, _)| *port)
 }
 
+/// Release the port before this generation of the UI library is replaced.
+///
+/// The loader never unloads an old generation, so statics there are never
+/// dropped: a listener left running would keep the port and answer phones with
+/// a bridge whose work log nobody reads. A reload snapshot is the last moment
+/// this generation is guaranteed to still be mapped and callable.
+pub(super) fn stop_gateway_for_reload() {
+    *gateway() = None;
+}
+
 fn gateway_status() -> Option<lan::Status> {
     gateway().as_ref().map(|(_, server)| server.status())
 }
