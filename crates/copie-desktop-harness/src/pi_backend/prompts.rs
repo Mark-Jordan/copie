@@ -901,9 +901,9 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v4+personal@v12", "52cb5329e5b3023a"),
+            (PromptProfile::personal(), "common@v4+personal@v13", "5c51373792ab299a"),
             (PromptProfile::project_lead(), "common@v4+project_lead@v11", "1eb6043154754d10"),
-            (PromptProfile::worker(WorkerFunction::Dev), "common@v4+worker_base@v5+worker.dev@v2", "a90b0baa536384c0"),
+            (PromptProfile::worker(WorkerFunction::Dev), "common@v4+worker_base@v6+worker.dev@v2", "c67aac99f4b9f3fa"),
         ];
         for (profile, version, expected_hash) in golden {
             assert_eq!(prompt_version(&profile), version);
@@ -1011,9 +1011,9 @@ mod tests {
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v4");
-        assert_eq!(manifest.roles["personal"].version, "v12");
+        assert_eq!(manifest.roles["personal"].version, "v13");
         assert_eq!(manifest.roles["project_lead"].version, "v11");
-        assert_eq!(manifest.roles["worker_base"].version, "v5");
+        assert_eq!(manifest.roles["worker_base"].version, "v6");
         // Per-asset versions: only the functions whose text changed bump.
         for (function, version) in [
             ("dev", "v2"),
@@ -1167,7 +1167,8 @@ mod tests {
         for needle in [
             "完整 Agent",
             "软约束",
-            "小任务可直接完成",
+            "task_dispatch",
+            "硬判据",
             "IntentBrief",
             "project_dispatch",
             "ask_user",

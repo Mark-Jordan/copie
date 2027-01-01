@@ -63,6 +63,10 @@ const ROLE_TOOL_MATRIX = {
       "project_list",
       "project_create",
       "project_dispatch",
+      "task_dispatch",
+      "subagent_send",
+      "subagent_status",
+      "subagent_abort",
       "project_answer",
       "project_clarify",
       "project_status",
@@ -119,6 +123,7 @@ const NEW_TOOL_NAMES = [
   "project_list",
   "project_create",
   "project_dispatch",
+  "task_dispatch",
   "project_answer",
   "project_clarify",
   "project_status",
@@ -482,6 +487,43 @@ function leaseKey(event, path) {
 // How long a modifying tool waits behind an earlier session's write lease.
 const LEASE_WAIT_MS = 10000;
 
+// Personal self-work limit: one file, at most two writes to it per turn, and no
+// build/test command after it has already edited something. Anything bigger is
+// a dispatch (task_dispatch for a scoped task, project_dispatch for a project).
+const SELF_WORK_MAX_FILES = 1;
+const SELF_WORK_MAX_WRITES = 2;
+const BUILD_TEST_COMMAND =
+  /\b(?:cargo\s+(?:build|test|check|clippy|run|bench)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|pytest|vitest|jest|python[0-9.]*\s+-m\s+(?:pytest|unittest)|go\s+(?:test|build|vet)|dotnet\s+(?:build|test)|make(?:\s|$)|cmake\s|tsc(?:\s|$)|mvn\s|gradle\s|msbuild)\b/i;
+let selfWorkFiles = new Set();
+let selfWorkWrites = 0;
+
+function personalSelfWorkBlock(event) {
+  if (ROOT_ROLE !== "personal") return "";
+  const name = String(event?.toolName || "").toLowerCase();
+  const input = toolArgs(event);
+  if (name === "edit" || name === "write" || name === "apply_patch") {
+    const path = toolTouchPath(event);
+    if (!path) return "";
+    const known = selfWorkFiles.has(path);
+    if (!known && selfWorkFiles.size >= SELF_WORK_MAX_FILES) {
+      return `Self-work limit: Personal already changed ${Array.from(selfWorkFiles).join(", ")} in this turn. Scope the task and start a worker with task_dispatch (or project_dispatch for project-level work) instead of editing another file.`;
+    }
+    if (known && selfWorkWrites >= SELF_WORK_MAX_WRITES) {
+      return `Self-work limit: Personal may write at most ${SELF_WORK_MAX_WRITES} times to one file per turn. Use task_dispatch for changes that need more passes.`;
+    }
+    selfWorkFiles.add(path);
+    selfWorkWrites += 1;
+    return "";
+  }
+  if (name === "bash" || name === "powershell" || name === "bash_task") {
+    const command = String(input.command || input.cmd || "");
+    if (selfWorkFiles.size > 0 && BUILD_TEST_COMMAND.test(command)) {
+      return `Self-work limit: Personal already edited ${Array.from(selfWorkFiles).join(", ")} this turn. Build, test and verification commands belong to a worker: dispatch with task_dispatch (or project_dispatch for project-level work).`;
+    }
+  }
+  return "";
+}
+
 let contextCompactionPending = false;
 let lastContextCompactionTokens = null;
 
@@ -620,6 +662,8 @@ export default function copieSubagents(pi) {
   }
 
   pi.on("before_agent_start", async (event, ctx) => {
+    selfWorkFiles = new Set();
+    selfWorkWrites = 0;
     await syncTools();
     await injectDynamicSections(event, ctx);
     // Task segment (L2): injected once as the first task context message when
@@ -657,6 +701,8 @@ export default function copieSubagents(pi) {
   }
 
   pi.on("tool_call", async (event, ctx) => {
+    const guard = personalSelfWorkBlock(event);
+    if (guard) return { block: true, reason: guard };
     if (!coordinationEnabled) return;
     const path = toolTouchPath(event);
     if (!path) return;
@@ -940,6 +986,51 @@ export default function copieSubagents(pi) {
             ? `; grants: ${result.grant_ids.join(", ")}`
             : ""
         }.`,
+    },
+    {
+      name: "task_dispatch",
+      label: "Dispatch Direct Worker",
+      description:
+        "Start a worker directly (no project lead) for one scoped task: a single clear deliverable, about 1-5 files, unambiguous requirements. The brief is the only context the worker sees: pass goal, scope_in, scope_out, acceptance_criteria and refs, plus cwd (its project folder) or project_id. The worker runs in the background in that folder, appears in the sidebar, reports back to you and can be messaged with subagent_send.",
+      promptSnippet: "Start a direct worker for one scoped medium task",
+      promptGuidelines: [
+        "Use task_dispatch for scoped, unambiguous work (fix, small feature, verification, docs) that does not need a project lead's planning or independent acceptance; use project_dispatch for project-level work with multiple parts, design tradeoffs or high risk.",
+        "Always pass cwd (the target project folder) or project_id, plus goal, scope_in, scope_out, acceptance_criteria and refs; the worker cannot see this conversation.",
+        "After the worker reports, check its evidence (test_evidence, test_changes, diff) before telling the user it is done; reply with subagent_send when it asks something.",
+      ],
+      parameters: {
+        type: "object",
+        properties: {
+          cwd: {
+            type: "string",
+            description: "Working directory the worker runs in (its project root). Required unless project_id is given.",
+          },
+          project_id: {
+            type: "string",
+            description: "Existing registered project id; its root becomes the worker's cwd and its memory, budget and audit scope apply.",
+          },
+          task: { type: "string", description: "Optional short task label or summary." },
+          label: { type: "string", description: "Short sidebar label for the worker." },
+          worker_function: {
+            type: "string",
+            enum: ["dev", "verify", "review", "research", "docs", "general"],
+            description: "Focus of this worker: dev (implement/fix), verify, review, research, docs or general.",
+          },
+          goal: { type: "string", description: "One-sentence concrete outcome." },
+          scope_in: { type: "array", items: { type: "string" } },
+          scope_out: { type: "array", items: { type: "string" } },
+          acceptance_criteria: { type: "array", items: { type: "string" } },
+          refs: { type: "array", items: { type: "string" } },
+          assumptions: { type: "array", items: {} },
+          constraints: { type: "array", items: { type: "string" } },
+          budget: { type: "string" },
+        },
+        required: ["goal", "scope_in", "scope_out", "acceptance_criteria", "refs"],
+        additionalProperties: false,
+      },
+      method: "task_dispatch",
+      render: (result) =>
+        `Direct worker "${result?.label || result?.session_id}" started (session ${result?.session_id}) in ${result?.cwd || result?.project_id || "the target folder"}. It reports back when done; use subagent_send to talk to it.`,
     },
     {
       name: "project_answer",

@@ -37,6 +37,8 @@ const MAX_OUTPUT_CHARS: usize = 12_000;
 const MAX_REPORT_CHARS: usize = 4_000;
 /// Active project leads one Personal Agent may run at once.
 const MAX_PROJECTS_PER_PERSONAL: usize = 8;
+/// Active direct workers one Personal Agent may run at once (`task_dispatch`).
+const MAX_DIRECT_WORKERS: usize = 4;
 /// Default active workers per Project Lead (configurable 1..=4).
 const DEFAULT_PROJECT_WORKERS: usize = 3;
 /// Hard cap on active workers per Project Lead.
@@ -702,29 +704,34 @@ impl SubagentStore {
     }
 
     /// Enforce the role-aware concurrency limits. A Project Lead may run
-    /// `worker_limit` active workers (default 3, hard cap 4); a root session or
-    /// Personal Agent may run up to 8 active project leads. Only `running` and
+    /// `worker_limit` active workers (default 3, hard cap 4); the Personal
+    /// Agent may run up to 8 active project leads and 4 active direct workers;
+    /// a root session may run up to 8 active children. Only `running` and
     /// `starting` children take a slot.
     pub(super) fn ensure_spawn_allowed(
         &self,
         parent_session_id: &str,
         parent_role: &str,
+        child_role: &str,
         worker_limit: u32,
     ) -> Result<(), String> {
-        let records = self.all_records_merged();
-        let active_workers = records
-            .iter()
-            .filter(|record| record.role.as_deref() != Some("project"))
-            .filter(|record| is_active_status(&record.status))
-            .count();
-        if active_workers >= MAX_WORKERS_GLOBAL {
-            return Err(format!(
-                "E_LIMIT: global worker limit reached: {active_workers} active workers (max {MAX_WORKERS_GLOBAL})"
-            ));
+        let spawns_worker = child_role != "project";
+        if spawns_worker {
+            let records = self.all_records_merged();
+            let active_workers = records
+                .iter()
+                .filter(|record| record.role.as_deref() != Some("project"))
+                .filter(|record| is_active_status(&record.status))
+                .count();
+            if active_workers >= MAX_WORKERS_GLOBAL {
+                return Err(format!(
+                    "E_LIMIT: global worker limit reached: {active_workers} active workers (max {MAX_WORKERS_GLOBAL})"
+                ));
+            }
         }
-        let active_children = self
-            .children_of(parent_session_id)
-            .into_iter()
+        let children = self.children_of(parent_session_id);
+        let active_children = children
+            .iter()
             .filter(|record| is_active_status(&record.status))
             .count();
         if parent_role == "project" {
@@ -732,6 +739,32 @@ impl SubagentStore {
             if active_children >= limit {
                 return Err(format!(
                     "E_LIMIT: worker limit reached: this project already has {active_children} active workers (max {limit})"
+                ));
+            }
+            return Ok(());
+        }
+        if parent_role == "personal" {
+            let active_projects = children
+                .iter()
+                .filter(|record| is_active_status(&record.status))
+                .filter(|record| record.role.as_deref() == Some("project"))
+                .count();
+            let active_direct = children
+                .iter()
+                .filter(|record| is_active_status(&record.status))
+                .filter(|record| record.role.as_deref() != Some("project"))
+                .count();
+            if child_role == "project" {
+                if active_projects >= MAX_PROJECTS_PER_PERSONAL {
+                    return Err(format!(
+                        "E_LIMIT: project limit reached: this session already has {active_projects} active projects (max {MAX_PROJECTS_PER_PERSONAL})"
+                    ));
+                }
+                return Ok(());
+            }
+            if active_direct >= MAX_DIRECT_WORKERS {
+                return Err(format!(
+                    "E_LIMIT: direct worker limit reached: this session already has {active_direct} active workers (max {MAX_DIRECT_WORKERS})"
                 ));
             }
             return Ok(());
@@ -1741,6 +1774,7 @@ pub(super) fn handle_rpc(
             }))
         }
         "spawn" => spawn_child(ctx, caller_session_id, params),
+        "task_dispatch" => task_dispatch_rpc(ctx, caller_session_id, params),
         "swarm" => swarm_spawn(ctx, caller_session_id, params),
         "send" => send_to_child(ctx, caller_session_id, params),
         "status" => child_status(ctx, caller_session_id, params),
@@ -1965,6 +1999,120 @@ fn spawn_child(
     }))
 }
 
+/// Start a worker directly under the Personal Assistant for one scoped task,
+/// without a Project Lead in between. The caller must be Personal; the brief is
+/// the same TaskBrief a Project Lead writes for a worker, so the worker still
+/// gets explicit scope, acceptance criteria and refs.
+fn task_dispatch_rpc(
+    ctx: &BridgeContext,
+    caller_session_id: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let caller = resolve_caller(ctx, caller_session_id);
+    require_personal(&caller, "task_dispatch")?;
+    let worker_function = param_string(params, "worker_function")
+        .unwrap_or_else(|| "general".to_string());
+    if prompts::WorkerFunction::parse(&worker_function).is_none() {
+        return Err(format!("E_LIMIT: unknown worker_function {worker_function}"));
+    }
+    let mut fields = match params.get("task_brief").or_else(|| params.get("brief")) {
+        Some(brief) if brief.is_object() => brief.clone(),
+        _ => {
+            let mut object = serde_json::Map::new();
+            for key in [
+                "goal",
+                "user_quote",
+                "scope_in",
+                "scope_out",
+                "assumptions",
+                "acceptance_criteria",
+                "dod",
+                "constraints",
+                "allowed_paths",
+                "ops",
+                "budget",
+                "refs",
+                "diff_refs",
+                "focus",
+                "risk_level",
+                "test_commands",
+                "skip_style",
+                "output_format",
+            ] {
+                if let Some(value) = params.get(key) {
+                    object.insert(key.to_string(), value.clone());
+                }
+            }
+            Value::Object(object)
+        }
+    };
+    let task_id = projects::new_id("task");
+    if let Some(object) = fields.as_object_mut() {
+        object.entry("task_id").or_insert_with(|| json!(task_id));
+        object
+            .entry("worker_function")
+            .or_insert_with(|| json!(worker_function));
+    }
+    let task_brief = render_worker_brief(&worker_function, &fields).map_err(|error| {
+        format!(
+            "E_INVALID: task_dispatch requires a TaskBrief (goal, scope_in, scope_out, acceptance_criteria and refs) — {error}"
+        )
+    })?;
+    let project_id = param_string(params, "project_id").filter(|id| !id.trim().is_empty());
+    let project = match project_id.as_deref() {
+        Some(id) => Some(
+            ctx.projects
+                .get(id)
+                .ok_or_else(|| format!("E_LIMIT: unknown project {id}"))?,
+        ),
+        None => None,
+    };
+    let cwd = match (&project, param_string(params, "cwd")) {
+        (Some(project), _) => PathBuf::from(&project.root),
+        (None, Some(raw)) => {
+            let path = PathBuf::from(&raw);
+            if !path.is_dir() {
+                return Err(format!(
+                    "E_INVALID: task_dispatch cwd is not a directory: {}",
+                    path.display()
+                ));
+            }
+            PathBuf::from(projects::canonical_root(&path))
+        }
+        (None, None) => {
+            return Err(
+                "E_INVALID: task_dispatch requires cwd (the worker's working directory) or project_id"
+                    .into(),
+            )
+        }
+    };
+    let task = param_string(params, "task")
+        .or_else(|| param_string(params, "goal"))
+        .unwrap_or_else(|| "dispatched task".to_string());
+    let mut spawn_params = params.clone();
+    if let Some(object) = spawn_params.as_object_mut() {
+        object.insert("task".into(), json!(task));
+        object.insert("cwd".into(), json!(cwd.to_string_lossy()));
+    }
+    let spec = SpawnSpec {
+        role: "worker",
+        project_id: project.as_ref().map(|project| project.project_id.as_str()),
+        worker_function: Some(&worker_function),
+        task_brief: Some(task_brief),
+    };
+    let record = spawn_child_inner(ctx, caller_session_id, &spawn_params, None, &spec)?;
+    Ok(json!({
+        "session_id": record.session_id,
+        "label": record.label,
+        "status": record.status,
+        "worker_function": worker_function,
+        "project_id": record.project_id,
+        "cwd": record.cwd,
+        "prompt_version": record.prompt_version,
+        "prompt_hash": record.prompt_hash,
+    }))
+}
+
 fn spawn_child_inner(
     ctx: &BridgeContext,
     parent_id: &str,
@@ -1980,7 +2128,11 @@ fn spawn_child_inner(
     let parent_meta = ensure_root_parent(ctx, parent_id)?;
     let parent_file = parent_meta.path.clone();
     let parent_caller = resolve_caller(ctx, parent_id);
-    if let Some(project_id) = parent_caller.project_id.as_deref() {
+    let budget_project = parent_caller
+        .project_id
+        .clone()
+        .or_else(|| spec.project_id.map(str::to_string));
+    if let Some(project_id) = budget_project.as_deref() {
         let budget = project_budget_status(ctx, project_id);
         if let Some(reason) = budget_block_reason(project_id, &budget) {
             return Err(reason);
@@ -1993,6 +2145,7 @@ fn spawn_child_inner(
     ctx.subagents.ensure_spawn_allowed(
         parent_id,
         &parent_caller.role,
+        spec.role,
         worker_limit_for(ctx, &parent_caller),
     )?;
     // A cross-project worker must be handed a narrowed child grant up front;
@@ -4954,17 +5107,17 @@ mod tests {
         for index in 0..3 {
             store.put(record(&format!("w{index}"), "lead-a", "running"));
         }
-        let error = store.ensure_spawn_allowed("lead-a", "project", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("lead-a", "project", "worker", 3).unwrap_err();
         assert!(error.contains("max 3"), "{error}");
         assert!(error.starts_with("E_LIMIT:"), "{error}");
         // Idle and blocked workers do not take a slot.
         store.put(record("idle-w", "lead-b", "idle"));
         store.put(record("blocked-w", "lead-b", "blocked"));
-        assert!(store.ensure_spawn_allowed("lead-b", "project", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("lead-b", "project", "worker", 3).is_ok());
         // A configured limit of 4 allows one more; the hard cap stays 4.
-        assert!(store.ensure_spawn_allowed("lead-a", "project", 4).is_ok());
+        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 4).is_ok());
         store.put(record("w3", "lead-a", "running"));
-        assert!(store.ensure_spawn_allowed("lead-a", "project", 99).is_err());
+        assert!(store.ensure_spawn_allowed("lead-a", "project", "worker", 99).is_err());
 
         // Personal may run up to 8 active project leads.
         let directory = tempfile::tempdir().unwrap();
@@ -4975,14 +5128,14 @@ mod tests {
                 ..record(&format!("lead{index}"), "personal", "running")
             });
         }
-        let error = store.ensure_spawn_allowed("personal", "personal", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("personal", "personal", "project", 3).unwrap_err();
         assert!(error.contains("max 8"), "{error}");
         // Idle project leads do not count.
         store.put(SubagentRecord {
             role: Some("project".into()),
             ..record("idle-lead", "personal", "idle")
         });
-        assert!(store.ensure_spawn_allowed("personal", "personal", 3).is_err());
+        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3).is_err());
         store.put(SubagentRecord {
             role: Some("project".into()),
             ..record("done-lead", "personal", "done")
@@ -4994,14 +5147,28 @@ mod tests {
         for index in 0..12 {
             store.put(record(&format!("g{index}"), &format!("lead-{index}"), "running"));
         }
-        let error = store.ensure_spawn_allowed("fresh-lead", "project", 3).unwrap_err();
+        let error = store.ensure_spawn_allowed("fresh-lead", "project", "worker", 3).unwrap_err();
         assert!(error.contains("global worker limit") && error.contains("max 12"), "{error}");
         let directory = tempfile::tempdir().unwrap();
         let store = SubagentStore::with_directory(directory.path().to_path_buf());
         for index in 0..4 {
             store.put(record(&format!("done{index}"), "parent-a", "done"));
         }
-        assert!(store.ensure_spawn_allowed("parent-a", "root", 3).is_ok());
+        assert!(store.ensure_spawn_allowed("parent-a", "root", "worker", 3).is_ok());
+
+        // Personal may run 4 direct workers at once; projects have their own
+        // slots, so 4 direct workers do not block creating another project.
+        let directory = tempfile::tempdir().unwrap();
+        let store = SubagentStore::with_directory(directory.path().to_path_buf());
+        for index in 0..4 {
+            store.put(record(&format!("dw{index}"), "personal", "running"));
+        }
+        let error = store.ensure_spawn_allowed("personal", "personal", "worker", 3).unwrap_err();
+        assert!(error.contains("direct worker limit") && error.contains("max 4"), "{error}");
+        assert!(store.ensure_spawn_allowed("personal", "personal", "project", 3).is_ok());
+        // A fifth direct worker waits until one finishes.
+        store.put(record("dw0", "personal", "done"));
+        assert!(store.ensure_spawn_allowed("personal", "personal", "worker", 3).is_ok());
     }
 
     #[test]
@@ -6226,6 +6393,50 @@ mod tests {
         )
         .unwrap_err();
         assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn task_dispatch_requires_personal_a_brief_and_a_target_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+        let brief = json!({
+            "goal": "fix the parser",
+            "scope_in": ["src/parser.rs"],
+            "scope_out": ["tests"],
+            "acceptance_criteria": ["cargo test -p parser passes"],
+            "refs": ["src/parser.rs:10"],
+        });
+        // A Project Lead or worker cannot start direct workers.
+        let mut with_cwd = brief.clone();
+        with_cwd["cwd"] = json!(directory.path().to_string_lossy());
+        let error = handle_rpc(&ctx, "lead-1", "task_dispatch", &with_cwd).unwrap_err();
+        assert!(error.starts_with("E_ROLE_TOOL_DENIED:"), "{error}");
+        // The brief must carry the TaskBrief fields, not a bare one-liner.
+        let error = handle_rpc(
+            &ctx,
+            "personal-1",
+            "task_dispatch",
+            &json!({"goal": "fix", "cwd": directory.path().to_string_lossy()}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_INVALID:"), "{error}");
+        // Unknown worker functions are refused before any process starts.
+        let mut bad_function = with_cwd.clone();
+        bad_function["worker_function"] = json!("boss");
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &bad_function).unwrap_err();
+        assert!(error.starts_with("E_LIMIT:"), "{error}");
+        // The worker's folder must exist: no implicit fallback to Home.
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &brief).unwrap_err();
+        assert!(error.contains("cwd") && error.starts_with("E_INVALID:"), "{error}");
+        let mut missing = with_cwd.clone();
+        missing["cwd"] = json!(directory.path().join("missing").to_string_lossy());
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &missing).unwrap_err();
+        assert!(error.starts_with("E_INVALID:"), "{error}");
+        // An unknown project id is refused instead of silently ignoring it.
+        let mut unknown_project = with_cwd.clone();
+        unknown_project["project_id"] = json!("proj-missing");
+        let error = handle_rpc(&ctx, "personal-1", "task_dispatch", &unknown_project).unwrap_err();
+        assert!(error.contains("unknown project"), "{error}");
     }
 
     #[test]

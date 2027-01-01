@@ -24,6 +24,9 @@
   `research`→`Research`、`review`→`Review`、`docs`→`Docs`、`general`→`General`
   （pill 文本走 i18n，英文为默认；中文翻译可在 i18n 表补充）。
   同一功能多个 worker 同色系，靠标题与 pill 文字区分。折叠项目时只显示项目总管行。
+- **Personal 直属 worker（`task_dispatch`）**：不挂 Project Lead 的中等散活 worker，按工作目录归入对应项目组
+  （不挂在 Personal 行下）；角色 pill 显示其 worker function。与项目总管派出的 worker 同级可见，
+  受同一全局 worker 上限与文件租约约束；完成/阻塞报告回流 Personal。
 - **Agent 创建的项目 vs 用户项目**：`project_create` 由 Agent 创建的项目（`origin=agent`）
   组头带不同底纹/标题色和文字 pill `Agent created`；用户手动创建的项目保持默认标题样式。
 - **状态**：`waiting_agent`（等 Personal）与 `waiting_user`（等用户）在侧栏按「需要处理」

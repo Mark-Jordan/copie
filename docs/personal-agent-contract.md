@@ -158,7 +158,7 @@ task_brief: Option<String>,       // 渲染后的任务段（IntentBrief/TaskBri
 
 - `status` 增加 `waiting_agent`、`waiting_user`。
 - 上限：Personal → 活跃项目总管 8；项目总管 → 活跃 worker 默认 3（`[agents] project_workers`，1..=4，硬上限 4）；全局 worker 8~12；**活跃判定只算 `running`/`starting`**。
-- `validate_spawn_parent`：root 或 `role=project` 可派生；`role=worker` 与 `role=personal` 不可派生（personal 只通过 `project_create` 派项目总管）。
+- `validate_spawn_parent`：root 或 `role=project` 可派生；`role=worker` 不可派生；`role=personal` 不能调用 `spawn`/`swarm`（personal 用 `project_create` 派项目总管、用 `task_dispatch` 派直属 worker）。
 - 新增 store 方法：`reparent_children(old, new)`、`move_pending(old, new)`。
 
 ### 1.7 IntentBrief / TaskBrief
@@ -221,11 +221,12 @@ struct TaskBrief {
 
 扩展工具名（`copie-subagents.js`，B 实现）：`project_list`、`project_create`、`project_dispatch`、`project_answer`、`project_clarify`、`project_status`、`ask_user`（仅 `role=personal`）；`request_cross_project_access`、`cross_project_grants`、`memory_search/memory_save/memory_update`（`role=project`）；`memory_*` + `memory_candidates/memory_promote/memory_reject/memory_feedback/memory_demote`（仅 `role=personal`）。工具 → RPC 映射固定为：`project_dispatch→project_send(kind=dispatch)`、`project_answer→project_send(kind=answer)`，其余同名。
 
-**角色工具矩阵（v20 修正）**：普通 Agent 工具（`read`/`grep`/`find`/`ls`/`edit`/`write`/`bash`/`powershell`/`bash_task`、`codemode`/`tool_search`/`mcp__*`、skills）对所有角色保留；只有协作协议工具按角色收窄：Personal 用 `project_*`/`ask_user`/`question_answer`，项目总管用 `subagent`/`swarm`/`subagent_send`/`subagent_status`/`subagent_abort`，worker 只保留 `subagent_report`（swarm worker 加 `swarm_post`）。「Personal 默认不亲自实施、项目总管默认不亲自实现」是提示词软约束，不是工具层禁用。
+**角色工具矩阵（v20 修正 + 直属 worker）**：普通 Agent 工具（`read`/`grep`/`find`/`ls`/`edit`/`write`/`bash`/`powershell`/`bash_task`、`codemode`/`tool_search`/`mcp__*`、skills）对所有角色保留；协作协议工具按角色收窄：Personal 用 `project_*`/`ask_user`/`question_answer`/`task_dispatch`，并对 `task_dispatch` 派出的 worker 使用 `subagent_send`/`subagent_status`/`subagent_abort`（没有 `subagent`/`swarm`/`subagent_report`），项目总管用 `subagent`/`swarm`/`subagent_send`/`subagent_status`/`subagent_abort`，worker 只保留 `subagent_report`（swarm worker 加 `swarm_post`）。Personal 的 `/clear`、自做上限（单文件 ≤2 次写、改后不跑构建测试）由扩展 `tool_call` 钩子硬拦截，超过就要求 `task_dispatch`/`project_dispatch`。
 
 ### 2.2 现有 RPC 的扩展参数
 
 - `spawn` / `swarm`：新增 `worker_function?`、`task_brief?`（TaskBrief JSON）、`grant_id?`、`cross_project?`、`cwd?`（阶段 1 默认项目根）。返回增加 `prompt_version`/`prompt_hash`。
+- `task_dispatch`（Personal 专属，直属 worker，不建 Project Lead）：参数 `{cwd?, project_id?, task?, label?, worker_function?, goal, scope_in, scope_out, acceptance_criteria, refs?, assumptions?, constraints?, budget?}`（或嵌套 `task_brief`）；`goal/scope_in/scope_out/acceptance_criteria/refs` 必填，`cwd` 必须是存在的目录或给已注册 `project_id`（其 root 作为 cwd、预算/审计/记忆归属项目）。按 `worker_brief`（verify/review 用 `reviewer_brief`）渲染任务段、注入 `task_id`，`spawn_child_inner` 以 `parent_session_id=Personal` 起 worker；个人助理直属 worker 上限 4、与 8 个项目总管分开计数，仍受全局 12 worker 上限约束；报告经 `report` 回流 Personal（`subagent_send` 可继续指挥）。worker 完成后在侧栏按其工作目录归入对应项目组（不挂在 Personal 行下）。
 - `send`：新增 `task_brief?`、`worker_function?`（新任务时渲染新任务段，不重建静态 system）。
 - `report`：接受 `kind`（9 枚举）、`needs_user?`、`question_id?`、`reply_to?`、`options?`、`recommendation?`、`summary`、以及 §3 结果字段。`role=project` 的 `question/blocked` → 项目 `waiting_agent`（不直接 `waiting_user`）+ 生成/复用 `question_id` + 唤醒 Personal；`role=worker` 只能报给项目父会话（`require_child_of`）；`role=project` 回报目标固定为注册表/记录里的 Personal 父会话。
 - `config`：返回增加 `personal`/`background_wake`/`project_workers`/`compact_percent`/`clarify_rounds`/`clarify_timeout_min`/`project_daily_budget`/`task_token_budget`/`compact_strategy`/`coordination`/三个层级模型字段供扩展 `syncTools` 使用。

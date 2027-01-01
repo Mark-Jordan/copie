@@ -168,7 +168,6 @@ async function scenarioPersonalTools() {
   for (const denied of [
     "subagent",
     "swarm",
-    "subagent_send",
     "subagent_report",
   ]) {
     assert.ok(!active.includes(denied), `personal must not have ${denied}: ${active}`);
@@ -187,6 +186,10 @@ async function scenarioPersonalTools() {
     "project_list",
     "project_create",
     "project_dispatch",
+    "task_dispatch",
+    "subagent_send",
+    "subagent_status",
+    "subagent_abort",
     "project_answer",
     "project_clarify",
     "project_status",
@@ -212,6 +215,7 @@ async function scenarioPersonalTools() {
   }
   assert.ok(pi.tools.has("ask_user"));
   assert.ok(pi.tools.has("project_dispatch"));
+  assert.ok(pi.tools.has("task_dispatch"));
   assert.ok(pi.tools.has("memory_promote"));
   assert.ok(calls.some((call) => call.method === "config"));
   // Personal is a full agent and keeps the normal skills list.
@@ -1083,6 +1087,100 @@ async function scenarioWriteLease() {
   await close();
 }
 
+async function scenarioTaskDispatchAndSelfGuard() {
+  const { pi, calls, close } = await loadExtension({
+    role: "personal",
+    handler: (method) => {
+      if (method === "config") return { result: configReply() };
+      if (method === "task_dispatch") {
+        return {
+          result: {
+            session_id: "worker-9",
+            label: "fix parser",
+            status: "running",
+            worker_function: "dev",
+            cwd: "/repo",
+            project_id: null,
+          },
+        };
+      }
+      return { result: {} };
+    },
+  });
+  await pi.emit("session_start");
+  assert.ok(pi.activeTools().includes("task_dispatch"));
+  assert.ok(pi.activeTools().includes("subagent_send"));
+
+  const ctx = testContext("personal-1");
+  const dispatched = await pi.tools.get("task_dispatch").execute(
+    "call-1",
+    {
+      cwd: "/repo",
+      task: "fix parser",
+      label: "fix parser",
+      worker_function: "dev",
+      goal: "fix the parser edge case",
+      scope_in: ["src/parser.rs"],
+      scope_out: ["tests"],
+      acceptance_criteria: ["cargo test -p parser passes"],
+      refs: ["src/parser.rs:10"],
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+  const call = calls.find((entry) => entry.method === "task_dispatch");
+  assert.ok(call, "task_dispatch forwards to the bridge");
+  assert.equal(call.params.cwd, "/repo");
+  assert.equal(call.params.goal, "fix the parser edge case");
+  assert.deepEqual(call.params.refs, ["src/parser.rs:10"]);
+  assert.ok(dispatched.content[0].text.includes("worker-9"));
+
+  // Self-work limit: one small file edit is allowed in a turn.
+  const allowed = await pi.emit(
+    "tool_call",
+    { toolCallId: "e1", toolName: "edit", input: { path: "src/a.rs" } },
+    ctx,
+  );
+  assert.equal(allowed, undefined, "a single small edit is allowed");
+  // A second file in the same turn is blocked with a dispatch hint.
+  const second = await pi.emit(
+    "tool_call",
+    { toolCallId: "e2", toolName: "edit", input: { path: "src/b.rs" } },
+    ctx,
+  );
+  assert.equal(second?.block, true, "a second file must be dispatched");
+  assert.ok(second.reason.includes("task_dispatch"), second.reason);
+  // Build/test commands after an edit are worker work.
+  const testRun = await pi.emit(
+    "tool_call",
+    { toolCallId: "b1", toolName: "bash", input: { command: "cargo test -p parser" } },
+    ctx,
+  );
+  assert.equal(testRun?.block, true, "build/test after an edit is worker work");
+  assert.ok(testRun.reason.includes("task_dispatch"), testRun.reason);
+  // A read-only shell command is still allowed.
+  const readOnly = await pi.emit(
+    "tool_call",
+    { toolCallId: "b2", toolName: "bash", input: { command: "git status --short" } },
+    ctx,
+  );
+  assert.equal(readOnly, undefined);
+  // The self-work budget resets on the next turn.
+  await pi.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "next", systemPromptOptions: { sections: {}, skills: [] } },
+    ctx,
+  );
+  const nextTurn = await pi.emit(
+    "tool_call",
+    { toolCallId: "e3", toolName: "edit", input: { path: "src/c.rs" } },
+    ctx,
+  );
+  assert.equal(nextTurn, undefined, "the self-work budget resets per turn");
+  await close();
+}
+
 const SCENARIOS = {
   "personal-tools": scenarioPersonalTools,
   "project-tools": scenarioProjectTools,
@@ -1095,6 +1193,7 @@ const SCENARIOS = {
   "compact-fresh": scenarioCompactFresh,
   "file-touch": scenarioFileTouch,
   "write-lease": scenarioWriteLease,
+  "task-dispatch": scenarioTaskDispatchAndSelfGuard,
   "tool-calls": scenarioToolCalls,
   "integrity-checks": scenarioIntegrityChecks,
   "status-output-cap": scenarioStatusOutputCap,
