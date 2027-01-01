@@ -30,7 +30,11 @@ them as copie workspace members and applies the root `[workspace.lints]`.
 
 1. `VERSION` — upstream root `[package].version` (`1.12.0`).
 2. `crates/jcode-build-meta/build.rs` — `root_package_version()` falls back to
-   the sibling `VERSION` file when the workspace root has no `[package]` table.
+   the sibling `VERSION` file when the workspace root has no `[package]` table;
+   the build script only emits `cargo:rerun-if-changed` for input files that
+   actually exist (`Cargo.toml` / `VERSION`), because watching the removed
+   upstream `Cargo.toml` made Cargo re-run the script and recompile dependents
+   on every build.
 3. `crates/jcode-gpui-components/Cargo.toml` — removed the crate's own empty
    `[workspace]` table so it can belong to the copie workspace. Its
    `[lints.rust]` table is unchanged.

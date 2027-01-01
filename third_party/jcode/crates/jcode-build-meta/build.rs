@@ -197,10 +197,17 @@ fn main() {
     // For ordinary dev builds the embedded git hash/dirty flag may lag the very
     // latest commit within a session; that is a cosmetic `--version` detail and
     // an acceptable trade for keeping incremental builds incremental.
-    println!(
-        "cargo:rerun-if-changed={}",
-        repo_root.join("Cargo.toml").display()
-    );
+    // copie embeds this crate without upstream's root Cargo.toml (the crates
+    // are merged into copie's workspace and the version lives in VERSION).
+    // Never watch a missing path: Cargo treats a missing rerun-if-changed input
+    // as permanently dirty and re-runs this script (and every dependent crate)
+    // on every build.
+    for input in ["Cargo.toml", "VERSION"] {
+        let path = repo_root.join(input);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
     println!("cargo:rerun-if-env-changed=JCODE_RELEASE_BUILD");
     println!("cargo:rerun-if-env-changed=JCODE_BUILD_SEMVER");
     // Allow callers to force a metadata refresh (e.g. install scripts) without a
