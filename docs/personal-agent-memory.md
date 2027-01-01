@@ -1064,3 +1064,13 @@ Personal 审阅（Tier B）
 - 8 分阶段 / 9 风险：本文 3.11/3.12 与 4.10/4.11/5.10/5.11 为记忆部分细化。
 - 6.7 工具：`memory_*` 的 scope 强制过滤/路径校验/`E_SCOPE_DENIED` 与本文 4.4/4.6 对齐；跨项目执行/记忆访问软边界（grant/审计/提示）见本文 4.5，与 design 6.7/6.8 对齐；`ProjectLink`（阶段 2）见 4.4/4.7；晋升工具（`memory_candidates/promote/reject/feedback/demote`）见第 5 节（5.10）。
 - 6.10 效率×成本总则 / 6.4.10 三份角色提示词：本文 3.1/3.9 与之对齐（注入/检索/压缩/晋升预算硬上限、MVP 零额外 LLM、soft 80%/hard 100% 阶段 2 预算、质量节点多花/机械例行省）；任务级预算与验证见 design 6.10。
+
+
+## 7. 实现状态（P0/P1 已落地）
+
+- 写入路由：Personal 的全局偏好（`topic=user` 或 `kind=preference` + `confirmed_by=user`）写 `USER.md`，全局规则（`topic=rules` 或 `kind=rule` + `confirmed_by=user`）写 `RULES.md`；`topic=memory/core` 或 `pinned` 写 `MEMORY.md`；项目 pinned 写项目 `MEMORY.md`。`memory_save` 支持稳定 `key`，同 key 原地更新，不再重复追加。
+- 注入渲染：`MEMORY.md`/`USER.md`/`RULES.md`/`active-work.md`/`summary.md` 统一经过解析渲染，剥离 `<!-- copie-meta -->`，过滤 `deprecated`/`superseded`/`removed`/过期条目；Personal 注入核心 1500 + 用户 800 + 规则 500 + 台账 500 + 索引 200 = 3500 tokens；项目注入 800 + 400 + 300 + 200 + 100 = 1800 tokens。
+- 检索与预算：Personal `scope=all` 可检索所有项目（含项目会话摘要与日常记录，用于掌握项目进度/任务状态）；项目会话仍只能看自己项目，跨项目需授权。单次搜索结果总预算 ≤1200 tokens；每轮 `memory_search` ≤3 次、`memory_read` ≤2 次，`prompt_dynamic` 在每轮开始时重置计数；搜索命中写回 `use_count`/`last_used_at_ms`，重建索引时保留统计。
+- 压缩与候选：归档对疑似密钥/凭据行脱敏，单条消息截断 20k 字符，最多保留 20 个归档文件；`record_summary` 确定性解析 `## 待保存事实` / `## 可晋升候选`（每份最多 3 条），生成带 `origin=capture`/`target_scope` 的候选，不调用额外 LLM；`memory_candidates`/`memory_promote` 等 RPC 的 action 名称已与队列处理对齐；晋升遇到同 key 已有条目时相同内容复用、不同内容标记 `conflict`。
+- 记忆门与输出：Personal/Project Lead 提示词增加显式/隐式记忆规则、按范围路由与压缩摘要约定；Worker 不写长期记忆，可在 `subagent_report` 附带 ≤2 条 `memory_suggestions` 由上级决定；共同提示词增加输出与思考纪律（结论先行、内部消息极简、高风险/多步清晰模式、按任务分级思考）。
+- 验证：`memory::` 单元测试、Bridge RPC 功能测试（保存→注入→跨项目检索→候选→晋升→轮次预算）以及真实 pi E2E 场景 `memory_save_and_recall`（Personal 显式保存后下一轮注入召回）。

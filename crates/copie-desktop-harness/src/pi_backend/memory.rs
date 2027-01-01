@@ -28,14 +28,22 @@ pub const MEMORY_INJECT_BUDGET_PERSONAL_TOKENS: usize = 3500;
 pub const MEMORY_INJECT_BUDGET_PROJECT_TOKENS: usize = 1800;
 pub const MEMORY_CORE_BUDGET_TOKENS: usize = 1500;
 pub const MEMORY_USER_BUDGET_TOKENS: usize = 800;
+pub const MEMORY_RULES_BUDGET_TOKENS: usize = 500;
 pub const MEMORY_ACTIVE_WORK_BUDGET_TOKENS: usize = 500;
 pub const MEMORY_INDEX_HINT_BUDGET_TOKENS: usize = 200;
-pub const MEMORY_PROJECT_CORE_BUDGET_TOKENS: usize = 1000;
-pub const MEMORY_PROJECT_USER_BUDGET_TOKENS: usize = 500;
-pub const MEMORY_PROJECT_ACTIVE_WORK_BUDGET_TOKENS: usize = 300;
+pub const MEMORY_PROJECT_CORE_BUDGET_TOKENS: usize = 800;
+pub const MEMORY_PROJECT_USER_BUDGET_TOKENS: usize = 400;
+pub const MEMORY_PROJECT_RULES_BUDGET_TOKENS: usize = 300;
+pub const MEMORY_PROJECT_ACTIVE_WORK_BUDGET_TOKENS: usize = 200;
+pub const MEMORY_PROJECT_INDEX_HINT_BUDGET_TOKENS: usize = 100;
 pub const MEMORY_ENTRY_MAX_CHARS: usize = 400;
 pub const MEMORY_SEARCH_DEFAULT_LIMIT: usize = 8;
 pub const MEMORY_SEARCH_MAX_LIMIT: usize = 20;
+pub const MEMORY_SEARCH_MAX_TOKENS: usize = 1200;
+pub const MEMORY_SEARCH_MAX_PER_TURN: usize = 3;
+pub const MEMORY_READ_MAX_PER_TURN: usize = 2;
+pub const MEMORY_ARCHIVE_MAX_FILES: usize = 20;
+pub const MEMORY_ARCHIVE_MESSAGE_MAX_CHARS: usize = 20_000;
 pub const MEMORY_READ_MAX_TOKENS: usize = 1500;
 pub const MEMORY_SUMMARY_MAX_CHARS: usize = 200;
 pub const MEMORY_CANDIDATES_MAX: usize = 100;
@@ -245,6 +253,8 @@ impl MemoryGrant {
 pub struct SaveRequest {
     pub text: String,
     pub scope: Option<String>,
+    /// Stable upsert key: saving the same key updates the existing entry in place.
+    pub key: Option<String>,
     pub topic: Option<String>,
     pub title: Option<String>,
     pub tags: Vec<String>,
@@ -347,6 +357,12 @@ pub struct CandidateSource {
 pub struct PromotionCandidate {
     pub candidate_id: String,
     pub kind: String,
+    /// `promotion` for explicit promote hints; `capture` for deterministic
+    /// compaction-summary capture.
+    #[serde(default = "default_candidate_origin")]
+    pub origin: String,
+    #[serde(default)]
+    pub target_scope: String,
     pub normalized_key: String,
     pub title: String,
     pub body: String,
@@ -396,6 +412,8 @@ struct EntryMeta {
     #[serde(default)]
     id: String,
     #[serde(default)]
+    normalized_key: Option<String>,
+    #[serde(default)]
     kind: String,
     #[serde(default)]
     tags: Vec<String>,
@@ -439,6 +457,8 @@ fn default_importance() -> u8 {
 struct IndexEntry {
     id: String,
     scope: String,
+    #[serde(default)]
+    normalized_key: Option<String>,
     #[serde(default)]
     project_id: Option<String>,
     kind: String,
@@ -492,6 +512,17 @@ struct ScopeIndex {
     files: std::collections::BTreeMap<String, i64>,
     #[serde(default)]
     entries: Vec<IndexEntry>,
+}
+
+/// Per-turn memory tool counters reset by `prompt_dynamic` before each turn.
+#[derive(Clone, Debug, Default)]
+pub struct TurnUsage {
+    pub search: u32,
+    pub read: u32,
+}
+
+fn default_candidate_origin() -> String {
+    "promotion".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -690,31 +721,138 @@ impl MemoryStore {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| default_title(&text));
         let heading = single_line(&heading);
+        let tags = normalize_tags(&request.tags);
         let topic = request
             .topic
             .as_deref()
             .map(sanitize_slug)
             .unwrap_or_else(|| "general".to_string());
-        let pinned = request.pinned && matches!(scope, MemoryScope::Global);
-        let (relative_file, base_file) = if topic == "daily" {
-            (
-                format!("daily/{}.md", today_string()),
-                format!("daily/{}.md", today_string()),
-            )
-        } else if pinned {
-            ("MEMORY.md".to_string(), "MEMORY.md".to_string())
+        let normalized_key = request
+            .key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(sanitize_explicit_key)
+            .unwrap_or_else(|| normalize_entry_key(&kind, &heading, &tags));
+        let confirmed_user = request
+            .confirmed_by
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case("user") || value.contains("用户"));
+        let global_scope = matches!(scope, MemoryScope::Global);
+        let (relative_file, base_file, pinned) = if topic == "daily" {
+            let file = format!("daily/{}.md", today_string());
+            (file.clone(), file, false)
+        } else if global_scope
+            && (topic == "user" || (kind == "preference" && confirmed_user))
+        {
+            ("USER.md".to_string(), "USER.md".to_string(), false)
+        } else if global_scope
+            && (topic == "rules" || (kind == "rule" && confirmed_user))
+        {
+            ("RULES.md".to_string(), "RULES.md".to_string(), false)
+        } else if !matches!(scope, MemoryScope::Session(_))
+            && (request.pinned || topic == "memory" || topic == "core")
+        {
+            ("MEMORY.md".to_string(), "MEMORY.md".to_string(), true)
         } else {
-            (
-                format!("topics/{topic}.md"),
-                format!("topics/{topic}.md"),
-            )
+            let file = format!("topics/{topic}.md");
+            (file.clone(), file, false)
         };
         let file_path = scope_dir.join(&base_file);
+        let scope_meta = ScopeMeta {
+            scope: scope_key.clone(),
+            project_id: match &scope {
+                MemoryScope::Project(id) => Some(id.clone()),
+                _ => None,
+            },
+        };
+        // Same-key upsert: update the existing active entry in place so repeated
+        // "remember this" requests do not grow duplicates.
+        let existing_sections = if file_path.exists() {
+            parse_sections(&fs::read_to_string(&file_path).unwrap_or_default())
+        } else {
+            Vec::new()
+        };
+        if let Some(index) = existing_sections.iter().position(|section| {
+            section.meta.as_ref().is_some_and(|meta| {
+                meta.normalized_key.as_deref() == Some(normalized_key.as_str())
+                    && !matches!(
+                        meta.status.as_str(),
+                        "deprecated" | "superseded" | "removed"
+                    )
+            })
+        }) {
+            let mut sections = existing_sections;
+            let section = &mut sections[index];
+            let meta = section.meta.as_mut().expect("matched on meta");
+            let id = meta.id.clone();
+            section.heading = heading.clone();
+            section.body = sanitize_body(&text);
+            meta.kind = kind.clone();
+            meta.tags = tags.clone();
+            meta.importance = request
+                .importance
+                .unwrap_or(meta.importance)
+                .clamp(1, 3);
+            meta.pinned = meta.pinned || pinned;
+            meta.source_session = request
+                .source
+                .clone()
+                .or_else(|| Some(caller.session_id.clone()));
+            if request.source_project.is_some() {
+                meta.source_project = request.source_project.clone();
+            }
+            meta.status = "active".to_string();
+            meta.updated_at_ms = now;
+            if request.expires_at_ms.is_some() {
+                meta.expires_at_ms = request.expires_at_ms;
+            }
+            if request.evidence.is_some() {
+                meta.evidence = request.evidence.clone();
+            }
+            if request.confirmed_by.is_some() {
+                meta.confirmed_by = request.confirmed_by.clone();
+            }
+            if request.visibility.is_some() {
+                meta.visibility = request.visibility.clone();
+            }
+            write_sections(&file_path, &sections)?;
+            self.rebuild_index(&scope_dir, &scope_meta)?;
+            let candidate_id = if request.promote_hint
+                && matches!(scope, MemoryScope::Project(_))
+                && matches!(kind.as_str(), "lesson" | "pattern" | "rule")
+            {
+                let project_id = match &scope {
+                    MemoryScope::Project(id) => id.clone(),
+                    _ => String::new(),
+                };
+                Some(self.create_candidate(
+                    &project_id,
+                    &id,
+                    &caller.session_id,
+                    &kind,
+                    &heading,
+                    &text,
+                    &tags,
+                    "memory_save_hint",
+                )?)
+            } else {
+                None
+            };
+            return Ok(SavedEntry {
+                id,
+                scope: scope_key,
+                file: relative_file,
+                heading,
+                candidate_id,
+            });
+        }
         let id = new_entry_id(&scope_key, &text, now);
         let meta = EntryMeta {
             id: id.clone(),
+            normalized_key: Some(normalized_key),
             kind: kind.clone(),
-            tags: normalize_tags(&request.tags),
+            tags: tags.clone(),
             importance: request.importance.unwrap_or(2).clamp(1, 3),
             pinned,
             source_session: request
@@ -736,13 +874,6 @@ impl MemoryStore {
         };
         let body = sanitize_body(&text);
         append_section(&file_path, &heading, &meta, &body)?;
-        let scope_meta = ScopeMeta {
-            scope: scope_key.clone(),
-            project_id: match &scope {
-                MemoryScope::Project(id) => Some(id.clone()),
-                _ => None,
-            },
-        };
         self.rebuild_index(&scope_dir, &scope_meta)?;
 
         let candidate_id = if request.promote_hint
@@ -760,7 +891,7 @@ impl MemoryStore {
                 &kind,
                 &heading,
                 &text,
-                &meta.tags,
+                &tags,
                 "memory_save_hint",
             )?)
         } else {
@@ -1000,7 +1131,58 @@ impl MemoryStore {
                 .then_with(|| a.id.cmp(&b.id))
         });
         hits.truncate(limit);
-        Ok(hits)
+        // Cap total search payload tokens so a single query cannot flood context.
+        let mut kept = Vec::new();
+        let mut tokens = 0usize;
+        for hit in hits {
+            let cost = estimate_tokens_line(&hit.summary)
+                + estimate_tokens_line(&hit.heading)
+                + 8;
+            if !kept.is_empty() && tokens + cost > MEMORY_SEARCH_MAX_TOKENS {
+                break;
+            }
+            tokens += cost;
+            kept.push(hit);
+        }
+        for hit in &kept {
+            if let Ok(scope) = MemoryScope::parse(&hit.scope) {
+                let _ = self.touch_usage(caller, &scope, &hit.id);
+            }
+        }
+        Ok(kept)
+    }
+
+    fn touch_usage(
+        &self,
+        caller: &MemoryCaller,
+        scope: &MemoryScope,
+        entry_id: &str,
+    ) -> Result<(), MemoryError> {
+        let dir = self.scope_dir(scope, caller)?;
+        let meta = ScopeMeta {
+            scope: scope.key(),
+            project_id: match scope {
+                MemoryScope::Project(id) => Some(id.clone()),
+                _ => None,
+            },
+        };
+        let mut index = self.load_index(&dir, &meta)?;
+        let now = now_ms();
+        let mut changed = false;
+        for entry in &mut index.entries {
+            if entry.id == entry_id {
+                entry.use_count = entry.use_count.saturating_add(1);
+                entry.last_used_at_ms = Some(now);
+                changed = true;
+                break;
+            }
+        }
+        if changed {
+            let serialized = serde_json::to_vec_pretty(&index)
+                .unwrap_or_else(|_| b"{}".to_vec());
+            atomic_write(&dir.join("index.json"), &serialized)?;
+        }
+        Ok(())
     }
 
     fn search_archive(
@@ -1355,7 +1537,7 @@ impl MemoryStore {
             AgentRole::Personal => {
                 let mut truncated = false;
                 let mut sections: Vec<(String, String)> = Vec::new();
-                let core = self.read_budgeted(
+                let core = self.read_memory_file(
                     &self.global_dir().join("MEMORY.md"),
                     MEMORY_CORE_BUDGET_TOKENS,
                     &mut truncated,
@@ -1363,7 +1545,7 @@ impl MemoryStore {
                 if !core.is_empty() {
                     sections.push(("核心记忆".into(), core));
                 }
-                let user = self.read_budgeted(
+                let user = self.read_memory_file(
                     &self.global_dir().join("USER.md"),
                     MEMORY_USER_BUDGET_TOKENS,
                     &mut truncated,
@@ -1371,8 +1553,16 @@ impl MemoryStore {
                 if !user.is_empty() {
                     sections.push(("用户档案".into(), user));
                 }
+                let rules = self.read_memory_file(
+                    &self.global_dir().join("RULES.md"),
+                    MEMORY_RULES_BUDGET_TOKENS,
+                    &mut truncated,
+                );
+                if !rules.is_empty() {
+                    sections.push(("规则".into(), rules));
+                }
                 let session_dir = self.session_dir(caller)?;
-                let active = self.read_budgeted(
+                let active = self.read_memory_file(
                     &session_dir.join("active-work.md"),
                     MEMORY_ACTIVE_WORK_BUDGET_TOKENS,
                     &mut truncated,
@@ -1380,7 +1570,11 @@ impl MemoryStore {
                 if !active.is_empty() {
                     sections.push(("工作台账".into(), active));
                 }
-                let hint = self.index_hint(caller, MemoryScope::Global)?;
+                let hint = self.index_hint(
+                    caller,
+                    MemoryScope::Global,
+                    MEMORY_INDEX_HINT_BUDGET_TOKENS,
+                )?;
                 if !hint.is_empty() {
                     sections.push(("索引提示".into(), hint));
                 }
@@ -1395,7 +1589,7 @@ impl MemoryStore {
                 let mut truncated = false;
                 let mut sections: Vec<(String, String)> = Vec::new();
                 let project_dir = self.project_dir(&own);
-                let core = self.read_budgeted(
+                let core = self.read_memory_file(
                     &project_dir.join("MEMORY.md"),
                     MEMORY_PROJECT_CORE_BUDGET_TOKENS,
                     &mut truncated,
@@ -1403,7 +1597,7 @@ impl MemoryStore {
                 if !core.is_empty() {
                     sections.push(("项目记忆".into(), core));
                 }
-                let user = self.read_budgeted(
+                let user = self.read_memory_file(
                     &self.global_dir().join("USER.md"),
                     MEMORY_PROJECT_USER_BUDGET_TOKENS,
                     &mut truncated,
@@ -1411,14 +1605,30 @@ impl MemoryStore {
                 if !user.is_empty() {
                     sections.push(("用户档案（只读）".into(), user));
                 }
+                let rules = self.read_memory_file(
+                    &self.global_dir().join("RULES.md"),
+                    MEMORY_PROJECT_RULES_BUDGET_TOKENS,
+                    &mut truncated,
+                );
+                if !rules.is_empty() {
+                    sections.push(("规则（只读）".into(), rules));
+                }
                 let session_dir = self.session_dir(caller)?;
-                let active = self.read_budgeted(
+                let active = self.read_memory_file(
                     &session_dir.join("active-work.md"),
                     MEMORY_PROJECT_ACTIVE_WORK_BUDGET_TOKENS,
                     &mut truncated,
                 );
                 if !active.is_empty() {
                     sections.push(("工作台账".into(), active));
+                }
+                let hint = self.index_hint(
+                    caller,
+                    MemoryScope::Project(own),
+                    MEMORY_PROJECT_INDEX_HINT_BUDGET_TOKENS,
+                )?;
+                if !hint.is_empty() {
+                    sections.push(("索引提示".into(), hint));
                 }
                 Ok(assemble_sections(
                     sections,
@@ -1429,11 +1639,47 @@ impl MemoryStore {
         }
     }
 
-    fn read_budgeted(&self, path: &Path, budget: usize, truncated: &mut bool) -> String {
+    /// Render a memory file for injection: structured entries drop deprecated,
+    /// superseded, removed or expired sections and never expose metadata lines.
+    fn read_memory_file(&self, path: &Path, budget: usize, truncated: &mut bool) -> String {
         let Ok(text) = fs::read_to_string(path) else {
             return String::new();
         };
-        let trimmed = text.trim();
+        let now = now_ms();
+        let sections = parse_sections(&text);
+        let mut rendered = String::new();
+        if sections.is_empty() {
+            let cleaned = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("<!-- copie-meta"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            rendered = cleaned.trim().to_string();
+        } else {
+            for section in sections {
+                if let Some(meta) = &section.meta {
+                    if matches!(
+                        meta.status.as_str(),
+                        "deprecated" | "superseded" | "removed"
+                    ) {
+                        continue;
+                    }
+                    if meta.expires_at_ms.is_some_and(|expires| expires > 0 && expires < now) {
+                        continue;
+                    }
+                }
+                if !rendered.is_empty() {
+                    rendered.push_str("\n\n");
+                }
+                rendered.push_str("## ");
+                rendered.push_str(&section.heading);
+                if !section.body.trim().is_empty() {
+                    rendered.push('\n');
+                    rendered.push_str(section.body.trim());
+                }
+            }
+        }
+        let trimmed = rendered.trim();
         if trimmed.is_empty() {
             return String::new();
         }
@@ -1444,11 +1690,19 @@ impl MemoryStore {
         text
     }
 
-    fn index_hint(&self, caller: &MemoryCaller, scope: MemoryScope) -> Result<String, MemoryError> {
+    fn index_hint(
+        &self,
+        caller: &MemoryCaller,
+        scope: MemoryScope,
+        budget: usize,
+    ) -> Result<String, MemoryError> {
         let dir = self.scope_dir(&scope, caller)?;
         let meta = ScopeMeta {
             scope: scope.key(),
-            project_id: None,
+            project_id: match &scope {
+                MemoryScope::Project(id) => Some(id.clone()),
+                _ => None,
+            },
         };
         let index = self.load_index(&dir, &meta)?;
         let mut titles: Vec<String> = index
@@ -1464,10 +1718,10 @@ impl MemoryStore {
         }
         titles.truncate(20);
         let line = format!(
-            "topics/项目记忆可用 memory_search 查：{}",
+            "可用 memory_search 查：{}",
             titles.join("、")
         );
-        let (line, _) = truncate_to_tokens(&line, MEMORY_INDEX_HINT_BUDGET_TOKENS);
+        let (line, _) = truncate_to_tokens(&line, budget);
         Ok(line)
     }
 
@@ -1484,10 +1738,33 @@ impl MemoryStore {
         let session_dir = self.session_dir(caller)?;
         let archive_dir = session_dir.join("compaction-archive");
         fs::create_dir_all(&archive_dir).map_err(io_error)?;
-        let existing = fs::read_dir(&archive_dir)
-            .map(|entries| entries.filter_map(Result::ok).count())
-            .unwrap_or(0);
-        let seq = existing + 1;
+        // Keep the archive bounded: retain only the newest N compaction files.
+        let mut existing_files: Vec<PathBuf> = fs::read_dir(&archive_dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("md"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        existing_files.sort();
+        let seq = existing_files
+            .iter()
+            .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+            .filter_map(|name| name.split('-').next())
+            .filter_map(|prefix| prefix.parse::<usize>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        while existing_files.len() >= MEMORY_ARCHIVE_MAX_FILES {
+            if let Some(oldest) = existing_files.first().cloned() {
+                let _ = fs::remove_file(&oldest);
+                existing_files.remove(0);
+            } else {
+                break;
+            }
+        }
         let now = now_ms();
         let path = archive_dir.join(format!("{seq:04}-{now}.md"));
         let mut body = String::new();
@@ -1511,7 +1788,9 @@ impl MemoryStore {
                 .or_else(|| message.get("timestamp").and_then(Value::as_str))
                 .unwrap_or("-");
             body.push_str(&format!("## [{}] {} · {id}\n", index + 1, role.to_uppercase()));
-            body.push_str(&message_text(message));
+            let text = message_text(message);
+            let text = truncate_chars(&text, MEMORY_ARCHIVE_MESSAGE_MAX_CHARS);
+            body.push_str(&redact_sensitive_lines(&text));
             body.push_str("\n\n");
         }
         body.push_str("<!-- 可 grep / memory_read 定点读；不自动注入上下文 -->\n");
@@ -1532,6 +1811,7 @@ impl MemoryStore {
             "## summary\n<!-- copie-meta: {} -->\n{}\n",
             serde_json::to_string(&EntryMeta {
                 id: summary_entry_id(&caller.session_id),
+                normalized_key: None,
                 kind: "summary".into(),
                 tags: Vec::new(),
                 importance: 1,
@@ -1569,7 +1849,58 @@ impl MemoryStore {
             },
         };
         self.rebuild_index(&dir, &meta)?;
+        // Deterministic capture from structured summary sections: no LLM call,
+        // at most three candidate lines per compaction.
+        let _ = self.capture_from_summary(caller, text);
         Ok(summary_path)
+    }
+
+    fn capture_from_summary(&self, caller: &MemoryCaller, summary: &str) -> Result<(), MemoryError> {
+        let mut heading = String::new();
+        let mut captured = 0usize;
+        for line in summary.lines() {
+            let trimmed = line.trim();
+            if let Some(value) = trimmed.strip_prefix("## ") {
+                heading = value.trim().to_lowercase();
+                continue;
+            }
+            let is_capture = heading.contains("待保存")
+                || heading.contains("可晋升")
+                || heading.contains("memory")
+                || heading.contains("candidate")
+                || heading.contains("capture");
+            if !is_capture || captured >= 3 {
+                continue;
+            }
+            let raw = trimmed
+                .trim_start_matches(['-', '*', '•'])
+                .trim_start_matches(|ch: char| ch.is_ascii_digit())
+                .trim_start_matches(['.', '、', ')', '）', ' ']);
+            if raw.len() < 4 || looks_like_secret(raw) {
+                continue;
+            }
+            let (kind, text) = parse_capture_line(raw);
+            let title = default_title(text);
+            let project_id = caller.project_id.clone().unwrap_or_default();
+            let entry_id = format!("summary-{}", &hash_text(text)[..8]);
+            let trigger = if heading.contains("晋升") || heading.contains("promote") {
+                "compaction_promotion"
+            } else {
+                "compaction_capture"
+            };
+            let _ = self.create_candidate(
+                &project_id,
+                &entry_id,
+                &caller.session_id,
+                &kind,
+                &title,
+                text,
+                &[],
+                trigger,
+            );
+            captured += 1;
+        }
+        Ok(())
     }
 
     // ---- promotion -----------------------------------------------------
@@ -1587,15 +1918,21 @@ impl MemoryStore {
         trigger: &str,
     ) -> Result<String, MemoryError> {
         let mut store = self.load_candidates()?;
-        let normalized_key = format!("{}:{}:{}", kind, sanitize_slug(title), tags.join(","));
+        let normalized_key = normalize_entry_key(kind, title, tags);
         let now = now_ms();
-        let source_scope = format!("project:{project_id}");
+        let source_scope = if project_id.is_empty() {
+            "global".to_string()
+        } else {
+            format!("project:{project_id}")
+        };
         if let Some(existing) = store
             .candidates
             .iter_mut()
             .find(|candidate| candidate.normalized_key == normalized_key)
         {
-            if !existing.source_projects.iter().any(|id| id == project_id) {
+            if !project_id.is_empty()
+                && !existing.source_projects.iter().any(|id| id == project_id)
+            {
                 existing.source_projects.push(project_id.to_string());
             }
             if existing.source_entries.len() < 2
@@ -1613,6 +1950,9 @@ impl MemoryStore {
             }
             existing.recurrence_count += 1;
             existing.distinct_projects_count = existing.source_projects.len() as u32;
+            if existing.origin.is_empty() {
+                existing.origin = candidate_origin(trigger).to_string();
+            }
             existing.confidence = candidate_confidence(existing);
             existing.updated_at_ms = now;
             if existing.status == "approved" && existing.body != body {
@@ -1626,14 +1966,26 @@ impl MemoryStore {
             self.audit("candidate_merge", &json!({"candidate_id": id, "entry_id": entry_id}))?;
             return Ok(id);
         }
+        let source_projects = if project_id.is_empty() {
+            Vec::new()
+        } else {
+            vec![project_id.to_string()]
+        };
+        let distinct_projects_count = source_projects.len() as u32;
         let candidate = PromotionCandidate {
             candidate_id: format!("cand-{}", &hash_text(&format!("{normalized_key}:{now}"))[..8]),
             kind: kind.to_string(),
+            origin: candidate_origin(trigger).to_string(),
+            target_scope: if project_id.is_empty() {
+                "global".to_string()
+            } else {
+                format!("project:{project_id}")
+            },
             normalized_key,
             title: single_line(title),
             body: truncate_chars(body, MEMORY_ENTRY_MAX_CHARS),
             tags: tags.to_vec(),
-            source_projects: vec![project_id.to_string()],
+            source_projects,
             source_entries: vec![CandidateSource {
                 scope: source_scope,
                 entry_id: entry_id.to_string(),
@@ -1642,8 +1994,8 @@ impl MemoryStore {
             }],
             trigger: trigger.to_string(),
             recurrence_count: 1,
-            distinct_projects_count: 1,
-            confidence: 0.5,
+            distinct_projects_count,
+            confidence: if distinct_projects_count == 0 { 0.35 } else { 0.5 },
             risk: if kind == "rule" { "medium".into() } else { "low".into() },
             status: "pending".into(),
             conflict_with: Vec::new(),
@@ -1799,10 +2151,60 @@ impl MemoryStore {
                 _ => "topics/lessons.md".to_string(),
             },
         };
+        let normalized_key = if candidate.normalized_key.trim().is_empty() {
+            normalize_entry_key(&candidate.kind, &title, &tags)
+        } else {
+            candidate.normalized_key.clone()
+        };
+        let target_path = self.root.join(&relative_file);
+        let existing_sections = if target_path.exists() {
+            parse_sections(&fs::read_to_string(&target_path).unwrap_or_default())
+        } else {
+            Vec::new()
+        };
+        if let Some(section) = existing_sections.iter().find(|section| {
+            section.meta.as_ref().is_some_and(|meta| {
+                meta.normalized_key.as_deref() == Some(normalized_key.as_str())
+                    && !matches!(
+                        meta.status.as_str(),
+                        "deprecated" | "superseded" | "removed"
+                    )
+            })
+        }) {
+            let existing_meta = section.meta.as_ref().expect("matched on meta");
+            if section.body.trim() == body.trim() {
+                let existing_id = existing_meta.id.clone();
+                let _ = self.backup_file("promotion/candidates.json");
+                store.candidates[index].status = "approved".into();
+                store.candidates[index].promoted_entry_id = Some(existing_id.clone());
+                store.candidates[index].reviewed_by = Some("personal".into());
+                store.candidates[index].reviewed_at_ms = Some(now_ms());
+                store.candidates[index].updated_at_ms = now_ms();
+                self.save_candidates(&mut store)?;
+                return Ok(PromotedEntry {
+                    entry_id: existing_id,
+                    file: relative_file,
+                    heading: section.heading.clone(),
+                    candidate_id: candidate.candidate_id,
+                });
+            }
+            let conflict_id = existing_meta.id.clone();
+            store.candidates[index].status = "conflict".into();
+            store.candidates[index].conflict_with = vec![conflict_id.clone()];
+            store.candidates[index].updated_at_ms = now_ms();
+            self.save_candidates(&mut store)?;
+            return Err(MemoryError::new(
+                MemoryError::INVALID,
+                format!(
+                    "conflict: global entry {conflict_id} already uses this key; edit the candidate or reject it"
+                ),
+            ));
+        }
         let now = now_ms();
         let id = format!("gl-{}", &hash_text(&format!("{relative_file}:{title}:{now}"))[..8]);
         let meta = EntryMeta {
             id: id.clone(),
+            normalized_key: Some(normalized_key),
             kind: candidate.kind.clone(),
             tags,
             importance: if relative_file == "USER.md" || relative_file == "RULES.md" {
@@ -1825,7 +2227,6 @@ impl MemoryStore {
             confirmed_by: Some("user".into()),
             source_projects: candidate.source_projects.clone(),
         };
-        let target_path = self.root.join(&relative_file);
         self.backup_file(&relative_file)?;
         append_section(&target_path, &title, &meta, &sanitize_body(&body))?;
         let global_meta = ScopeMeta {
@@ -2093,6 +2494,18 @@ impl MemoryStore {
 
     fn rebuild_index(&self, dir: &Path, meta: &ScopeMeta) -> Result<ScopeIndex, MemoryError> {
         fs::create_dir_all(dir).map_err(io_error)?;
+        let previous: Option<ScopeIndex> = fs::read_to_string(dir.join("index.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+        let stats: std::collections::HashMap<String, (Option<i64>, u32)> = previous
+            .map(|index| {
+                index
+                    .entries
+                    .into_iter()
+                    .map(|entry| (entry.id, (entry.last_used_at_ms, entry.use_count)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut files = std::collections::BTreeMap::new();
         let mut entries = Vec::new();
         for file in collect_index_files(dir, &meta.scope) {
@@ -2140,9 +2553,11 @@ impl MemoryStore {
                     parsed_meta.id.clone()
                 };
                 let summary = first_summary_line(&section.body);
+                let (last_used_at_ms, use_count) = stats.get(&id).copied().unwrap_or((None, 0));
                 entries.push(IndexEntry {
                     id,
                     scope: scope.clone(),
+                    normalized_key: parsed_meta.normalized_key.clone(),
                     project_id: meta.project_id.clone(),
                     kind: if parsed_meta.kind.is_empty() {
                         default_kind.to_string()
@@ -2164,8 +2579,8 @@ impl MemoryStore {
                     } else {
                         file_mtime_ms(&file)
                     },
-                    last_used_at_ms: None,
-                    use_count: 0,
+                    last_used_at_ms,
+                    use_count,
                     status: if parsed_meta.status.is_empty() {
                         "active".to_string()
                     } else {
@@ -2394,6 +2809,70 @@ fn sanitize_slug(raw: &str) -> String {
     }
 }
 
+fn normalize_entry_key(kind: &str, title: &str, tags: &[String]) -> String {
+    let kind = sanitize_kind(kind);
+    let slug = sanitize_slug(title);
+    // Non-ASCII titles sanitize to "general"; use a short title hash instead so
+    // different Chinese titles do not collide.
+    let slug = if slug == "general" {
+        format!("h{}", &hash_text(&single_line(title))[..8])
+    } else {
+        slug
+    };
+    format!("{}:{}:{}", kind, slug, tags.join(","))
+}
+
+fn sanitize_explicit_key(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.' | '/') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('-').to_string();
+    if cleaned.is_empty() {
+        format!("key-{}", &hash_text(raw)[..8])
+    } else {
+        truncate_chars(&cleaned, 120)
+    }
+}
+
+fn candidate_origin(trigger: &str) -> &'static str {
+    if trigger.starts_with("compaction") {
+        "capture"
+    } else {
+        "promotion"
+    }
+}
+
+fn parse_capture_line(raw: &str) -> (String, &str) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((label, body)) = rest.split_once(']') {
+            let kind = label.trim().to_ascii_lowercase();
+            if matches!(
+                kind.as_str(),
+                "preference" | "decision" | "rule" | "lesson" | "pattern" | "note" | "fact"
+            ) {
+                return (kind, body.trim());
+            }
+        }
+    }
+    for kind in ["preference", "decision", "rule", "lesson", "pattern", "fact", "note"] {
+        let prefix = format!("{kind}:");
+        if trimmed.to_lowercase().starts_with(&prefix) {
+            return (kind.to_string(), trimmed[prefix.len()..].trim());
+        }
+    }
+    ("note".to_string(), trimmed)
+}
+
 fn sanitize_kind(raw: &str) -> String {
     let value = raw.trim().to_ascii_lowercase();
     match value.as_str() {
@@ -2444,7 +2923,7 @@ fn sanitize_body(text: &str) -> String {
         .join("\n")
 }
 
-fn looks_like_secret(text: &str) -> bool {
+pub(crate) fn looks_like_secret(text: &str) -> bool {
     let lower = text.to_lowercase();
     const PATTERNS: [&str; 10] = [
         "sk-",
@@ -2465,6 +2944,31 @@ fn looks_like_secret(text: &str) -> bool {
         || lower.contains("password: ")
         || lower.contains("secret=")
         || lower.contains("token=")
+        || lower.contains("密码是")
+        || lower.contains("密码：")
+}
+
+/// Redact secret-looking lines before persisting compaction archives.
+fn redact_sensitive_lines(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if looks_like_secret(line) || looks_like_inline_secret(line) {
+                "[已脱敏：疑似密钥/凭据]"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn looks_like_inline_secret(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    lower.contains("bearer ")
+        || lower.contains("token=")
+        || lower.contains("token:")
+        || lower.contains("secret=")
+        || lower.contains("secret:")
         || lower.contains("密码是")
         || lower.contains("密码：")
 }
@@ -2961,7 +3465,7 @@ fn grant_from_args(args: &Value) -> Result<Option<MemoryGrant>, MemoryError> {
     Ok(None)
 }
 
-fn search_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+pub(crate) fn search_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let request = SearchRequest {
         query: args
@@ -2987,7 +3491,7 @@ fn search_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value
     Ok(json!({"hits": hits}))
 }
 
-fn save_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+pub(crate) fn save_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let request = SaveRequest {
         text: args
@@ -2997,6 +3501,10 @@ fn save_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, 
             .to_string(),
         scope: args
             .get("scope")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        key: args
+            .get("key")
             .and_then(Value::as_str)
             .map(str::to_string),
         topic: args
@@ -3057,7 +3565,7 @@ fn save_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, 
     json_result(saved)
 }
 
-fn update_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+pub(crate) fn update_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let request = UpdateRequest {
         id: args
@@ -3092,14 +3600,14 @@ fn update_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value
     Ok(json!({"ok": true}))
 }
 
-fn forget_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+pub(crate) fn forget_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
     store.forget(&caller, id).map_err(error_string)?;
     Ok(json!({"ok": true}))
 }
 
-fn read_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
+pub(crate) fn read_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, String> {
     let caller = caller.to_memory_caller().map_err(error_string)?;
     let request = ReadRequest {
         file: args
@@ -3125,7 +3633,7 @@ fn read_at(store: &MemoryStore, caller: &Caller, args: &Value) -> Result<Value, 
     json_result(result)
 }
 
-fn promote_candidates_at(
+pub(crate) fn promote_candidates_at(
     store: &MemoryStore,
     caller: &Caller,
     args: &Value,
@@ -3220,7 +3728,7 @@ fn promote_candidates_at(
     }
 }
 
-fn archive_before_compact_at(
+pub(crate) fn archive_before_compact_at(
     store: &MemoryStore,
     caller: &Caller,
     payload: &Value,
@@ -3236,7 +3744,7 @@ fn archive_before_compact_at(
     Ok(())
 }
 
-fn write_compact_summary_at(
+pub(crate) fn write_compact_summary_at(
     store: &MemoryStore,
     caller: &Caller,
     payload: &Value,
@@ -3303,6 +3811,18 @@ pub fn topics(caller: &Caller, args: &Value) -> Result<Value, String> {
 /// Promotion queue RPC (`memory_candidates`/`memory_promote`/`memory_reject`/
 /// `memory_feedback`/`memory_demote`). Dispatch by `action` (or `op`), with
 /// argument-shape fallbacks when the Bridge forwards the plain RPC params.
+pub(crate) fn topics_at(
+    store: &MemoryStore,
+    caller: &Caller,
+    args: &Value,
+) -> Result<Value, String> {
+    let caller = caller.to_memory_caller().map_err(error_string)?;
+    let topics = store
+        .topics(&caller, args.get("scope").and_then(Value::as_str))
+        .map_err(error_string)?;
+    Ok(json!({"topics": topics}))
+}
+
 pub fn promote_candidates(caller: &Caller, args: &Value) -> Result<Value, String> {
     promote_candidates_at(&MemoryStore::at_default(), caller, args)
 }
@@ -4748,4 +5268,311 @@ mod tests {
         assert!(lines[0]["ts_ms"].as_i64().unwrap() > 0);
         assert_eq!(lines[1]["code"], "E_TEST_EVIDENCE_REQUIRED");
     }
+    #[test]
+    fn save_routes_user_rules_memory_and_upserts_same_key() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project = MemoryCaller::project("lead-1", "proj-a");
+
+        let user = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "回答先给结论，再给依据".into(),
+                    topic: Some("user".into()),
+                    title: Some("回答风格".into()),
+                    kind: Some("preference".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(user.file, "USER.md");
+        let rules = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "删除文件前先确认".into(),
+                    topic: Some("rules".into()),
+                    title: Some("删除规则".into()),
+                    kind: Some("rule".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(rules.file, "RULES.md");
+        // Preference + confirmed_by=user also routes to USER.md without an explicit topic.
+        let confirmed = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "默认使用中文回复".into(),
+                    title: Some("语言偏好".into()),
+                    kind: Some("preference".into()),
+                    confirmed_by: Some("user".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(confirmed.file, "USER.md");
+
+        // Same key updates in place rather than appending duplicates.
+        let first = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "第一版：回答简洁".into(),
+                    key: Some("pref-concise".into()),
+                    topic: Some("user".into()),
+                    title: Some("简洁偏好".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let second = store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "第二版：回答先结论后依据".into(),
+                    key: Some("pref-concise".into()),
+                    topic: Some("user".into()),
+                    title: Some("简洁偏好".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(first.id, second.id);
+        let user_file = fs::read_to_string(store.root().join("USER.md")).unwrap();
+        assert!(user_file.contains("第二版"));
+        assert!(!user_file.contains("第一版"));
+        let hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "简洁偏好".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            hits.iter().filter(|hit| hit.heading == "简洁偏好").count(),
+            1
+        );
+
+        // Project pinned entries go to the project's own MEMORY.md.
+        let pinned = store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "项目A：先写测试再改实现".into(),
+                    pinned: true,
+                    title: Some("项目铁律".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(pinned.file, "MEMORY.md");
+        let project_memory = fs::read_to_string(store.project_dir("proj-a").join("MEMORY.md")).unwrap();
+        assert!(project_memory.contains("先写测试"));
+
+        // Deprecated and expired entries are excluded from injection; metadata is stripped.
+        let injected = store.injection(&personal).unwrap();
+        assert!(injected.contains("回答先给结论"));
+        assert!(injected.contains("删除文件前先确认"));
+        assert!(injected.contains("第二版：回答先结论后依据"));
+        assert!(!injected.contains("copie-meta"));
+        store
+            .update(
+                &personal,
+                UpdateRequest {
+                    id: second.id.clone(),
+                    status: Some("deprecated".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "临时偏好：明天失效".into(),
+                    title: Some("临时".into()),
+                    expires_at_ms: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let injected = store.injection(&personal).unwrap();
+        assert!(!injected.contains("第二版：回答先结论后依据"));
+        assert!(!injected.contains("临时偏好"));
+        assert!(!injected.contains("copie-meta"));
+    }
+
+    #[test]
+    fn project_injection_has_rules_and_hint_and_personal_all_sees_project_progress() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project = MemoryCaller::project("lead-1", "proj-a");
+        store
+            .save(
+                &personal,
+                SaveRequest {
+                    text: "所有项目都不得跳过测试".into(),
+                    topic: Some("rules".into()),
+                    title: Some("全局测试规则".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "项目A使用事件总线通信".into(),
+                    topic: Some("architecture".into()),
+                    title: Some("项目A架构".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .record_summary(&project, "项目A秘密摘要：迁移尚未完成")
+            .unwrap();
+        let injected = store.injection(&project).unwrap();
+        assert!(injected.contains("### 规则（只读）"));
+        assert!(injected.contains("所有项目都不得跳过测试"));
+        assert!(injected.contains("### 索引提示"));
+        assert!(injected.contains("项目A架构"));
+
+        // Personal can see project progress/topics across projects...
+        let topic_hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "事件总线".into(),
+                    scope: Some("all".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(topic_hits.iter().any(|hit| hit.scope == "project:proj-a"));
+        // Personal also sees project session summaries for cross-project progress.
+        let progress_hits = store
+            .search(
+                &personal,
+                SearchRequest {
+                    query: "秘密摘要".into(),
+                    scope: Some("all".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(progress_hits.iter().any(|hit| hit.scope.starts_with("project:proj-a")));
+    }
+
+    #[test]
+    fn compaction_archive_redacts_secrets_and_stays_bounded() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let messages = json!([
+            {"role": "user", "content": "配置里 api_key=sk-verysecret123 不要外传"},
+            {"role": "assistant", "content": "好的，已检查登录流程"}
+        ]);
+        let archive = store.archive_compaction(&personal, &messages).unwrap();
+        let text = fs::read_to_string(&archive).unwrap();
+        assert!(!text.contains("sk-verysecret123"));
+        assert!(text.contains("已脱敏"));
+        assert!(text.contains("已检查登录流程"));
+
+        let archive_dir = store
+            .root()
+            .join("sessions")
+            .join("personal-1")
+            .join("compaction-archive");
+        for _ in 0..(MEMORY_ARCHIVE_MAX_FILES + 3) {
+            store.archive_compaction(&personal, &messages).unwrap();
+        }
+        let count = fs::read_dir(&archive_dir).unwrap().count();
+        assert!(count <= MEMORY_ARCHIVE_MAX_FILES, "archive files: {count}");
+    }
+
+    #[test]
+    fn summary_capture_creates_candidates_without_llm_and_search_usage_persists() {
+        let (_dir, store) = store();
+        let personal = MemoryCaller::personal("personal-1");
+        let project = MemoryCaller::project("lead-1", "proj-a");
+        store
+            .record_summary(
+                &project,
+                "## 目标\n完成登录改造\n## 待保存事实\n- [decision] 登录接口保留旧 token 兼容\n- [rule] 禁止在日志打印密码\n## 可晋升候选\n- [lesson] 跨项目接口先读契约",
+            )
+            .unwrap();
+        let candidates = store.candidates(&personal, None, None).unwrap();
+        assert_eq!(candidates.len(), 3);
+        assert!(candidates.iter().all(|candidate| candidate.origin == "capture"));
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.kind == "decision" && candidate.target_scope == "project:proj-a")
+        );
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.trigger == "compaction_promotion")
+        );
+
+        // Search usage counters are persisted and preserved across index rebuilds.
+        store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "登录接口兼容旧 token".into(),
+                    topic: Some("interfaces".into()),
+                    title: Some("登录接口".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let hits = store
+            .search(
+                &project,
+                SearchRequest {
+                    query: "旧 token".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(hits.iter().any(|hit| hit.heading == "登录接口"));
+        let index_path = store.project_dir("proj-a").join("index.json");
+        let index: Value = serde_json::from_str(&fs::read_to_string(&index_path).unwrap()).unwrap();
+        let entry = index["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["heading"] == "登录接口")
+            .unwrap();
+        assert_eq!(entry["use_count"], 1);
+        assert!(entry["last_used_at_ms"].as_i64().is_some());
+
+        // Another write rebuilds the index; the usage counters survive.
+        store
+            .save(
+                &project,
+                SaveRequest {
+                    text: "接口错误统一返回 code/message".into(),
+                    topic: Some("interfaces".into()),
+                    title: Some("错误格式".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let index: Value = serde_json::from_str(&fs::read_to_string(&index_path).unwrap()).unwrap();
+        let entry = index["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["heading"] == "登录接口")
+            .unwrap();
+        assert_eq!(entry["use_count"], 1);
+    }
+
 }

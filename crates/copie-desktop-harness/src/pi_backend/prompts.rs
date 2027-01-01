@@ -487,7 +487,7 @@ pub fn static_system_text_lossy(profile: &PromptProfile) -> String {
 }
 
 /// Version string recorded on session/subagent records, e.g.
-/// `common@v2+personal@v11` or `common@v2+worker_base@v4+worker.dev@v2`.
+/// `common@v3+personal@v12` or `common@v3+worker_base@v5+worker.dev@v2`.
 pub fn prompt_version(profile: &PromptProfile) -> String {
     let manifest = manifest();
     let common = &manifest.common.version;
@@ -901,9 +901,9 @@ mod tests {
         // Changing prompt text requires bumping the asset version and updating
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
-            (PromptProfile::personal(), "common@v2+personal@v11", "36cdb6cdb0d269d3"),
-            (PromptProfile::project_lead(), "common@v2+project_lead@v9", "28f78c59787b25dd"),
-            (PromptProfile::worker(WorkerFunction::Dev), "common@v2+worker_base@v4+worker.dev@v2", "a6b9c0168e14ce9c"),
+            (PromptProfile::personal(), "common@v3+personal@v12", "9daf8ad4d9ac3c24"),
+            (PromptProfile::project_lead(), "common@v3+project_lead@v10", "8999cfd4f2dd50ed"),
+            (PromptProfile::worker(WorkerFunction::Dev), "common@v3+worker_base@v5+worker.dev@v2", "e8e4eb96fb8a9f52"),
         ];
         for (profile, version, expected_hash) in golden {
             assert_eq!(prompt_version(&profile), version);
@@ -1010,10 +1010,10 @@ mod tests {
     #[test]
     fn static_prompts_fit_manifest_budgets() {
         let manifest = manifest();
-        assert_eq!(manifest.common.version, "v2");
-        assert_eq!(manifest.roles["personal"].version, "v11");
-        assert_eq!(manifest.roles["project_lead"].version, "v9");
-        assert_eq!(manifest.roles["worker_base"].version, "v4");
+        assert_eq!(manifest.common.version, "v3");
+        assert_eq!(manifest.roles["personal"].version, "v12");
+        assert_eq!(manifest.roles["project_lead"].version, "v10");
+        assert_eq!(manifest.roles["worker_base"].version, "v5");
         for spec in manifest.worker_functions.values() {
             assert_eq!(spec.version, "v2");
         }

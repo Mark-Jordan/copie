@@ -2045,6 +2045,103 @@ fn wait_update_text(bridge: &Bridge, updates: &mut Vec<Update>, marker: &str, ti
     })
 }
 
+
+// ---------------------------------------------------------------------------
+// Scenario: explicit memory save persists and is recalled by the next turn
+// ---------------------------------------------------------------------------
+
+fn memory_behavior(request: &MockRequest) -> MockReply {
+    let last = request.last_text();
+    let role = request.last_role();
+    if role == "user" && last.contains("E2E_MEMORY_REMEMBER") {
+        return MockReply::ToolCalls {
+            calls: vec![MockToolCall {
+                name: "memory_save".into(),
+                arguments: json!({
+                    "text": "回答先给结论，再给依据",
+                    "scope": "global",
+                    "topic": "user",
+                    "title": "回答风格",
+                    "kind": "preference",
+                    "key": "pref-answer-style",
+                    "confirmed_by": "user"
+                }),
+            }],
+            text: None,
+        };
+    }
+    if role == "tool" && last.contains("USER.md") {
+        return MockReply::Text("E2E_MEMORY_SAVED".into());
+    }
+    if role == "user" && last.contains("E2E_MEMORY_RECALL") {
+        return MockReply::Text("E2E_MEMORY_RECALLED".into());
+    }
+    MockReply::Text("FALLBACK_MEMORY".into())
+}
+
+fn scenario_memory_save_and_recall() -> Result<(), String> {
+    let server = MockServer::start(memory_behavior);
+    let env = scenario_env(server.port(), false, false);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    if !wait_updates(&bridge, &mut updates, Duration::from_secs(15), |updates| {
+        updates.iter().any(|update| matches!(update, Update::Connected))
+    }) {
+        return Err("bridge did not connect".into());
+    }
+    let personal_path = subagents::state_dir().join("personal.json");
+    if !wait_until(Duration::from_secs(30), || personal_path.exists()) {
+        return Err(format!(
+            "personal session record was not created at {}",
+            personal_path.display()
+        ));
+    }
+    let personal: Value =
+        serde_json::from_str(&std::fs::read_to_string(&personal_path).unwrap()).unwrap();
+    let session = personal["session_id"]
+        .as_str()
+        .ok_or("personal.json has no session_id")?
+        .to_string();
+
+    send_prompt(&bridge, &session, "E2E_MEMORY_REMEMBER 记住回答先给结论");
+    let saved = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool" && request.last_text().contains("USER.md")
+    });
+    if saved.is_none() {
+        return Err(format!(
+            "memory_save tool did not reach USER.md: {:?}",
+            tool_result_texts(&server)
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_SAVED", E2E_TIMEOUT) {
+        return Err("memory save turn did not finish".into());
+    }
+    let user_memory = subagents::state_dir().join("memory").join("USER.md");
+    let stored = std::fs::read_to_string(&user_memory)
+        .map_err(|error| format!("USER.md missing at {}: {error}", user_memory.display()))?;
+    if !stored.contains("回答先给结论，再给依据") {
+        return Err(format!("USER.md did not persist the fact: {stored}"));
+    }
+
+    // The next turn's injected memory section must recall the persisted fact.
+    send_prompt(&bridge, &session, "E2E_MEMORY_RECALL");
+    let recall = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "user" && request.last_text().contains("E2E_MEMORY_RECALL")
+    })
+    .ok_or("recall request was not recorded")?;
+    if !recall.all_text().contains("回答先给结论，再给依据") {
+        return Err(format!(
+            "recalled request did not include the saved memory: {}",
+            recall.all_text()
+        ));
+    }
+    if !wait_update_text(&bridge, &mut updates, "E2E_MEMORY_RECALLED", E2E_TIMEOUT) {
+        return Err("memory recall turn did not finish".into());
+    }
+    let _ = env;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Scenario: the separate agent shell setting drives the real agent tools
 // ---------------------------------------------------------------------------
@@ -3090,6 +3187,7 @@ fn live_subagent_safety_e2e() {
         ("swarm_board_blocked", scenario_swarm_board),
         ("pending_restart", scenario_pending_restart),
         ("skills_toggle_reload", scenario_skills_reload),
+        ("memory_save_and_recall", scenario_memory_save_and_recall),
         ("agent_shell_selection", scenario_agent_shell_selection),
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),

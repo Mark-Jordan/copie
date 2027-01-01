@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "common": { "file": "common/base.md", "version": "v2", "budget_tokens": 600 },
+  "common": { "file": "common/base.md", "version": "v3", "budget_tokens": 700 },
   "roles": {
-    "personal": { "file": "roles/personal.md", "version": "v11", "budget_tokens": 1000 },
-    "project_lead": { "file": "roles/project_lead.md", "version": "v9", "budget_tokens": 800 },
-    "worker_base": { "file": "roles/worker_base.md", "version": "v4", "budget_tokens": 500 }
+    "personal": { "file": "roles/personal.md", "version": "v12", "budget_tokens": 950 },
+    "project_lead": { "file": "roles/project_lead.md", "version": "v10", "budget_tokens": 750 },
+    "worker_base": { "file": "roles/worker_base.md", "version": "v5", "budget_tokens": 620 }
   },
   "worker_functions": {
     "dev": { "file": "roles/worker_functions/dev.md", "version": "v2", "budget_tokens": 300 },

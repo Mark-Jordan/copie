@@ -267,9 +267,9 @@ independent_verification: Option<{ by_worker_function: "verify"|"review", worker
 
 | profile key | 组成 | 版本 |
 |---|---|---|
-| `personal` | common + `roles/personal.md` | common **v2** / personal **v11** |
-| `project_lead` | common + `roles/project_lead.md` | common **v2** / project_lead **v9** |
-| `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v2** / worker_base **v4** / worker_functions **v2** |
+| `personal` | common + `roles/personal.md` | common **v3** / personal **v12** |
+| `project_lead` | common + `roles/project_lead.md` | common **v3** / project_lead **v10** |
+| `worker.dev` / `.verify` / `.review` / `.research` / `.docs` / `.general` | common + `roles/worker_base.md` + `roles/worker_functions/<fn>.md` | common **v3** / worker_base **v5** / worker_functions **v2** |
 
 任务模板 **v1**：`tasks/project_dispatch.md`、`tasks/worker_brief.md`、`tasks/reviewer_brief.md`。资产目录 `crates/copie-desktop-harness/assets/prompts/{common/base.md, roles/{personal,project_lead,worker_base}.md, roles/worker_functions/{dev,verify,review,research,docs,general}.md, tasks/*.md, manifest.json}`。
 

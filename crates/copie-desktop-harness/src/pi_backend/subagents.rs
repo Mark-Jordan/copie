@@ -1003,6 +1003,10 @@ pub(super) struct BridgeContext {
     /// When a session last sent an explicit `result` report, so `agent_settled`
     /// does not report the same turn twice.
     pub explicit_results: Arc<Mutex<HashMap<String, i64>>>,
+    /// Per-turn memory search/read counters, reset by `prompt_dynamic`.
+    pub memory_turn: Arc<Mutex<HashMap<String, memory::TurnUsage>>>,
+    /// Memory store bound to this Bridge (tests point it at a temp directory).
+    pub memory_store: Arc<memory::MemoryStore>,
     /// Where `personal.json` lives (the state directory; tests redirect it).
     pub personal_dir: PathBuf,
     /// Where audit files are appended (tests redirect it).
@@ -1032,6 +1036,8 @@ impl BridgeContext {
             grants: Arc::new(grants::GrantStore::default()),
             policy: Arc::new(Mutex::new(messages::DeliveryPolicy::default())),
             explicit_results: Arc::new(Mutex::new(HashMap::new())),
+            memory_turn: Arc::new(Mutex::new(HashMap::new())),
+            memory_store: Arc::new(memory::MemoryStore::at_default()),
             personal_dir: state.clone(),
             audit_dir: state.join("audit"),
         }
@@ -1669,16 +1675,16 @@ pub(super) fn handle_rpc(
         | "memory_demote" => memory_promotion_rpc(ctx, caller_session_id, method, params),
         "memory_topics" => {
             let caller = memory_caller(ctx, caller_session_id)?;
-            memory::topics(&caller, params)
+            memory::topics_at(&ctx.memory_store, &caller, params)
         }
         "memory_archive" => {
             let caller = memory_caller(ctx, caller_session_id)?;
-            memory::archive_before_compact(&caller, params)?;
+            memory::archive_before_compact_at(&ctx.memory_store, &caller, params)?;
             Ok(json!({"ok": true}))
         }
         "memory_summary" => {
             let caller = memory_caller(ctx, caller_session_id)?;
-            memory::write_compact_summary(&caller, params)?;
+            memory::write_compact_summary_at(&ctx.memory_store, &caller, params)?;
             Ok(json!({"ok": true}))
         }
         "prompt_dynamic" => prompt_dynamic_rpc(ctx, caller_session_id),
@@ -2515,7 +2521,7 @@ fn report_to_parent(
         ctx.subagents.put(updated);
     }
     ctx.subagents.refresh_sessions(ctx.updates.clone());
-    let content = if caller.role == "project" {
+    let mut content = if caller.role == "project" {
         format!(
             "[project \"{project_name}\" {kind}]\n{}",
             truncate_report(&message)
@@ -2523,6 +2529,11 @@ fn report_to_parent(
     } else {
         format!("[subagent \"{label}\" {kind}]\n{}", truncate_report(&message))
     };
+    let suggestions = memory_suggestion_lines(params);
+    if !suggestions.is_empty() {
+        content.push_str("\n[memory_suggestions]\n");
+        content.push_str(&suggestions);
+    }
     deliver_to_parent(ctx, &parent_id, &kind, content);
     Ok(json!({
         "delivered": true,
@@ -2530,6 +2541,55 @@ fn report_to_parent(
         "question_id": question_id,
         "kind": kind,
     }))
+}
+
+/// Optional worker memory suggestions: at most two short, non-secret lines
+/// forwarded to the parent so a Project Lead or Personal can decide whether to
+/// persist them. Suggestions never write long-term memory by themselves.
+fn memory_suggestion_lines(params: &Value) -> String {
+    let Some(items) = params.get("memory_suggestions").and_then(Value::as_array) else {
+        return String::new();
+    };
+    let mut lines = Vec::new();
+    for item in items.iter().take(2) {
+        let raw = item
+            .get("text")
+            .and_then(Value::as_str)
+            .or_else(|| item.as_str())
+            .unwrap_or("")
+            .trim();
+        if raw.is_empty() || raw.chars().count() > 240 || memory::looks_like_secret(raw) {
+            continue;
+        }
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|kind| {
+                matches!(
+                    *kind,
+                    "preference" | "decision" | "rule" | "lesson" | "pattern" | "fact" | "note"
+                )
+            })
+            .unwrap_or("note");
+        let text: String = raw
+            .replace(['\n', '\r'], " ")
+            .chars()
+            .take(200)
+            .collect();
+        let why = item
+            .get("why")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|why| !why.is_empty())
+            .map(|why| {
+                let value: String = why.replace(['\n', '\r'], " ").chars().take(80).collect();
+                format!("（依据：{value}）")
+            })
+            .unwrap_or_default();
+        lines.push(format!("- [{kind}] {text}{why}"));
+    }
+    lines.join("\n")
 }
 
 fn child_status(
@@ -2586,14 +2646,50 @@ fn memory_rpc(
         "memory_search" | "memory_read" => resolve_memory_grant(ctx, &caller, params)?,
         _ => params.clone(),
     };
-    match method {
-        "memory_search" => memory::search(&caller, &params),
-        "memory_save" => memory::save(&caller, &params),
-        "memory_update" => memory::update(&caller, &params),
-        "memory_forget" => memory::forget(&caller, &params),
-        "memory_read" => memory::read(&caller, &params),
-        other => Err(format!("E_LIMIT: unknown memory method {other}")),
+    if method == "memory_search" || method == "memory_read" {
+        let limit = if method == "memory_search" {
+            memory::MEMORY_SEARCH_MAX_PER_TURN
+        } else {
+            memory::MEMORY_READ_MAX_PER_TURN
+        };
+        let mut guard = ctx
+            .memory_turn
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let usage = guard.entry(caller_session_id.to_string()).or_default();
+        let used = if method == "memory_search" {
+            usage.search
+        } else {
+            usage.read
+        };
+        if used >= limit as u32 {
+            return Err(format!(
+                "E_BUDGET: {method} limit reached for this turn ({limit})"
+            ));
+        }
     }
+    let store = &ctx.memory_store;
+    let result = match method {
+        "memory_search" => memory::search_at(store, &caller, &params),
+        "memory_save" => memory::save_at(store, &caller, &params),
+        "memory_update" => memory::update_at(store, &caller, &params),
+        "memory_forget" => memory::forget_at(store, &caller, &params),
+        "memory_read" => memory::read_at(store, &caller, &params),
+        other => Err(format!("E_LIMIT: unknown memory method {other}")),
+    };
+    if result.is_ok() && (method == "memory_search" || method == "memory_read") {
+        let mut guard = ctx
+            .memory_turn
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let usage = guard.entry(caller_session_id.to_string()).or_default();
+        if method == "memory_search" {
+            usage.search = usage.search.saturating_add(1);
+        } else {
+            usage.read = usage.read.saturating_add(1);
+        }
+    }
+    result
 }
 
 /// Resolve a `grant_id` from the Bridge's grant store into the read-only grant
@@ -2658,11 +2754,16 @@ fn resolve_memory_grant(
 
 /// `before_agent_start` dynamic context (`copie_memory`, `copie_projects`).
 fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Value, String> {
+    // Each new turn gets a fresh memory tool budget.
+    ctx.memory_turn
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(caller_session_id);
     let caller = resolve_caller(ctx, caller_session_id);
     let mut sections = serde_json::Map::new();
     if matches!(caller.role.as_str(), "personal" | "project") {
         let memory = memory_caller(ctx, caller_session_id)
-            .map(|caller| memory::inject_block(&caller))
+            .map(|caller| memory::inject_block_at(&ctx.memory_store, &caller))
             .unwrap_or_default();
         if !memory.trim().is_empty() {
             sections.insert("copie_memory".into(), json!(memory));
@@ -2687,6 +2788,89 @@ fn prompt_dynamic_rpc(ctx: &BridgeContext, caller_session_id: &str) -> Result<Va
     Ok(json!({"sections": Value::Object(sections)}))
 }
 
+/// Record one assistant message's usage in the durable daily meter.
+pub(super) fn record_token_usage(ctx: &BridgeContext, session_id: &str, tokens: u64) {
+    if tokens == 0 {
+        return;
+    }
+    let caller = resolve_caller(ctx, session_id);
+    usage::record_at(
+        &ctx.personal_dir,
+        now_ms(),
+        caller.project_id.as_deref(),
+        session_id,
+        &caller.role,
+        tokens,
+    );
+}
+
+fn project_budget_status(ctx: &BridgeContext, project_id: &str) -> usage::BudgetState {
+    let budget = config().project_daily_budget;
+    let used = usage::load_day_at(&ctx.personal_dir, now_ms()).project_tokens(project_id);
+    usage::budget_state(used, budget)
+}
+
+fn budget_block_reason(project_id: &str, state: &usage::BudgetState) -> Option<String> {
+    (state.level == usage::BudgetLevel::Hard).then(|| {
+        format!(
+            "E_BUDGET: project {project_id} reached its daily token budget ({} / {}); stop automatic dispatch and new workers, then ask the user",
+            state.used, state.hard
+        )
+    })
+}
+
+/// Short L3 section telling Personal/Project Lead what today cost and whether
+/// the configured project daily budget is near or over its limit.
+fn budget_section(ctx: &BridgeContext, caller: &Caller) -> Option<String> {
+    let budget = config().project_daily_budget;
+    let day = usage::load_day_at(&ctx.personal_dir, now_ms());
+    let used = match caller.role.as_str() {
+        "project" => caller
+            .project_id
+            .as_deref()
+            .map(|project_id| day.project_tokens(project_id))
+            .unwrap_or(0),
+        "personal" => day.total_tokens,
+        _ => return None,
+    };
+    if used == 0 && budget == 0 {
+        return None;
+    }
+    let state = usage::budget_state(used, budget);
+    let mut line = if caller.role == "project" {
+        format!("今日 token：{}", state.used)
+    } else {
+        format!(
+            "今日 token：总计 {}（Personal {} / 项目总管 {} / Worker {}）",
+            day.total_tokens,
+            day.role_tokens("personal"),
+            day.role_tokens("project"),
+            day.role_tokens("worker"),
+        )
+    };
+    if state.enabled {
+        let level = match state.level {
+            usage::BudgetLevel::Ok => "正常",
+            usage::BudgetLevel::Soft => "soft 80%：减少非必要派发/召回/唤醒",
+            usage::BudgetLevel::Hard => "hard 100%：停止自动派发/新 worker，等待用户",
+        };
+        if caller.role == "project" {
+            line.push_str(&format!(
+                "；日预算 {}/{}（剩余 {}，{}）",
+                state.used, state.hard, state.remaining, level
+            ));
+        } else {
+            line.push_str(&format!(
+                "；每项目日预算 {}（soft {} / hard {}）",
+                state.budget, state.soft, state.hard
+            ));
+        }
+    } else {
+        line.push_str("；未设置日预算");
+    }
+    Some(line)
+}
+
 fn memory_promotion_rpc(
     ctx: &BridgeContext,
     caller_session_id: &str,
@@ -2696,9 +2880,10 @@ fn memory_promotion_rpc(
     let caller = memory_caller(ctx, caller_session_id)?;
     let mut args = params.clone();
     if let Some(object) = args.as_object_mut() {
-        object.insert("action".into(), json!(method));
+        let action = method.strip_prefix("memory_").unwrap_or(method);
+        object.insert("action".into(), json!(action));
     }
-    memory::promote_candidates(&caller, &args)
+    memory::promote_candidates_at(&ctx.memory_store, &caller, &args)
 }
 
 /// Where new projects are created: the Personal Agent's current directory.
@@ -3816,6 +4001,7 @@ pub(super) fn test_context_with(directory: &Path) -> BridgeContext {
     ctx.grants = Arc::new(grants::GrantStore::with_directory(directory.join("grants")));
     ctx.personal_dir = directory.to_path_buf();
     ctx.audit_dir = directory.join("audit");
+    ctx.memory_store = Arc::new(memory::MemoryStore::new(directory.join("memory")));
     ctx
 }
 
@@ -5429,4 +5615,187 @@ mod tests {
         assert_eq!(ctx.projects.get("proj-1").unwrap().agent_session_id, "lead-1");
         assert_eq!(ctx.subagents.take_pending("personal-2"), vec!["queued"]);
     }
+    #[test]
+    fn worker_memory_suggestions_are_bounded_and_redacted() {
+        let lines = memory_suggestion_lines(&json!({
+            "memory_suggestions": [
+                {"kind": "decision", "text": "登录接口保留旧 token 兼容", "why": "兼容旧客户端"},
+                {"kind": "rule", "text": "api_key=sk-secret123 不能入库"},
+                {"kind": "note", "text": "第三条应被 maxItems 忽略"}
+            ]
+        }));
+        assert!(lines.contains("[decision] 登录接口保留旧 token 兼容"));
+        assert!(lines.contains("依据：兼容旧客户端"));
+        assert!(!lines.contains("sk-secret123"));
+        assert!(!lines.contains("第三条"));
+    }
+
+    #[test]
+    fn memory_bridge_functional_save_recall_capture_and_isolation() {
+        let directory = tempfile::tempdir().unwrap();
+        let (ctx, _project) = personal_and_project(directory.path());
+
+        // Personal explicit "remember": global preference routes to USER.md.
+        let saved = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "回答先给结论",
+                "scope": "global",
+                "topic": "user",
+                "title": "回答风格",
+                "kind": "preference",
+                "key": "pref-answer",
+                "confirmed_by": "user"
+            }),
+        )
+        .unwrap();
+        assert_eq!(saved["file"], "USER.md");
+        handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "回答先给结论再给依据",
+                "scope": "global",
+                "topic": "user",
+                "title": "回答风格",
+                "kind": "preference",
+                "key": "pref-answer",
+                "confirmed_by": "user"
+            }),
+        )
+        .unwrap();
+        let rule = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_save",
+            &json!({
+                "text": "删除文件前先确认",
+                "scope": "global",
+                "topic": "rules",
+                "title": "删除规则",
+                "kind": "rule"
+            }),
+        )
+        .unwrap();
+        assert_eq!(rule["file"], "RULES.md");
+
+        let dynamic = handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        let memory = dynamic["sections"]["copie_memory"].as_str().unwrap();
+        assert!(memory.contains("回答先给结论再给依据"));
+        assert!(!memory.contains("回答先给结论\n"));
+        assert!(memory.contains("删除文件前先确认"));
+        assert!(!memory.contains("copie-meta"));
+
+        // Project leads cannot write global memory, but can save project memory.
+        let denied = handle_rpc(
+            &ctx,
+            "lead-1",
+            "memory_save",
+            &json!({"text": "不该写全局", "scope": "global"}),
+        )
+        .unwrap_err();
+        assert!(denied.starts_with("E_SCOPE_DENIED"), "{denied}");
+        let project_saved = handle_rpc(
+            &ctx,
+            "lead-1",
+            "memory_save",
+            &json!({
+                "text": "项目采用事件总线通信",
+                "topic": "architecture",
+                "title": "架构决策",
+                "kind": "decision"
+            }),
+        )
+        .unwrap();
+        assert_eq!(project_saved["file"], "topics/architecture.md");
+        let dynamic = handle_rpc(&ctx, "lead-1", "prompt_dynamic", &json!({})).unwrap();
+        let project_memory = dynamic["sections"]["copie_memory"].as_str().unwrap();
+        assert!(project_memory.contains("架构决策"));
+        assert!(project_memory.contains("删除文件前先确认"));
+
+        // Personal can see project progress/decisions across projects.
+        let hits = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_search",
+            &json!({"query": "事件总线", "scope": "all"}),
+        )
+        .unwrap();
+        assert!(
+            hits["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit["scope"] == "project:proj-1")
+        );
+
+        // Workers cannot write long-term memory.
+        ctx.subagents.put(record("w1", "lead-1", "running"));
+        let denied = handle_rpc(
+            &ctx,
+            "w1",
+            "memory_save",
+            &json!({"text": "worker 不该写"}),
+        )
+        .unwrap_err();
+        assert!(denied.starts_with("E_SCOPE_DENIED"), "{denied}");
+
+        // Compaction summary capture creates candidates; Personal can list/promote via RPC.
+        handle_rpc(
+            &ctx,
+            "lead-1",
+            "memory_summary",
+            &json!({"summary": "## 待保存事实\n- [lesson] 迁移前先备份"}),
+        )
+        .unwrap();
+        let candidates = handle_rpc(&ctx, "personal-1", "memory_candidates", &json!({})).unwrap();
+        let candidate = candidates["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["body"] == "迁移前先备份")
+            .expect("captured candidate");
+        assert_eq!(candidate["origin"], "capture");
+        let candidate_id = candidate["candidate_id"].as_str().unwrap();
+        let promoted = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_promote",
+            &json!({"candidate_id": candidate_id, "target": "topics/lessons"}),
+        )
+        .unwrap();
+        assert_eq!(promoted["file"], "topics/lessons.md");
+
+        // Per-turn search budget resets on prompt_dynamic.
+        handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        for _ in 0..3 {
+            handle_rpc(
+                &ctx,
+                "personal-1",
+                "memory_search",
+                &json!({"query": "备份", "scope": "global"}),
+            )
+            .unwrap();
+        }
+        let limited = handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_search",
+            &json!({"query": "备份", "scope": "global"}),
+        )
+        .unwrap_err();
+        assert!(limited.starts_with("E_BUDGET"), "{limited}");
+        handle_rpc(&ctx, "personal-1", "prompt_dynamic", &json!({})).unwrap();
+        handle_rpc(
+            &ctx,
+            "personal-1",
+            "memory_search",
+            &json!({"query": "备份", "scope": "global"}),
+        )
+        .unwrap();
+    }
+
 }
