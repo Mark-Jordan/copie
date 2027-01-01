@@ -1252,6 +1252,154 @@ fn scenario_send_and_echo_suppression() -> Result<(), String> {
 // Scenario 3: report truncation keeps the tail and full output in metadata
 // ---------------------------------------------------------------------------
 
+/// Two workers, two different jobs, two different biases. Proves the whole
+/// chain the tool layer used to break: the tool argument becomes the child's
+/// environment, its prompt segment, and its ability to report a result without
+/// inventing test evidence for work that changed no code.
+fn scenario_multi_worker_bias() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let last = request.last_text();
+        let role = request.last_role();
+        if role == "user" && last.contains("E2E_BIAS_ROOT") {
+            return MockReply::ToolCalls {
+                calls: vec![
+                    MockToolCall {
+                        name: "subagent".into(),
+                        arguments: json!({
+                            "label": "fix-login",
+                            "worker_function": "dev",
+                            "task": "E2E_BIAS_IMPL: keep the email when the login form re-renders."
+                        }),
+                    },
+                    MockToolCall {
+                        name: "subagent".into(),
+                        arguments: json!({
+                            "label": "audit-recall",
+                            "worker_function": "research",
+                            "task": "E2E_BIAS_RESEARCH: list which memory entries recall can surface."
+                        }),
+                    },
+                ],
+                text: None,
+            };
+        }
+        if role == "tool" && last.contains("started in session ") {
+            return MockReply::Text("PARENT_BIAS_SPAWNED".into());
+        }
+        if role == "user" && last.contains("E2E_BIAS_IMPL") {
+            return MockReply::Text("IMPL_DONE".into());
+        }
+        if role == "user" && last.contains("E2E_BIAS_RESEARCH") {
+            // A read-only investigation: no files changed, so no test evidence.
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "subagent_report".into(),
+                    arguments: json!({"kind": "result", "message": "RECALL_RESEARCH_DONE"}),
+                }],
+                text: None,
+            };
+        }
+        if role == "tool" && last.contains("Report delivered to the parent session") {
+            return MockReply::Text("RESEARCH_TURN_DONE".into());
+        }
+        if role == "user" && last.contains("[subagent \"") {
+            return MockReply::Text("PARENT_BIAS_ACK".into());
+        }
+        MockReply::Text("FALLBACK_BIAS".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), true, false);
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let parent = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &parent, &parent_session_prompt("E2E_BIAS_ROOT"));
+
+    let records = || {
+        child_records(&parent)
+            .into_iter()
+            .map(|record| format!("{}={}:{}", record.label, record.status, record.worker_function.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let implementation = wait_child(
+        &bridge,
+        &mut updates,
+        &parent,
+        "fix-login",
+        E2E_TIMEOUT,
+        |record| subagents::is_terminal_status(&record.status),
+    )
+    .ok_or_else(|| format!("the dev worker never reached a terminal status; children: {}", records()))?;
+    let research = wait_child(
+        &bridge,
+        &mut updates,
+        &parent,
+        "audit-recall",
+        E2E_TIMEOUT,
+        |record| subagents::is_terminal_status(&record.status),
+    )
+    .ok_or_else(|| format!("the research worker never reached a terminal status; children: {}", records()))?;
+
+    if implementation.worker_function.as_deref() != Some("dev") {
+        return Err(format!(
+            "the dev worker reported worker_function={:?}",
+            implementation.worker_function
+        ));
+    }
+    if research.worker_function.as_deref() != Some("research") {
+        return Err(format!(
+            "the research worker reported worker_function={:?}",
+            research.worker_function
+        ));
+    }
+    // Each bias must reach prompt assembly, not just the record.
+    for (record, expected) in [
+        (&implementation, "worker.dev@"),
+        (&research, "worker.research@"),
+    ] {
+        let version = record.prompt_version.clone().unwrap_or_default();
+        if !version.contains(expected) {
+            return Err(format!(
+                "prompt_version {version:?} does not carry {expected}"
+            ));
+        }
+    }
+    if !implementation.last_output.contains("IMPL_DONE") {
+        return Err(format!(
+            "the dev worker did not do its own job: {}",
+            implementation.last_output
+        ));
+    }
+    // The research result carried no test evidence. It must still be accepted:
+    // a read-only turn owes none, and a rejected report would surface as an
+    // error instead of reaching the parent. A second report from the same batch
+    // may wait in the parent's queue rather than wake it, so nudge the parent
+    // once and then look for it.
+    if !wait_peer_message(
+        &bridge,
+        &mut updates,
+        &parent,
+        "RECALL_RESEARCH_DONE",
+        Duration::from_secs(5),
+    ) {
+        send_prompt(&bridge, &parent, &parent_session_prompt("E2E_BIAS_NUDGE"));
+    }
+    if !wait_peer_message(
+        &bridge,
+        &mut updates,
+        &parent,
+        "RECALL_RESEARCH_DONE",
+        E2E_TIMEOUT,
+    ) {
+        let seen = peer_messages(&updates, &parent);
+        return Err(format!(
+            "the research result never reached the parent; child output={:?} parent messages={seen:?}",
+            research.last_output
+        ));
+    }
+    Ok(())
+}
+
 fn scenario_report_truncation() -> Result<(), String> {
     let long_output = format!("HEAD_MARKER{}TAIL_MARKER", "x".repeat(5200));
     let behavior_output = long_output.clone();
@@ -3338,6 +3486,7 @@ fn live_subagent_safety_e2e() {
             scenario_send_and_echo_suppression,
         ),
         ("report_truncation", scenario_report_truncation),
+        ("multi_worker_bias", scenario_multi_worker_bias),
         ("abort_terminates_child_process", scenario_abort_termination),
         ("security_boundaries", scenario_security_boundaries),
         ("concurrency_limit", scenario_concurrency_limit),

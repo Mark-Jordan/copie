@@ -141,7 +141,7 @@
 |---|---|---|---|---|
 | Personal Agent | root（固定会话） | 默认家目录，可切换（5.9） | `project_list/create/dispatch/answer/clarify/status` + `ask_user` + `memory_*` + 问答/只读；禁用 bash/edit/write | 用户可见回复 + 路由/项目操作记录 + 问题审核/代答/结构化上报 + 记忆 |
 | 项目总管 | 独立项目（侧栏/项目层）；归属控制上关联 Personal | 项目根（规范化；可自动建目录；有 grant 可跨授权目录） | 管理角色：禁 `edit`/`write` 与实现类命令；只读/验收检查 + `subagent`/`swarm`/管理 + `subagent_report`（可 `needs_user`/`clarify_answer`）+ 项目记忆 + `request_cross_project_access` | 项目内改动 + 授权内跨项目改动 + 向 Personal 回报/提问/回答澄清 + 可在自己会话直接问用户 |
-| Worker | 项目总管的子会话 | 项目根（或 worktree，阶段 3；或 narrowed child grant 授权目录） | 按 `worker_function` 收窄：dev 编码工具；verify 只读+测试/构建；review/research 只读；docs 按 brief 写文档；均 + `subagent_report`（swarm worker 另有 `swarm_post`）；不可派生；无记忆工具 | 任务结果自动回报项目总管 |
+| Worker | 项目总管的子会话 | 项目根（或 worktree，阶段 3；或 narrowed child grant 授权目录） | 按 `worker_function` 侧重（软约束：只影响功能段提示词/侧栏配色/记录字段，不剥夺工具）：dev 实现；verify 验证；review 审查；research 调研；docs 文档；均 + `subagent_report`（swarm worker 另有 `swarm_post`）；不可派生；无记忆工具 | 任务结果自动回报项目总管 |
 
 ### 3.5 归属与权限边界（拍板 5）
 
@@ -266,7 +266,7 @@ struct ProjectRecord {
 - 工具矩阵（扩展 `syncTools`）：新增 `COPIE_AGENT_ROLE` 环境变量分支：
   - personal：保留普通 Agent 全部工具（读写/搜索/shell/MCP/skills）；协作工具启用 `project_list` / `project_create` / `project_dispatch` / `project_answer` / `project_clarify` / `project_status` / `ask_user` / `memory_*`（v20：不再硬禁 `bash`/`edit`/`write`）；
   - project：管理角色，保留普通 Agent 工具（v20：不再硬禁 `edit`/`write`/MCP/skills）；默认把实现交给 worker（提示词软约束），协作工具用 `subagent` / `swarm` + `subagent_send/status/abort` + `subagent_report` + 项目记忆/授权工具；
-  - worker：按 `worker_function` 收窄（dev 完整编码；verify 只读+测试/构建；review/research 只读；docs 按 brief 写文档）+ `subagent_report`（swarm worker + `swarm_post`）；保持不可派生；无记忆工具。
+  - worker：按 `worker_function` 侧重（软约束，所有 worker 保留 read/bash/edit/write，必要时能自己改）+ `subagent_report`（swarm worker + `swarm_post`）；保持不可派生；无记忆工具。
 - 上下文压缩：现有 `agent_settled` 自动压缩（80%）对 Personal Agent 与项目总管都适用；**Personal 强制启用**（策略、阈值、保留内容与记忆的关系见 5.11）；项目清单段要控制体积（≤ 8 项，只列名称/根/状态/最近摘要），长期记忆注入上限见 5.10。
 
 ### 5.4 结果与提问怎么回传 Personal Agent（现有机制 + 需补的点）
@@ -323,7 +323,7 @@ struct ProjectRecord {
 
 ### 5.6 权限 / 成本控制
 
-- **工具权限**：Personal Agent 用 `pi.setActiveTools` 禁用写/执行类工具（`bash`/`edit`/`write`，可选保留 `read`/`grep`/`ls`），只留路由/项目/记忆/问答工具；**项目总管是管理角色：禁用 `edit`/`write` 与实现类命令，只留只读/验收检查（测试/构建/lint/状态查询；可配置进一步收紧为只读，重型验证交 verifier worker）+ `subagent`/`swarm` 管理 + `subagent_report` + 项目工具**；worker 按 `worker_function` 收窄（dev 完整编码工具；verify 只读+测试/构建；review/research 只读；docs 按 brief 写文档）。所有角色通过 `pi.setActiveTools` + Bridge 工具校验硬执行，提示词只是辅助（6.11）。
+- **工具权限**：Personal Agent 用 `pi.setActiveTools` 禁用写/执行类工具（`bash`/`edit`/`write`，可选保留 `read`/`grep`/`ls`），只留路由/项目/记忆/问答工具；**项目总管是管理角色：禁用 `edit`/`write` 与实现类命令，只留只读/验收检查（测试/构建/lint/状态查询；可配置进一步收紧为只读，重型验证交 verifier worker）+ `subagent`/`swarm` 管理 + `subagent_report` + 项目工具**；worker 按 `worker_function` 侧重（软约束，不剥夺常规工具）。所有角色通过 `pi.setActiveTools` + Bridge 工具校验硬执行，提示词只是辅助（6.11）。
 - **并发上限**（必须调整，否则 5 个项目就撞线）：
   - 现有：每父 4 / 全局 6（`subagents.rs:35-36`），且 `idle`/`blocked` 计入活跃。
   - 建议按角色拆分并改活跃判定（只把 `running`/`starting` 计入，或按父角色给不同配额）：
@@ -999,7 +999,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 
 | 工具 | 行为 |
 |---|---|
-| 按 `worker_function` 收窄的工具 | dev：完整编码工具；verify：只读+测试/构建；review/research：只读；docs/general：按 brief 收窄；限 brief 范围/授权路径/ops（6.11.1） |
+| 按 `worker_function` 的侧重（软约束） | 只影响功能段提示词/侧栏配色/记录字段；所有 worker 保留 read/bash/edit/write；结果证据门禁按“是否真的改了代码”（观察到的编辑 + `code_changed` 声明）而不是身份 |
 | `subagent_report` | 只允许发给自己的父（项目总管）；`kind=progress\|question\|blocked\|result`；Bridge `require_child_of` 拒绝其他目标 |
 | `swarm_post` | 仅 swarm worker：写共享任务板（现状） |
 | 自动 settle 回报 | 现有：`RunTrigger::Task` 回合结束自动回报父会话（保留） |
@@ -1186,7 +1186,7 @@ project_list / project_create / project_dispatch / project_answer / project_clar
 | `personal` | personal | - | 理解用户表达/言行习惯，转译并补全真实意图，形成 IntentBrief；路由/派发/项目创建；审核项目总管问题、代答/澄清/上报；维护记忆；小任务可直接完成，复杂/实现类默认派发（软约束） | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ 路由/项目/记忆/问答工具 | common + personal v11 + 任务段（当前用户输入/事件 + 输出 IntentBrief）+ 动态上下文 | 固定 root 会话；侧栏置顶；可选层级模型 |
 | `project_lead` | project | - | **管理角色**：拆解/规划/派 worker/进度/验收/回报；项目内技术取舍决策；默认不直接写代码/不跑实现任务，极小低风险任务可自做（软约束）；默认 1 worker、按并行收益多开 | 完整普通 Agent 工具（读写/搜索/shell/MCP/skills）+ `subagent`/`swarm` 管理 + `subagent_report` + 项目工具 | common + project_lead v9 + 任务段（IntentBrief 模板）+ 动态上下文 | 独立项目组 root；归属仍挂 Personal；可选层级模型 |
 | `worker.dev` | worker | dev | 实现/修复/重构/测试代码；把具体小任务做好、不留 bug/不引入回归、给证据 | 完整编码工具（限 brief 范围/授权路径/ops） | common + worker_base v4 + dev 功能段 + worker brief + 动态 0 | 真正动手的主力 |
-| `worker.verify` | worker | verify | 验证/测试/复现/验收核对；只读 + 跑测试/构建，不改代码 | 只读 + 测试/构建/验收命令；禁 `edit`/`write` | common + worker_base v4 + verify 功能段 + reviewer brief + 动态 0 | 可选；高风险/实现+验证配对；发现问题回报项目总管派 dev 修 |
+| `worker.verify` | worker | verify | 验证/测试/复现/验收核对；只读 + 跑测试/构建，不改代码 | 默认只读 + 测试/构建/验收命令；确需修改时最小 diff 并说明 | common + worker_base v4 + verify 功能段 + reviewer brief + 动态 0 | 可选；高风险/实现+验证配对；发现问题回报项目总管派 dev 修 |
 | `worker.review` | worker | review | 独立审查：对照 spec/验收找正确性/安全/数据/API/回归缺口；明确 `skip style` | 只读（读文件/只读 git diff）；禁 `edit`/`write`/改代码 | common + worker_base v4 + review 功能段 + reviewer brief + 动态 0 | 可选；不默认额外 LLM critic；只报缺口+证据 |
 | `worker.research` | worker | research | 大范围调研/定位/依赖/日志分析；隔离长输出 | 只读（read/grep/ls/只读命令）；禁 `edit`/`write` | common + worker_base v4 + research 功能段 + brief + 动态 0 | 可选；便宜模型/收窄工具 |
 | `worker.docs` / `worker.general` | worker | docs/general | 文档/changelog/配置/小型任务；按 brief 收窄 | docs 仅写文档；general 按 brief 收窄 | common + worker_base v4 + docs/general 功能段 + brief + 动态 0 | 可选；不扩大权限 |

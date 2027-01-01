@@ -319,17 +319,18 @@ const EVIDENCE_TYPES: [&str; 8] = [
 ///
 /// The Bridge checks fields, presence and declarations; it cannot prove a test
 /// is meaningful — that stays with the independent verifier/reviewer and the
-/// person's acceptance. Only code-writing workers (`dev`, `general`) must carry
-/// evidence; a legacy record without a `worker_function` keeps working.
+/// person's acceptance. Evidence is owed for turns that changed code, not for
+/// turns whose label looks like it might: `code_writing` is decided by the
+/// caller from observed edits plus the worker's own `code_changed` declaration,
+/// so a research worker that only read files owes nothing while a review worker
+/// that fixed a bug owes everything.
 pub fn validate_result_evidence(
     role: &str,
-    worker_function: Option<&str>,
+    code_writing: bool,
     params: &Value,
 ) -> Result<ResultEvidence, String> {
     let evidence = parse_result_evidence(params);
-    let function = worker_function.unwrap_or_default();
-    let code_writing = role == "worker" && matches!(function, "dev" | "general");
-    if !code_writing {
+    if role != "worker" || !code_writing {
         return Ok(evidence);
     }
 
@@ -789,21 +790,17 @@ mod tests {
 
     #[test]
     fn code_results_require_evidence_and_integrity() {
-        let missing = validate_result_evidence("worker", Some("dev"), &json!({"message": "done"}))
+        let missing = validate_result_evidence("worker", true, &json!({"message": "done"}))
             .unwrap_err();
         assert!(missing.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{missing}");
 
-        let no_integrity = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let no_integrity = validate_result_evidence("worker", true,
             &json!({"test_evidence": [{"command": "cargo test", "exit_code": 0}]}),
         )
         .unwrap_err();
         assert!(no_integrity.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{no_integrity}");
 
-        let no_command = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let no_command = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"exit_code": 0}],
                 "test_integrity": {"no_gaming": true}
@@ -812,9 +809,7 @@ mod tests {
         .unwrap_err();
         assert!(no_command.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{no_command}");
 
-        let ok = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let ok = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0, "passed": 3}],
                 "test_integrity": {"no_gaming": true, "unverified_items": ["manual ui check"]},
@@ -825,16 +820,14 @@ mod tests {
         assert_eq!(ok.test_evidence.unwrap()[0].passed, 3);
 
         // Non-code workers and the Project Lead are not forced to carry it.
-        assert!(validate_result_evidence("worker", Some("review"), &json!({"message": "ok"})).is_ok());
-        assert!(validate_result_evidence("project", None, &json!({"message": "ok"})).is_ok());
-        assert!(validate_result_evidence("worker", None, &json!({"message": "ok"})).is_ok());
+        assert!(validate_result_evidence("worker", false, &json!({"message": "ok"})).is_ok());
+        assert!(validate_result_evidence("project", false, &json!({"message": "ok"})).is_ok());
+        assert!(validate_result_evidence("worker", false, &json!({"message": "ok"})).is_ok());
     }
 
     #[test]
     fn gaming_and_unexplained_test_changes_are_rejected() {
-        let gaming = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let gaming = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0}],
                 "test_integrity": {"no_gaming": false}
@@ -843,9 +836,7 @@ mod tests {
         .unwrap_err();
         assert!(gaming.starts_with("E_TEST_INTEGRITY:"), "{gaming}");
 
-        let missing_declaration = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let missing_declaration = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0}],
                 "test_integrity": {}
@@ -854,9 +845,7 @@ mod tests {
         .unwrap_err();
         assert!(missing_declaration.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{missing_declaration}");
 
-        let change = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let change = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0}],
                 "test_integrity": {"no_gaming": true},
@@ -866,9 +855,7 @@ mod tests {
         .unwrap_err();
         assert!(change.starts_with("E_TEST_INTEGRITY:"), "{change}");
 
-        let no_flag = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let no_flag = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0}],
                 "test_integrity": {"no_gaming": true},
@@ -878,9 +865,7 @@ mod tests {
         .unwrap_err();
         assert!(no_flag.starts_with("E_TEST_INTEGRITY:"), "{no_flag}");
 
-        let skipped = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let skipped = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0, "skipped": 2}],
                 "test_integrity": {"no_gaming": true}
@@ -889,9 +874,7 @@ mod tests {
         .unwrap_err();
         assert!(skipped.starts_with("E_TEST_INTEGRITY:"), "{skipped}");
 
-        let declared = validate_result_evidence(
-            "worker",
-            Some("dev"),
+        let declared = validate_result_evidence("worker", true,
             &json!({
                 "test_evidence": [{"command": "cargo test", "exit_code": 0, "skipped": 2}],
                 "test_integrity": {"no_gaming": true, "skipped_tests_reason": "platform"},
@@ -912,7 +895,7 @@ mod tests {
             "test_integrity": {"no_gaming": true},
             "verification_level": "high"
         });
-        let no_acceptance = validate_result_evidence("worker", Some("dev"), &base).unwrap_err();
+        let no_acceptance = validate_result_evidence("worker", true, &base).unwrap_err();
         assert!(no_acceptance.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{no_acceptance}");
 
         let mut with_acceptance = base.clone();
@@ -921,23 +904,23 @@ mod tests {
             "evidence": "tests/rpc.rs::cross_project"
         }]);
         let no_verifier =
-            validate_result_evidence("worker", Some("dev"), &with_acceptance).unwrap_err();
+            validate_result_evidence("worker", true, &with_acceptance).unwrap_err();
         assert!(no_verifier.starts_with("E_TEST_INTEGRITY:"), "{no_verifier}");
 
         let mut bad_type = with_acceptance.clone();
         bad_type["acceptance_evidence"][0]["evidence_type"] = json!("vibes");
-        let error = validate_result_evidence("worker", Some("dev"), &bad_type).unwrap_err();
+        let error = validate_result_evidence("worker", true, &bad_type).unwrap_err();
         assert!(error.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{error}");
 
         let mut verified = with_acceptance.clone();
         verified["independent_verification"] = json!({
             "by_worker_function": "verify", "worker_id": "w2", "result": "pass", "refs": ["logs/verify.txt"]
         });
-        assert!(validate_result_evidence("worker", Some("dev"), &verified).is_ok());
+        assert!(validate_result_evidence("worker", true, &verified).is_ok());
 
         let mut exempt = with_acceptance.clone();
         exempt["verification_exemption"] = json!("no second worker in this environment");
-        assert!(validate_result_evidence("worker", Some("dev"), &exempt).is_ok());
+        assert!(validate_result_evidence("worker", true, &exempt).is_ok());
     }
 
     #[test]

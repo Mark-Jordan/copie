@@ -3,14 +3,14 @@
   "common": { "file": "common/base.md", "version": "v4", "budget_tokens": 700 },
   "roles": {
     "personal": { "file": "roles/personal.md", "version": "v12", "budget_tokens": 950 },
-    "project_lead": { "file": "roles/project_lead.md", "version": "v10", "budget_tokens": 750 },
+    "project_lead": { "file": "roles/project_lead.md", "version": "v11", "budget_tokens": 750 },
     "worker_base": { "file": "roles/worker_base.md", "version": "v5", "budget_tokens": 620 }
   },
   "worker_functions": {
     "dev": { "file": "roles/worker_functions/dev.md", "version": "v2", "budget_tokens": 300 },
-    "verify": { "file": "roles/worker_functions/verify.md", "version": "v2", "budget_tokens": 400 },
-    "review": { "file": "roles/worker_functions/review.md", "version": "v2", "budget_tokens": 400 },
-    "research": { "file": "roles/worker_functions/research.md", "version": "v2", "budget_tokens": 300 },
+    "verify": { "file": "roles/worker_functions/verify.md", "version": "v3", "budget_tokens": 400 },
+    "review": { "file": "roles/worker_functions/review.md", "version": "v3", "budget_tokens": 400 },
+    "research": { "file": "roles/worker_functions/research.md", "version": "v3", "budget_tokens": 300 },
     "docs": { "file": "roles/worker_functions/docs.md", "version": "v2", "budget_tokens": 300 },
     "general": { "file": "roles/worker_functions/general.md", "version": "v2", "budget_tokens": 300 }
   },

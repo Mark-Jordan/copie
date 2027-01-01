@@ -79,6 +79,9 @@ impl FileTouch {
 #[derive(Default)]
 pub struct FileTouches {
     inner: Mutex<HashMap<String, Vec<FileTouch>>>,
+    /// Sessions that reported at least one modification. Kept separately from
+    /// the TTL-pruned table so a long turn never forgets that it wrote.
+    wrote: Mutex<HashSet<String>>,
 }
 
 impl FileTouches {
@@ -88,6 +91,10 @@ impl FileTouches {
 
     /// Record a successful modification. Called only after the tool succeeded.
     pub fn record(&self, touch: FileTouch, now_ms: i64) {
+        self.wrote
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(touch.session_id.clone());
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         expire_locked(&mut inner, now_ms);
         let entries = inner.entry(touch.path_key.clone()).or_default();
@@ -132,6 +139,10 @@ impl FileTouches {
 
     /// Forget every touch from a session (called when a session ends/forks).
     pub fn clear_session(&self, session_id: &str) {
+        self.wrote
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(session_id);
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         for entries in inner.values_mut() {
             entries.retain(|touch| touch.session_id != session_id);
@@ -149,6 +160,15 @@ impl FileTouches {
             .filter(|touch| touch.session_id == session_id)
             .max_by_key(|touch| touch.timestamp_ms)
             .map(|touch| touch.display_path.clone())
+    }
+
+    /// Whether this session reported changing a file. A result owes test
+    /// evidence when this is true, whatever the worker calls itself.
+    pub fn has_writes(&self, session_id: &str) -> bool {
+        self.wrote
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(session_id)
     }
 
     #[cfg(test)]

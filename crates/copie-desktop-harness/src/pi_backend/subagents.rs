@@ -2442,6 +2442,21 @@ fn release_child_worker(ctx: &BridgeContext, child_id: &str) {
     ctx.control.revoke_session(child_id);
 }
 
+/// Did this turn change code? This decides whether a `result` owes test
+/// evidence, so it comes from facts rather than from the worker's label: an
+/// observed edit (the coordination table) or the worker's own `code_changed`
+/// declaration. A worker that only read files owes nothing, and a review worker
+/// that fixed a bug owes exactly what a dev worker would.
+fn worker_changed_code(ctx: &BridgeContext, caller: &Caller, params: &Value) -> bool {
+    if caller.role != "worker" {
+        return false;
+    }
+    if params.get("code_changed").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    ctx.coordination.has_writes(&caller.session_id)
+}
+
 fn report_to_parent(
     ctx: &BridgeContext,
     caller_session_id: &str,
@@ -2490,14 +2505,12 @@ fn report_to_parent(
         }
         memory::audit_test_integrity_at(&ctx.audit_dir, &entry);
     };
-    // A code-writing worker's result must carry real test evidence and a
-    // no-gaming declaration; rejections are audited.
+    // A result that changed code must carry real test evidence and a no-gaming
+    // declaration; rejections are audited. What counts as "changed code" is
+    // observed, not inferred from the worker's function label.
     if kind == messages::KIND_RESULT {
-        match messages::validate_result_evidence(
-            &caller.role,
-            caller.worker_function.as_deref(),
-            params,
-        ) {
+        let code_writing = worker_changed_code(ctx, &caller, params);
+        match messages::validate_result_evidence(&caller.role, code_writing, params) {
             Ok(evidence) => {
                 let changes = params
                     .get("test_changes")
@@ -5776,23 +5789,34 @@ mod tests {
     }
 
     #[test]
-    fn worker_results_must_carry_test_evidence_and_are_audited() {
+    fn results_that_changed_code_owe_evidence_whatever_the_worker_calls_itself() {
         let directory = tempfile::tempdir().unwrap();
         let ctx = test_context(directory.path());
+        // A review worker is not excused by its label: it reported an edit, so
+        // its result owes exactly the evidence a dev result owes.
         ctx.subagents.put(SubagentRecord {
             role: Some("worker".into()),
-            worker_function: Some("dev".into()),
+            worker_function: Some("review".into()),
             project_id: Some("proj-1".into()),
+            cwd: Some(projects::canonical_root(directory.path())),
             ..record("w1", "lead-1", "running")
         });
         let (lead_tx, lead_rx) = channel();
         lock_workers(&ctx.workers).insert("lead-1".into(), lead_tx);
+        let touched = handle_rpc(
+            &ctx,
+            "w1",
+            "file_touch",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        assert_eq!(touched["ok"], true);
 
         let error = handle_rpc(
             &ctx,
             "w1",
             "report",
-            &json!({"kind": "result", "message": "all tests pass"}),
+            &json!({"kind": "result", "message": "fixed it"}),
         )
         .unwrap_err();
         assert!(error.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{error}");
@@ -5802,6 +5826,7 @@ mod tests {
         let entry: Value = serde_json::from_str(audit.lines().next().unwrap()).unwrap();
         assert_eq!(entry["decision"], "reject");
         assert_eq!(entry["code"], "E_TEST_EVIDENCE_REQUIRED");
+        assert_eq!(entry["worker_function"], "review");
 
         // Weakening tests without a reason is refused as an integrity issue.
         let error = handle_rpc(
@@ -5838,6 +5863,49 @@ mod tests {
         assert!(content.contains("[subagent \"label-w1\" result]"), "{content}");
         let audit = std::fs::read_to_string(ctx.audit_dir.join("test_integrity.jsonl")).unwrap();
         assert!(audit.lines().count() >= 2);
+    }
+
+    #[test]
+    fn a_worker_that_only_read_files_reports_without_test_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = test_context(directory.path());
+        ctx.subagents.put(SubagentRecord {
+            role: Some("worker".into()),
+            worker_function: Some("research".into()),
+            project_id: Some("proj-1".into()),
+            cwd: Some(projects::canonical_root(directory.path())),
+            ..record("w2", "lead-1", "running")
+        });
+        let (lead_tx, lead_rx) = channel();
+        lock_workers(&ctx.workers).insert("lead-1".into(), lead_tx);
+        // Reads only: the coordination table never records a write.
+        let checked = handle_rpc(
+            &ctx,
+            "w2",
+            "file_check",
+            &json!({"path": "src/lib.rs", "op": "edit"}),
+        )
+        .unwrap();
+        assert!(checked["notice"].is_null());
+        let accepted = handle_rpc(
+            &ctx,
+            "w2",
+            "report",
+            &json!({"kind": "result", "message": "read the module, no bug found"}),
+        )
+        .unwrap();
+        assert_eq!(accepted["delivered"], true);
+        assert!(lead_rx.try_recv().is_ok());
+        // Declaring a change still gates the same worker: the label neither
+        // grants an exemption nor forces extra work.
+        let error = handle_rpc(
+            &ctx,
+            "w2",
+            "report",
+            &json!({"kind": "result", "message": "patched it", "code_changed": true}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("E_TEST_EVIDENCE_REQUIRED:"), "{error}");
     }
 
     #[test]

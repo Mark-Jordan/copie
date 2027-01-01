@@ -330,10 +330,11 @@ async function scenarioWorkerTools() {
   });
   await verify.pi.emit("session_start");
   const verifyActive = verify.pi.activeTools();
-  assert.ok(!verifyActive.includes("edit"));
-  assert.ok(!verifyActive.includes("write"));
-  assert.ok(verifyActive.includes("bash"), "verify keeps bash for tests/builds");
-  assert.ok(verifyActive.includes("subagent_report"));
+  // A function is a bias, not a permission: a verifier that cannot edit cannot
+  // fix the one-line bug it just reproduced.
+  for (const kept of ["edit", "write", "bash", "subagent_report"]) {
+    assert.ok(verifyActive.includes(kept), `a verify worker keeps ${kept}: ${verifyActive}`);
+  }
   await verify.close();
 
   const review = await loadExtension({
@@ -343,9 +344,9 @@ async function scenarioWorkerTools() {
   });
   await review.pi.emit("session_start");
   const reviewActive = review.pi.activeTools();
-  assert.ok(!reviewActive.includes("edit"));
-  assert.ok(!reviewActive.includes("write"));
-  assert.ok(reviewActive.includes("bash"), "review keeps bash for read-only git diff");
+  for (const kept of ["edit", "write", "bash", "subagent_report"]) {
+    assert.ok(reviewActive.includes(kept), `a review worker keeps ${kept}: ${reviewActive}`);
+  }
   await review.close();
 
   const research = await loadExtension({
@@ -355,8 +356,9 @@ async function scenarioWorkerTools() {
   });
   await research.pi.emit("session_start");
   const researchActive = research.pi.activeTools();
-  assert.ok(!researchActive.includes("edit"));
-  assert.ok(!researchActive.includes("write"));
+  for (const kept of ["edit", "write", "bash", "subagent_report"]) {
+    assert.ok(researchActive.includes(kept), `a research worker keeps ${kept}: ${researchActive}`);
+  }
   await research.close();
 
   const docs = await loadExtension({
@@ -806,7 +808,7 @@ async function scenarioIntegrityChecks() {
   });
   const ctx = testContext("worker-1");
   const report = pi.tools.get("subagent_report");
-  const base = { message: "完成", kind: "result", summary: "完成" };
+  const base = { message: "完成", kind: "result", summary: "完成", code_changed: true };
   const evidence = [
     { command: "cargo test -p demo", exit_code: 0, result_summary: "3 passed", passed: 3, failed: 0, skipped: 0 },
   ];
@@ -920,14 +922,22 @@ async function scenarioIntegrityChecks() {
   assert.ok(accepted.content[0].text.includes("delivered"));
   await close();
 
-  // verify/review workers are read-only, so a result does not require code evidence.
+  // Whether code changed decides the evidence rule, not the worker's label.
   const verify = await loadExtension({
     role: "worker",
     env: { COPIE_PARENT_SESSION_ID: "parent-1", COPIE_WORKER_FUNCTION: "verify" },
     handler: (method) => (method === "config" ? { result: configReply() } : { result: { ok: true } }),
   });
+  await assert.rejects(
+    () =>
+      verify.pi.tools
+        .get("subagent_report")
+        .execute("c9", { message: "改了一行", kind: "result", code_changed: true }, undefined, undefined, testContext("worker-2")),
+    /E_TEST_EVIDENCE_REQUIRED/,
+    "a verify worker that changed code owes the same evidence as dev",
+  );
   const verifyResult = await verify.pi.tools.get("subagent_report").execute(
-    "c9",
+    "c10",
     { message: "验证通过", kind: "result", summary: "验证通过" },
     undefined,
     undefined,

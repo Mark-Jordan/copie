@@ -902,7 +902,7 @@ mod tests {
         // these golden hashes (design 6.11.9: versioned prompt assets).
         let golden = [
             (PromptProfile::personal(), "common@v4+personal@v12", "52cb5329e5b3023a"),
-            (PromptProfile::project_lead(), "common@v4+project_lead@v10", "ec23c8f75b623d2b"),
+            (PromptProfile::project_lead(), "common@v4+project_lead@v11", "1eb6043154754d10"),
             (PromptProfile::worker(WorkerFunction::Dev), "common@v4+worker_base@v5+worker.dev@v2", "a90b0baa536384c0"),
         ];
         for (profile, version, expected_hash) in golden {
@@ -1012,10 +1012,18 @@ mod tests {
         let manifest = manifest();
         assert_eq!(manifest.common.version, "v4");
         assert_eq!(manifest.roles["personal"].version, "v12");
-        assert_eq!(manifest.roles["project_lead"].version, "v10");
+        assert_eq!(manifest.roles["project_lead"].version, "v11");
         assert_eq!(manifest.roles["worker_base"].version, "v5");
-        for spec in manifest.worker_functions.values() {
-            assert_eq!(spec.version, "v2");
+        // Per-asset versions: only the functions whose text changed bump.
+        for (function, version) in [
+            ("dev", "v2"),
+            ("verify", "v3"),
+            ("review", "v3"),
+            ("research", "v3"),
+            ("docs", "v2"),
+            ("general", "v2"),
+        ] {
+            assert_eq!(manifest.worker_functions[function].version, version, "{function}");
         }
         for spec in manifest.tasks.values() {
             assert_eq!(spec.version, "v1");
@@ -1197,12 +1205,13 @@ mod tests {
         ] {
             assert!(worker.contains(needle), "worker prompt is missing {needle}");
         }
-        // Read-only worker functions and their test-integrity focus.
+        // Worker functions and their test-integrity focus. A function is a bias,
+        // not a permission, so each prompt steers instead of forbidding.
         for (function, needles) in [
             (WorkerFunction::Dev, vec!["必须真实测试", "test gaming"]),
-            (WorkerFunction::Verify, vec!["不修改代码", "测试真实性", "不只接受绿"]),
-            (WorkerFunction::Review, vec!["只读", "anti-test-gaming", "skip style"]),
-            (WorkerFunction::Research, vec!["只读", "不编辑", "refs"]),
+            (WorkerFunction::Verify, vec!["测试真实性", "不只接受绿", "最小 diff"]),
+            (WorkerFunction::Review, vec!["默认只读", "anti-test-gaming", "skip style"]),
+            (WorkerFunction::Research, vec!["默认只读调研", "refs", "不确定项"]),
             (WorkerFunction::Docs, vec!["只写文档", "不顺手改代码"]),
             (WorkerFunction::General, vec!["不扩权", "测试真实性"]),
         ] {
@@ -1211,6 +1220,23 @@ mod tests {
                 assert!(
                     prompt.contains(needle),
                     "{} prompt is missing {needle}",
+                    function.as_str()
+                );
+            }
+        }
+        // No function may promise a hard read-only rule: the tool matrix keeps
+        // edit/write for every worker, so a prompt that forbids editing would
+        // contradict the runtime and leave the found bug unfixed.
+        for function in [
+            WorkerFunction::Verify,
+            WorkerFunction::Review,
+            WorkerFunction::Research,
+        ] {
+            let prompt = profile_text(&PromptProfile::worker(function));
+            for forbidden in ["不修改代码", "不编辑文件", "只读 +"] {
+                assert!(
+                    !prompt.contains(forbidden),
+                    "{} still claims a hard read-only rule: {forbidden}",
                     function.as_str()
                 );
             }

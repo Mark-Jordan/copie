@@ -39,6 +39,11 @@ const LEGACY_TOOLS = [
 // define the collaboration protocol are role-scoped here. Every agent keeps
 // the ordinary agent toolset (read/search/edit/write/shell/MCP/skills) so it
 // can inspect facts and act when it genuinely should.
+//
+// A worker function (dev/verify/review/research/docs/general) is a bias, never
+// a permission: it selects the focus segment of the prompt and the sidebar
+// tint. Review and verify keep edit/write, because an agent with no way to fix
+// what it found finishes less of the job, not more of it.
 const STANDARD_TOOLS = [
   "read",
   "bash",
@@ -107,13 +112,6 @@ const ROLE_TOOL_MATRIX = {
   worker: {
     denyBuiltins: ["subagent", "swarm", "subagent_send", "subagent_status", "subagent_abort"],
     allow: ["subagent_report"],
-    // verify/review/research are read-only: no edit/write (bash stays for
-    // tests/builds/git diff; the prompt and Bridge policy keep it read-only).
-    functionDenyBuiltins: {
-      verify: ["edit", "write"],
-      review: ["edit", "write"],
-      research: ["edit", "write"],
-    },
   },
 };
 
@@ -253,7 +251,11 @@ function validateTestIntegrity(params) {
   if (kind !== "result") return null;
   const role = ROOT_ROLE;
   const isWorker = role === "worker";
-  const writesCode = isWorker && ["dev", "docs", "general"].includes(EFFECTIVE_FUNCTION || "general");
+  // Whether code changed is a fact the worker reports about its own turn, not a
+  // label the runtime assigns: a review worker that fixes a one-line bug owes
+  // the same evidence as a dev worker, and a research worker that only read
+  // files owes none.
+  const writesCode = isWorker && params?.code_changed === true;
   const evidence = Array.isArray(params.test_evidence) ? params.test_evidence : [];
   const integrity =
     params.test_integrity && typeof params.test_integrity === "object" ? params.test_integrity : null;
@@ -501,10 +503,7 @@ export default function copieSubagents(pi) {
     }
     // Personal Agent role matrix (contract §2.1 / design 6.11.1).
     const spec = ROLE_TOOL_MATRIX[ROOT_ROLE] || ROLE_TOOL_MATRIX.worker;
-    const denied = new Set([
-      ...(spec.denyBuiltins || []),
-      ...((spec.functionDenyBuiltins || {})[EFFECTIVE_FUNCTION] || []),
-    ]);
+    const denied = new Set(spec.denyBuiltins || []);
     for (const name of denied) active.delete(name);
     for (const name of spec.allow || []) active.add(name);
     if (ROOT_ROLE === "worker" && SWARM_TASK_ID) active.add("swarm_post");
@@ -1328,6 +1327,12 @@ export default function copieSubagents(pi) {
           type: "string",
           description: "Short label shown in the sidebar for this subagent.",
         },
+        worker_function: {
+          type: "string",
+          enum: ["dev", "verify", "review", "research", "docs", "general"],
+          description:
+            "Optional focus for this worker: dev (implement/fix), verify (prove it works), review (independent audit), research (read-only investigation), docs, general. It shapes the prompt and the sidebar tint; every function keeps the full toolset.",
+        },
       },
       required: ["task"],
       additionalProperties: false,
@@ -1346,6 +1351,7 @@ export default function copieSubagents(pi) {
           cwd: session.cwd,
           task: params.task,
           label: params.label,
+          worker_function: params.worker_function,
         },
         signal,
       );
@@ -1421,9 +1427,15 @@ export default function copieSubagents(pi) {
     parameters: {
       type: "object",
       properties: {
+        worker_function: {
+          type: "string",
+          enum: ["dev", "verify", "review", "research", "docs", "general"],
+          description:
+            "Optional focus shared by this batch of workers. It shapes the prompt and the sidebar tint; every function keeps the full toolset.",
+        },
         tasks: {
           type: "array",
-          description: "Tasks to run in parallel. Each task gets its own child pi session.",
+          description: "Tasks to run in parallel. Each task gets its own child pi session; give each one a distinct job, not the same job twice.",
           minItems: 1,
           maxItems: SWARM_MAX_TASKS,
           items: {
@@ -1475,6 +1487,7 @@ export default function copieSubagents(pi) {
           parent_session_file: session.file,
           cwd: session.cwd,
           tasks,
+          worker_function: params.worker_function,
         },
         signal,
       );
@@ -1665,6 +1678,11 @@ export default function copieSubagents(pi) {
       type: "object",
       properties: {
         message: { type: "string", description: "The update, question or result for the parent session." },
+        code_changed: {
+          type: "boolean",
+          description:
+            "Set true when this turn changed repository files. A changed turn must carry test_evidence and test_integrity; an unchanged turn does not.",
+        },
         kind: {
           type: "string",
           enum: ["progress", "result", "question", "blocked", "notice", "clarify", "clarify_answer"],
@@ -1786,6 +1804,7 @@ export default function copieSubagents(pi) {
         message: params.message,
         summary: params.summary || undefined,
         kind: params.kind || "progress",
+        code_changed: params.code_changed,
         needs_user: params.needs_user,
         question_id: params.question_id,
         reply_to: params.reply_to,
