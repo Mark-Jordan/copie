@@ -746,10 +746,15 @@ fn main() {
         }
     });
     checkpoint("platform-ready");
+    // The pi bridge is host-owned so a UI reload or a window swap never drops
+    // the last handle and stops every running session.
+    let host = Rc::new(HostState::default());
     app.run(move |cx: &mut App| {
         checkpoint("app-run");
         let quit_socket = instance_socket.clone();
+        let quit_host = host.clone();
         cx.on_app_quit(move |_| {
+            quit_host.shutdown_pi_bridge();
             quit_socket.cleanup();
             std::future::ready(())
         })
@@ -777,7 +782,6 @@ fn main() {
             .expect("failed to open native copie window");
 
         checkpoint("window-open");
-        let host = Rc::new(HostState::default());
         let manager = Rc::new(RefCell::new(
             ReloadManager::new(
                 copie_desktop_ui::plugin_api(),

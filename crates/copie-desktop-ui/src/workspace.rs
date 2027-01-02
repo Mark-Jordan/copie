@@ -1043,6 +1043,28 @@ pub struct Workspace {
     _live_profile_task: gpui::Task<()>,
 }
 
+/// The harness bridge is host-owned, so a UI reload (Ctrl+R, `--reload-ui`, a
+/// window swap) keeps the same bridge and the same pi workers: no session is
+/// stopped or aborted. Only a UI-only host without a bridge (inert handles,
+/// unit tests) spawns one of its own.
+fn harness_bridge(
+    host: HostHandle,
+    requested_session: &Option<String>,
+    launch: &copie_desktop_api::WindowLaunch,
+) -> harness::Bridge {
+    let pointer = host.pi_bridge_acquire();
+    if !pointer.is_null() {
+        // SAFETY: the host keeps this bridge for the process lifetime and the
+        // plugin ABI check guarantees both sides share the harness layout; the
+        // clone is owned by this workspace while the pointer stays borrowed.
+        return unsafe { (&*pointer.cast::<harness::Bridge>()).clone() };
+    }
+    harness::spawn_for_session(
+        requested_session.clone(),
+        copie_desktop_api::LaunchMode::session_socket(&launch.args),
+    )
+}
+
 impl Workspace {
     pub fn new(
         window: &mut Window,
@@ -1064,10 +1086,7 @@ impl Workspace {
                 )
             });
         let requested_session = copie_desktop_api::LaunchMode::requested_session(&launch.args);
-        let bridge = harness::spawn_for_session(
-            requested_session.clone(),
-            copie_desktop_api::LaunchMode::session_socket(&launch.args),
-        );
+        let bridge = harness_bridge(host, &requested_session, &launch);
         let performance_enabled = crate::performance::enabled(std::env::args_os());
         let resume_requested = copie_desktop_api::LaunchMode::resume_requested(&launch.args);
         let resume_snapshot = snapshot.as_ref().map(|snapshot| snapshot.resume.clone());

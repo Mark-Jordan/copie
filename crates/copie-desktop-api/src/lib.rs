@@ -12,7 +12,7 @@ pub use image_ids::ImageIds;
 pub use launch::{LaunchMode, SHARED_SINGLE_PANEL};
 pub use window_launch::{FORWARDED_ENV, WindowLaunch, WindowLaunches};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 pub const STATE_SCHEMA_VERSION: u32 = 1;
 pub const ENTRY_POINT: &[u8] = b"copie_desktop_ui_plugin\0";
 pub const GPUI_REVISION: [u8; 40] = *b"0851ec8cc2fcc494f20382cba54543d01d6fa6de";
@@ -45,6 +45,10 @@ pub type TerminalReadFn =
     unsafe extern "C-unwind" fn(*mut c_void, u64, u64, *mut u8, usize) -> TerminalRead;
 pub type TerminalResizeFn = unsafe extern "C-unwind" fn(*mut c_void, u64, u16, u16) -> i32;
 pub type TerminalReleaseFn = unsafe extern "C-unwind" fn(*mut c_void, u64);
+/// Returns a borrowed, host-owned `Bridge` pointer that stays valid for the
+/// process lifetime, so the harness bridge and its pi workers outlive UI
+/// reloads. Null on inert handles.
+pub type PiBridgeAcquireFn = unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void;
 
 /// Host services whose storage and native resources survive UI generations.
 #[repr(C)]
@@ -62,6 +66,9 @@ pub struct HostApi {
     /// Canonical host TLS accessors, not a pointer to any particular App.
     /// Every UI generation must join this context before constructing elements.
     pub element_arena_context: gpui::ElementArenaContext,
+    /// Host-owned harness bridge; the UI clones it instead of spawning its own
+    /// so hot reload and window churn never stop running sessions.
+    pub pi_bridge_acquire: PiBridgeAcquireFn,
 }
 
 impl HostApi {
@@ -124,7 +131,16 @@ impl HostHandle {
             terminal_resize: inert_terminal_resize,
             terminal_release: inert_terminal_release,
             element_arena_context: gpui::ElementArenaContext::current(),
+            pi_bridge_acquire: inert_pi_bridge_acquire,
         })
+    }
+
+    /// Borrow the host-owned harness bridge pointer, or null when the host has
+    /// none (inert handles and UI-only tests), in which case the caller spawns
+    /// its own bridge as before.
+    pub fn pi_bridge_acquire(self) -> *mut c_void {
+        // SAFETY: HostHandle::new validated the table ABI and size; the callbacks and context outlive the handle per its contract.
+        unsafe { (self.0.pi_bridge_acquire)(self.0.context) }
     }
 
     pub fn store_snapshot(self, bytes: &[u8], schema: u32) -> bool {
@@ -233,6 +249,10 @@ unsafe extern "C-unwind" fn inert_terminal_resize(_: *mut c_void, _: u64, _: u16
 }
 
 unsafe extern "C-unwind" fn inert_terminal_release(_: *mut c_void, _: u64) {}
+
+unsafe extern "C-unwind" fn inert_pi_bridge_acquire(_: *mut c_void) -> *mut c_void {
+    std::ptr::null_mut()
+}
 
 /// Snapshot callback. The plugin serializes its root and asks the host to copy it.
 pub type SnapshotFn = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *const HostApi) -> i32;

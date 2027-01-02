@@ -98,6 +98,10 @@ struct Terminals {
 pub struct HostState {
     snapshot: Mutex<Option<(u32, Vec<u8>)>>,
     terminals: Mutex<Terminals>,
+    /// Host-owned harness bridge. It lives here, not in a UI generation, so a
+    /// hot reload or a window swap never drops the last handle and stops every
+    /// running pi session.
+    pi_bridge: Mutex<Option<copie_desktop_harness::harness::Bridge>>,
 }
 
 impl HostState {
@@ -113,6 +117,36 @@ impl HostState {
             terminal_resize,
             terminal_release,
             element_arena_context: gpui::ElementArenaContext::current(),
+            pi_bridge_acquire,
+        }
+    }
+
+    /// Stable address of the host-owned bridge, spawned on first use.
+    pub fn pi_bridge_pointer(&self) -> *mut copie_desktop_harness::harness::Bridge {
+        let mut slot = self.pi_bridge.lock().expect("pi bridge lock poisoned");
+        slot.get_or_insert_with(|| copie_desktop_harness::harness::spawn_for_session(None, None))
+            as *mut copie_desktop_harness::harness::Bridge
+    }
+
+    /// A clone of the host-owned bridge; dropping it never stops the workers.
+    pub fn pi_bridge(&self) -> copie_desktop_harness::harness::Bridge {
+        // SAFETY: the slot holds the bridge until `shutdown_pi_bridge` runs on
+        // quit; the lock is released before cloning through the raw pointer so
+        // the clone never re-enters the mutex.
+        let pointer = self.pi_bridge_pointer();
+        unsafe { (&*pointer).clone() }
+    }
+
+    /// Stop every pi worker on quit. Reloads keep the bridge; only leaving the
+    /// process does not.
+    pub fn shutdown_pi_bridge(&self) {
+        let bridge = self
+            .pi_bridge
+            .lock()
+            .expect("pi bridge lock poisoned")
+            .take();
+        if let Some(bridge) = bridge {
+            bridge.send(copie_desktop_harness::harness::Command::Shutdown);
         }
     }
 
@@ -128,6 +162,16 @@ impl HostState {
 fn state<'a>(context: *mut c_void) -> Option<&'a HostState> {
     // SAFETY: the context is the HostState pointer this host installed in its HostApi, which outlives every callback.
     unsafe { context.cast::<HostState>().as_ref() }
+}
+
+unsafe extern "C-unwind" fn pi_bridge_acquire(context: *mut c_void) -> *mut c_void {
+    let Some(state) = state(context) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the slot lives inside the host's HostState for the process
+    // lifetime and is only cleared on app quit, after every UI is gone. The
+    // plugin clones the bridge and never owns this pointer.
+    state.pi_bridge_pointer().cast::<c_void>()
 }
 
 unsafe extern "C-unwind" fn store_snapshot(
@@ -811,6 +855,32 @@ mod tests {
             }
             (true, ShellKind::Cmd) => b"echo copie-pty-preserved\r",
             (true, _) => b"Write-Output 'copie-pty-preserved'\r",
+        }
+    }
+
+    #[test]
+    fn the_host_owns_the_pi_bridge_across_ui_generations() {
+        let _guard = lock_shell_env();
+        let previous = std::env::var_os("JCODE_DESKTOP_SCREENSHOT");
+        // SAFETY: the module lock serialises environment mutation in this test binary.
+        unsafe { std::env::set_var("JCODE_DESKTOP_SCREENSHOT", "1") };
+        let host = HostState::default();
+        let first = host.pi_bridge_pointer();
+        // A UI generation clones the bridge and drops its clone on reload; the
+        // host's slot must keep the same bridge, so no pi worker is stopped.
+        drop(host.pi_bridge());
+        assert_eq!(host.pi_bridge_pointer(), first);
+        let api = host.api();
+        // SAFETY: `api` is a live table for the duration of this block.
+        let handle = unsafe { HostHandle::new(&api) }.expect("host api");
+        assert_eq!(handle.pi_bridge_acquire(), first.cast());
+        host.shutdown_pi_bridge();
+        assert!(host.pi_bridge.lock().expect("lock").is_none());
+        match previous {
+            // SAFETY: the module lock serialises environment mutation in this test binary.
+            Some(value) => unsafe { std::env::set_var("JCODE_DESKTOP_SCREENSHOT", value) },
+            // SAFETY: the module lock serialises environment mutation in this test binary.
+            None => unsafe { std::env::remove_var("JCODE_DESKTOP_SCREENSHOT") },
         }
     }
 
