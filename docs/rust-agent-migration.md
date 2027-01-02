@@ -124,3 +124,18 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 - 排序用 Rust 小写字典序，非 JS `localeCompare`（ASCII 文件名一致；带重音/标点/多语言名称可能不同）。
 - `read_dir` 失败时错误文案是 Rust io 错误，不是 Node 的 `EACCES: permission denied, scandir …`。
 - 空 `details` 序列化为 `null`，pi 是 `undefined`。
+
+## 6. 验收分层与时间预算
+
+验收必须做，但不能吃掉任务的大头时间。实测（本机 Windows，热编译）：
+
+| 层 | 命令 | 耗时 | 何时跑 |
+|---|---|---|---|
+| Tier 1 单测 | `cargo test -p copie-desktop-harness --lib` | 运行 ~7s（300 项） | 每次改动后 |
+| Tier 2 单场景 e2e | `scripts/accept-harness.sh`（真 pi + 本地 mock provider） | ~7s/场景 | 每次改动后，只跑相关的那一个 |
+| Tier 3 全量 | `--workspace`、`cargo check -p copie-desktop-ui` | 28s+ / 全量 e2e 约 90s+ | 提交前一次 |
+
+- `scripts/accept-harness.sh [scenario...]` 串起 Tier 1 + 指定 e2e 场景并打印每步耗时；默认只跑 `rust_ls_tool`。
+- e2e 用 `COPIE_E2E_SCENARIO=<name>` 按场景过滤，不跑全量。
+- 真实耗时大头是编译（改一个 crate 冷编译 ~25–40s）和与运行中的桌面应用抢 cargo target 锁；把改动限制在单个 crate、避免每次碰 UI crate，是最有效的省时手段。
+- 新增的 `rust_ls_tool` 场景：真 pi 进程 + 本地 mock provider 发起 `ls` 工具调用 → `copie-tools.js` 扩展 → 控制面 `/rpc` → Rust `tools::ls`，断言返回 `alpha.txt\nBeta/\ngamma/` 且模型侧只有一份 `ls` 工具定义。
