@@ -1,6 +1,7 @@
 # Agent 计划门禁与取证式调试设计
 
 状态：设计稿（待实施）
+配套：架构落点与权衡分析见 `docs/agent-plan-gate-architecture.md`。
 范围：`copie-desktop-harness` 的 Agent 角色/提示词/子代理编排，复用 Jcode 的 todo/plan 状态与门禁。
 目标：在不显著抬高成本的前提下，提高 worker 任务一次通过率、降低缺陷逃逸率、缩短排障路径。
 
