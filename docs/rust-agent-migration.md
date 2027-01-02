@@ -35,7 +35,7 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 | # | 模块 | pi 侧现状 | 收益 | 风险 | 成本 | 性价比 |
 |---|---|---|---|---|---|---|
 | 1 | 工具执行层 grep/glob/ls/read | 调外部 `rg`/`fd`，缺则联网下载 | 去掉运行时下载与 PATH 依赖；进程内完成；ignore 规则统一 | 中低（可开关、可对拍） | 2–4 周 | ★★★★★ |
-| 2 | 打包裁剪（TUI/shiki/未用 provider） | 89 chunk 全量加载 | 直接减少加载与体积，非重写 | 低 | 3–5 天 | ★★★★☆ |
+| 2 | 打包裁剪（TUI/shiki/未用 provider） | 实测**不可行**：`rpc-entry.js` 闭包 77 文件 / 8.80MB，与 `index.js`（77 / 8.81MB）几乎相同，TUI 与 shiki chunk 都在闭包里 | 无（无法安全获得） | 高（需 pi 源码重建 bundle） | — | ☆☆☆☆☆ |
 | 3 | 写类工具 write/edit + 文件变更串行队列 | JS `withFileMutationQueue` | 与桌面端写入共用一把锁，原子写 | 中（语义需逐字对齐） | 1–2 周 | ★★★☆☆ |
 | 4 | 搜索索引（工作区文件索引，供未来 @/快速打开） | 目前无 | 为大仓库交互铺路 | 低 | 1 周 | ★★★☆☆（缺消费方） |
 | 5 | token 估算 / 截断规则 | JS 与 Rust 各一份 | 去掉重复实现 | 中（口径不一致会静默劣化） | 3–5 天 | ★★☆☆☆ |
@@ -51,21 +51,28 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 
 - 现在的代价是双份的：每次 grep/find 都要 spawn 一次外部二进制；机器上没装就联网下载
   （`ensureTool` 走 GitHub releases），离线/代理环境直接失效。copie 打包也不带 `rg`/`fd`。
-- 接入点现成：pi 支持 `--exclude-tools grep,find`（或 `--no-builtin-tools` 全量替换），
-  扩展用 `pi.registerTool` 注册同名工具；copie 已有 `COPIE_CONTROL_PORT` 控制面与 token 鉴权，
-  扩展里 `fetch("http://127.0.0.1:PORT/rpc")` 的写法已经在 `copie-subagents.js:311` 用了。
-- 关键约束：`registerTool` 对同名工具有冲突检查，必须先确认 `--exclude-tools` 能把内置定义摘掉，
-  否则只能走 `--no-builtin-tools` 并补齐全部 7 个工具（含 bash/tool_search），成本翻倍。
+- 接入点已验证：pi 先把 builtin 塞进 `definitionRegistry`，再 `for (let tool of allCustomTools)
+  definitionRegistry.set(tool.definition.name, …)`，**扩展注册的同名工具直接覆盖内置**，
+  不需要 `--exclude-tools`，也不需要 `--no-builtin-tools` 补齐 7 个工具。
+- 实测：带/不带 `--exclude-tools grep` 都能用扩展注册名为 `grep` 的工具，不报冲突。
+- copie 已有 `COPIE_CONTROL_PORT` 控制面与 token 鉴权，扩展里 `fetch("http://127.0.0.1:PORT/rpc")`
+  的写法已经在 `copie-subagents.js:311` 用了。
+- 待办（实施前必须处理）：`COPIE_CONTROL_PORT` 目前只在子代理 spawn 路径注入（`subagents.rs:1572`），
+  主会话（`rpc.rs`）没有注入 → 需要给主会话也注入控制端口，或另开一条专用通道。
+- 工具描述与输出格式必须与 pi 逐字对齐（主 chunk 里有 278 处大模板字符串，措辞即行为）。
 - 风险控制：工具描述与输出格式逐字对齐（主 chunk 里有 278 处大模板字符串，措辞即行为），
   用对拍脚本比对新旧输出；默认关闭，开关走设置项。
 - 落地顺序：`ls` → `glob` → `grep`（只读、无副作用）→ 再考虑 `read`/`write`/`edit`。
 
-### 3.2 打包裁剪（#2）
+### 3.2 打包裁剪（#2，已实测否决）
 
-- 桌面只跑 `--mode rpc`，TUI（50+ 组件）、shiki 高亮、主题、剪贴板、图片缩放这些从不执行。
-- 这是"删"不是"重写"：在打包阶段对 bundle 做一次 tree-shake 或按入口分包，
-  比任何 Rust 改写都便宜，且零行为风险（RPC 路径不变）。
-- 前置：确认 `cli.js`/`rpc-entry.js` 两个入口的依赖闭包，只保留 rpc 闭包。
+- 假设是"桌面只跑 `--mode rpc`，可以只带 rpc 闭包"。实测不成立：
+  `rpc-entry.js` 静态 import 主 chunk `chunk-I52WLI6L.js`，后者又 import TUI chunk
+  `chunk-HXHRNNYN.js` 与 TUI 组件 `chunk-KC7XQ4Y6.js`；闭包 77 文件 / 8.80MB，与 `index.js` 相同。
+- 要真的裁掉只能从 pi 源码重新构建 bundle（copie 不拥有 pi 源码），或在 dist 上二次
+  tree-shake（副作用代码无法安全移除）。因此**不做**，原建议撤回。
+- 实测参考：node 基线 107ms；`cli.js --version` 556ms；单独 import 主 chunk 479ms；
+  单独 import TUI/shiki chunk 241ms。裁剪的理论上限约 0.2s/进程，但拿不到。
 
 ### 3.3 写类工具 + 变更串行队列（#3）
 
@@ -75,7 +82,7 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 
 ## 4. 建议节奏
 
-1. 先做 #2（几天，零风险，立刻见效）。
-2. 再做 #1 的第一刀：`ls` + `glob`（只读），验证 `--exclude-tools` + 扩展注册这条通路。
-3. 通路验证通过后再做 `grep`，然后 `read`，最后才是 `write`/`edit`。
+1. #2 已否决，不做。
+2. 第一刀：给主会话注入控制端口 + 扩展注册同名只读工具 `ls`/`glob`/`grep`，默认开关关闭。
+3. 对拍：同参数下新工具与 pi 内置输出逐字比对；通过后再 `read`，最后才是 `write`/`edit`。
 4. #5 之后的项目在 #1 跑稳之前不要动。
