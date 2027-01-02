@@ -985,6 +985,8 @@ pub struct Workspace {
     /// Persisted todo progress (completed, total) per session, refreshed in
     /// the background with the session list. Open panels override it live.
     sidebar_todo_progress: HashMap<String, (usize, usize)>,
+    /// Last relative-time label hash painted in the sidebar.
+    sidebar_time_signature: u64,
     /// Breathing titles of working sidebar sessions, each its own view.
     sidebar_title_pulses: crate::pulse_text::Tickers,
     /// Breathing "Checking…" beside the version while an update check runs.
@@ -1133,6 +1135,7 @@ impl Workspace {
                     .update(cx, |workspace: &mut Workspace, cx| {
                         let mut changed = workspace.apply_lan_requests();
                         changed |= workspace.tick_lan(cx);
+                        workspace.refresh_sidebar_time(cx);
                         if changed {
                             cx.notify();
                         }
@@ -1354,6 +1357,7 @@ impl Workspace {
             sidebar_gesture: None,
             sidebar_hovered_session: None,
             sidebar_todo_progress: Default::default(),
+            sidebar_time_signature: 0,
             sidebar_title_pulses: Default::default(),
             version_pulse: Default::default(),
             sidebar_navigation_scroll: ScrollHandle::new(),
@@ -1460,10 +1464,10 @@ impl Workspace {
                 title: Some("Review markdown rendering with a very long session title".into()),
                 working_dir: Some("/workspace/example".into()),
                 status: "idle".into(),
-                transcript_bytes: None,
+                transcript_bytes: Some(48_000),
                 saved: false,
-                updated_at_ms: None,
-                last_active_at_ms: None,
+                updated_at_ms: Some(unix_now_ms() - 12 * 60 * 1_000),
+                last_active_at_ms: Some(unix_now_ms() - 12 * 60 * 1_000),
                 archived: false,
                 archived_at_ms: None,
                 save_label: None,
@@ -1810,6 +1814,7 @@ impl Workspace {
             sidebar_gesture: None,
             sidebar_hovered_session: None,
             sidebar_todo_progress: Default::default(),
+            sidebar_time_signature: 0,
             sidebar_title_pulses: Default::default(),
             version_pulse: Default::default(),
             sidebar_navigation_scroll: ScrollHandle::new(),
@@ -6351,6 +6356,16 @@ impl Workspace {
         self.daemon_running.get(session_id).cloned()
     }
 
+    /// Repaint the sidebar when a relative-time label crosses a unit boundary.
+    fn refresh_sidebar_time(&mut self, cx: &mut Context<Self>) {
+        let now_ms = unix_now_ms().max(0) as u64;
+        let signature = sidebar_time_signature(&self.sessions, now_ms);
+        if signature != self.sidebar_time_signature {
+            self.sidebar_time_signature = signature;
+            cx.notify();
+        }
+    }
+
     fn render_sidebar(&mut self, fullscreen: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let sidebar_panels = self
             .sidebar_panel_metadata
@@ -6842,7 +6857,7 @@ impl Workspace {
                     selected,
                     saved: session.saved,
                     details: (row.subdirectory.is_some()
-                        || sidebar_session_created_ms(&session.session_id).is_some()
+                        || sidebar_session_last_active_ms(session).is_some()
                         || session.transcript_bytes.is_some_and(|bytes| bytes > 0)
                         || session
                             .edit_stats
@@ -6871,6 +6886,7 @@ impl Workspace {
         let folder_frame = self.folder_frame.clone();
         let workspace = cx.entity();
         let sidebar_font_size = crate::config::sidebar_font_size();
+        let sidebar_now_ms = unix_now_ms().max(0) as u64;
         let mut list = div()
             .id("sidebar-session-list")
             .debug_selector(|| "sidebar-session-list".into())
@@ -7040,20 +7056,25 @@ impl Workspace {
                             } else {
                                 None
                             };
-                            let meta = if is_child {
+                            let tokens = if is_child {
                                 None
                             } else {
-                                sidebar_session_meta(session)
+                                sidebar_session_tokens(session)
+                            };
+                            let time = if is_child {
+                                None
+                            } else {
+                                sidebar_session_time(session, sidebar_now_ms)
                             };
                             let edits = session.edit_stats.as_ref().filter(|stats| sidebar_edits::has_changes(stats)).map(|stats| {
                                 sidebar_edits::render(&session.session_id, stats.added, stats.removed, stats.approximate)
                             });
-                            let details = match (directory, meta) {
-                                (Some(directory), Some(meta)) => {
-                                    Some(format!("{directory} · {meta}"))
+                            let details = match (directory, tokens) {
+                                (Some(directory), Some(tokens)) => {
+                                    Some(format!("{directory} · {tokens}"))
                                 }
                                 (Some(directory), None) => Some(directory),
-                                (None, Some(meta)) => Some(meta),
+                                (None, Some(tokens)) => Some(tokens),
                                 (None, None) => None,
                             };
                             // An open panel owns its richer live mark. Otherwise
@@ -7443,7 +7464,7 @@ impl Workspace {
                                                 )
                                             })
                                     )
-                                    .when(details.is_some() || edits.is_some() || todo_progress.is_some(), |row| {
+                                    .when(details.is_some() || edits.is_some() || todo_progress.is_some() || time.is_some(), |row| {
                                         row.child(
                                             div()
                                                 .pl(px(details_indent))
@@ -7469,6 +7490,9 @@ impl Workspace {
                                                 })
                                                 .child(
                                                     div()
+                                                        .debug_selector(move || {
+                                                            format!("sidebar-session-details-{sidebar_index}")
+                                                        })
                                                         .flex_1()
                                                         .min_w_0()
                                                         .flex()
@@ -7486,7 +7510,19 @@ impl Workspace {
                                                             line.child(div().min_w_0().truncate().child(details))
                                                         }),
                                                 )
-                                                .children(edits),
+                                                .children(edits)
+                                                .when_some(time, |line, time| {
+                                                    line.child(
+                                                        div()
+                                                            .debug_selector(move || {
+                                                                format!("sidebar-session-time-{sidebar_index}")
+                                                            })
+                                                            .flex_none()
+                                                            .whitespace_nowrap()
+                                                            .text_color(Theme::global().TEXT_FAINT)
+                                                            .child(time),
+                                                    )
+                                                }),
                                         )
                                     }),
                             );
@@ -11497,9 +11533,13 @@ fn sidebar_session_created_ms(session_id: &str) -> Option<u64> {
         .find(|value| (1_000_000_000_000..10_000_000_000_000).contains(value))
 }
 
-/// `3m ago` / `2h ago` / `5d ago`, matching the TUI picker's time labels.
-fn format_time_ago(created_ms: u64, now_ms: u64) -> String {
-    let seconds = now_ms.saturating_sub(created_ms) / 1_000;
+/// `just now` / `30s ago` / `3m ago` / `2h ago` / `5d ago` / `1w ago`,
+/// matching the TUI picker's time labels while keeping fresh activity readable.
+fn format_time_ago(activity_ms: u64, now_ms: u64) -> String {
+    let seconds = now_ms.saturating_sub(activity_ms) / 1_000;
+    if seconds < 5 {
+        return crate::i18n::tr("just now").into();
+    }
     if seconds < 60 {
         return crate::i18n::tr_fmt("{}s ago", &[&seconds.to_string()]);
     }
@@ -11546,25 +11586,56 @@ fn sidebar_title_pulse(phase: f32) -> f32 {
     0.75 + 0.25 * (phase * std::f32::consts::TAU).cos()
 }
 
+/// Last activity timestamp for a session. The runtime reports the session
+/// file's mtime as `updated_at_ms` / `last_active_at_ms`; pi session ids do not
+/// carry a timestamp, so the embedded `session_fox_<ms>` form is only a
+/// fallback for older desktop sessions.
+fn sidebar_session_last_active_ms(session: &jcode_sdk::SessionInfo) -> Option<u64> {
+    let recorded = match (session.last_active_at_ms, session.updated_at_ms) {
+        (Some(last), Some(updated)) => Some(last.max(updated)),
+        (last, updated) => last.or(updated),
+    }
+    .filter(|ms| *ms > 0)
+    .and_then(|ms| u64::try_from(ms).ok());
+    recorded.or_else(|| sidebar_session_created_ms(&session.session_id))
+}
+
+/// Relative time since the session's last activity, e.g. `12m ago`.
+fn sidebar_session_time(session: &jcode_sdk::SessionInfo, now_ms: u64) -> Option<String> {
+    sidebar_session_last_active_ms(session).map(|ms| format_time_ago(ms, now_ms))
+}
+
+/// Estimated token count from the stored transcript size.
+fn sidebar_session_tokens(session: &jcode_sdk::SessionInfo) -> Option<String> {
+    session
+        .transcript_bytes
+        .filter(|bytes| *bytes > 0)
+        .map(|bytes| format_estimated_tokens(bytes / 4))
+}
+
 /// The TUI picker's per-session metadata line, from the fields the desktop
 /// API actually carries: `12m ago · ~4.2k tok`.
 fn sidebar_session_meta(session: &jcode_sdk::SessionInfo) -> Option<String> {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or_default();
-    let created = sidebar_session_created_ms(&session.session_id)
-        .map(|created_ms| format_time_ago(created_ms, now_ms));
-    let tokens = session
-        .transcript_bytes
-        .filter(|bytes| *bytes > 0)
-        .map(|bytes| format_estimated_tokens(bytes / 4));
-    match (created, tokens) {
-        (Some(created), Some(tokens)) => Some(format!("{created} · {tokens}")),
-        (Some(created), None) => Some(created),
+    let now_ms = unix_now_ms().max(0) as u64;
+    let time = sidebar_session_time(session, now_ms);
+    let tokens = sidebar_session_tokens(session);
+    match (time, tokens) {
+        (Some(time), Some(tokens)) => Some(format!("{time} · {tokens}")),
+        (Some(time), None) => Some(time),
         (None, Some(tokens)) => Some(tokens),
         (None, None) => None,
     }
+}
+
+/// Hash of every visible relative-time label, so the housekeeping tick only
+/// redraws the sidebar when a label actually changes.
+fn sidebar_time_signature(sessions: &[jcode_sdk::SessionInfo], now_ms: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for session in sessions {
+        sidebar_session_time(session, now_ms).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn compact_working_dir(path: &str) -> String {
@@ -12740,15 +12811,100 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_time_prefers_last_activity_over_creation_id() {
+        let created = 1_700_000_000_000_u64;
+        let mut session = session_info(&format!("session_fox_{created}_deadbeef"), None);
+        session.transcript_bytes = Some(48_000);
+        session.updated_at_ms = Some((created + 2 * 3_600_000) as i64);
+        session.last_active_at_ms = Some((created + 3 * 3_600_000) as i64);
+        let now = created + 3 * 3_600_000 + 12 * 60_000;
+        assert_eq!(sidebar_session_time(&session, now).as_deref(), Some("12m ago"));
+        assert_eq!(sidebar_session_tokens(&session).as_deref(), Some("12.0k tok"));
+    }
+
+    #[test]
+    fn sidebar_time_uses_recorded_activity_for_opaque_pi_ids() {
+        let now = 1_800_000_000_000_u64;
+        let mut session = session_info("opaque-pi-session", None);
+        assert_eq!(sidebar_session_time(&session, now), None);
+        session.updated_at_ms = Some((now - 90_000) as i64);
+        assert_eq!(sidebar_session_time(&session, now).as_deref(), Some("1m ago"));
+        session.last_active_at_ms = Some((now - 2 * 3_600_000) as i64);
+        assert_eq!(sidebar_session_time(&session, now).as_deref(), Some("1m ago"));
+        session.last_active_at_ms = Some((now - 30_000) as i64);
+        assert_eq!(sidebar_session_time(&session, now).as_deref(), Some("30s ago"));
+    }
+
+    #[test]
     fn sidebar_time_ago_matches_the_tui_picker_buckets() {
         let now = 1_800_000_000_000_u64;
         let minute = 60 * 1_000;
+        assert_eq!(format_time_ago(now - 2 * 1_000, now), "just now");
+        assert_eq!(format_time_ago(now - 5 * 1_000, now), "5s ago");
         assert_eq!(format_time_ago(now - 30 * 1_000, now), "30s ago");
         assert_eq!(format_time_ago(now - 12 * minute, now), "12m ago");
         assert_eq!(format_time_ago(now - 3 * 60 * minute, now), "3h ago");
         assert_eq!(format_time_ago(now - 2 * 24 * 60 * minute, now), "2d ago");
         assert_eq!(format_time_ago(now - 10 * 24 * 60 * minute, now), "1w ago");
         assert_eq!(format_time_ago(now - 65 * 24 * 60 * minute, now), "2mo ago");
+    }
+
+    #[test]
+    fn sidebar_time_signature_changes_only_when_a_label_changes() {
+        let mut session = session_info("opaque-pi-session", None);
+        let now = 1_800_000_000_000_u64;
+        session.updated_at_ms = Some((now - 30_000) as i64);
+        let at_30 = sidebar_time_signature(std::slice::from_ref(&session), now);
+        let at_31 = sidebar_time_signature(std::slice::from_ref(&session), now + 1_000);
+        let at_31_half = sidebar_time_signature(std::slice::from_ref(&session), now + 1_500);
+        assert_ne!(at_30, at_31);
+        assert_eq!(at_31, at_31_half);
+    }
+
+    #[gpui::test]
+    fn sidebar_time_sits_at_the_right_of_the_token_line(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) =
+            cx.add_window_view(|_, cx| Workspace::for_test(learning::Coach::new(), cx));
+        let now_ms = unix_now_ms();
+        let mut session = session_info("opaque-pi-session", Some("Recent work"));
+        session.transcript_bytes = Some(48_000);
+        session.updated_at_ms = Some(now_ms - 12 * 60 * 1_000);
+        session.last_active_at_ms = Some(now_ms - 12 * 60 * 1_000);
+        workspace.update(vcx, |workspace, cx| {
+            workspace
+                .sidebar_closed_sessions
+                .insert("opaque-pi-session".into());
+            workspace.apply(
+                Update::Sessions {
+                    sessions: vec![session],
+                },
+                cx,
+            );
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let row = workspace.read_with(vcx, |workspace, _| {
+            workspace
+                .sidebar_session_layout
+                .iter()
+                .position(|row| row.session_id == "opaque-pi-session")
+                .expect("sidebar row")
+        });
+        let details = vcx
+            .debug_bounds(format!("sidebar-session-details-{row}").leak())
+            .expect("details bounds");
+        let time = vcx
+            .debug_bounds(format!("sidebar-session-time-{row}").leak())
+            .expect("time bounds");
+        let row_bounds = vcx
+            .debug_bounds(format!("sidebar-session-{row}").leak())
+            .expect("row bounds");
+        assert!(
+            time.left() >= details.right(),
+            "time must sit after the token line"
+        );
+        assert!(time.right() <= row_bounds.right());
+        assert!(row_bounds.right() - time.right() < px(crate::scrollbar::GUTTER + 16.0));
     }
 
     #[test]
