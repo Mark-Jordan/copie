@@ -1,0 +1,81 @@
+# pi Agent 渐进 Rust 化：模块排序与路线
+
+状态：调研 + 排序（未改代码）。目标是在**不重写** pi 的前提下，把收益最高、风险最低的模块逐步移到 Rust。
+
+## 0. 结论
+
+性价比最高的是**工具执行层**（read/write/edit/grep/glob/ls）与**搜索/索引**，
+其次是**打包裁剪**（把桌面用不到的 TUI/shiki 从 bundle 里去掉，属于删除而非重写）。
+Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性价比最低，最后做或不做。
+
+## 1. 现状事实（可复核）
+
+| 事实 | 证据 |
+|---|---|
+| pi bundle 共 89 个 chunk、约 11MB | `du -sh .../pi/bundle`，`ls chunks | wc -l` |
+| 其中第三方 SDK 约 7.2MB，自有代码约 3.1MB（压缩后） | 按 chunk 内是否出现 `node_modules/` 统计 |
+| 主要第三方：bedrock 899KB、shiki 语法库 967KB、openai 670KB、zod 1.49MB | `ls -S chunks | head` |
+| 自有代码里 278 处 >2KB 的模板字符串（提示词/工具描述） | `grep -o '`[^`]\{2000,\}`' chunk-I52WLI6L.js | wc -l` |
+| 内置工具只有 7 个：bash/read/write/edit/grep/find/ls | `grep -oE 'name:"(bash|read|write|edit|grep|find|ls)"'` |
+| grep 走外部 `rg`，find 走外部 `fd`，缺失时从 GitHub releases 下载 | `spawn(rg,[...])`；`TOOLS={fd:…,rg:…}`；`ensureTool()` |
+| pi 支持按名字排除/限定工具 | `--no-builtin-tools/-nbt`、`--tools/-t`、`--exclude-tools/-xt`、`--no-tools/-nt` |
+| copie 已注入 JS 扩展并配了 Rust 控制面 | `assets/copie-subagents.js`、`subagents.rs` `bind_control`/`serve_control`、`COPIE_CONTROL_PORT` |
+| copie 启动参数只有 `--mode rpc` + session/extension/model/thinking/append-prompt | `pi_backend/rpc.rs:44` |
+| 会话读侧已经在 Rust | `pi_backend/sessions.rs`（解析 jsonl、用量聚合） |
+| token 估算已在 Rust 有一份 | `pi_backend/prompts.rs:421` |
+| Rust 依赖里没有 `ignore`/`globset`/`nucleo`；有 `walkdir`/`memchr`/`aho-corasick`/`rayon`/`regex` | `Cargo.lock` |
+| 桌面 UI 没有 @ 文件提及/快速打开的文件搜索面 | `grep -rn 'mention|quick_open|file_palette'` 无结果 |
+| 打包脚本只拷 `node.exe` 和 `bundle`，不带 `rg`/`fd` | `scripts/package-copie-windows.ps1:49-50` |
+
+## 2. 排序表
+
+评分口径：收益 = 去掉多少真实开销/依赖；风险 = 改坏 agent 表现或兼容性的可能；
+成本 = 人周量级；性价比 = 收益 ÷（风险 × 成本）。
+
+| # | 模块 | pi 侧现状 | 收益 | 风险 | 成本 | 性价比 |
+|---|---|---|---|---|---|---|
+| 1 | 工具执行层 grep/glob/ls/read | 调外部 `rg`/`fd`，缺则联网下载 | 去掉运行时下载与 PATH 依赖；进程内完成；ignore 规则统一 | 中低（可开关、可对拍） | 2–4 周 | ★★★★★ |
+| 2 | 打包裁剪（TUI/shiki/未用 provider） | 89 chunk 全量加载 | 直接减少加载与体积，非重写 | 低 | 3–5 天 | ★★★★☆ |
+| 3 | 写类工具 write/edit + 文件变更串行队列 | JS `withFileMutationQueue` | 与桌面端写入共用一把锁，原子写 | 中（语义需逐字对齐） | 1–2 周 | ★★★☆☆ |
+| 4 | 搜索索引（工作区文件索引，供未来 @/快速打开） | 目前无 | 为大仓库交互铺路 | 低 | 1 周 | ★★★☆☆（缺消费方） |
+| 5 | token 估算 / 截断规则 | JS 与 Rust 各一份 | 去掉重复实现 | 中（口径不一致会静默劣化） | 3–5 天 | ★★☆☆☆ |
+| 6 | 会话写侧 / compaction | 全在 JS | 目前读侧已在 Rust，收益有限 | 高（质量敏感） | 2–3 月 | ★☆☆☆☆ |
+| 7 | bash / PTY | Node child_process | 取消/超时/进程树更稳 | 高（Windows 细节多） | 2–3 周 | ★★☆☆☆ |
+| 8 | MCP 客户端 | Node 侧 | 生命周期统一 | 中高 | 3–4 周 | ★☆☆☆☆ |
+| 9 | Provider 流式（SSE/tool-call 增量） | openai/aws-sdk/zod | 只有性能与类型收益 | 高（永久维护税） | 2–3 月 | ★☆☆☆☆ |
+| 10 | Agent loop / 压缩策略 | 全在 JS | 无 | 极高（不可测的质量回归） | 3–4 月 | ☆☆☆☆☆ |
+
+## 3. 前三项深挖
+
+### 3.1 工具执行层（#1）
+
+- 现在的代价是双份的：每次 grep/find 都要 spawn 一次外部二进制；机器上没装就联网下载
+  （`ensureTool` 走 GitHub releases），离线/代理环境直接失效。copie 打包也不带 `rg`/`fd`。
+- 接入点现成：pi 支持 `--exclude-tools grep,find`（或 `--no-builtin-tools` 全量替换），
+  扩展用 `pi.registerTool` 注册同名工具；copie 已有 `COPIE_CONTROL_PORT` 控制面与 token 鉴权，
+  扩展里 `fetch("http://127.0.0.1:PORT/rpc")` 的写法已经在 `copie-subagents.js:311` 用了。
+- 关键约束：`registerTool` 对同名工具有冲突检查，必须先确认 `--exclude-tools` 能把内置定义摘掉，
+  否则只能走 `--no-builtin-tools` 并补齐全部 7 个工具（含 bash/tool_search），成本翻倍。
+- 风险控制：工具描述与输出格式逐字对齐（主 chunk 里有 278 处大模板字符串，措辞即行为），
+  用对拍脚本比对新旧输出；默认关闭，开关走设置项。
+- 落地顺序：`ls` → `glob` → `grep`（只读、无副作用）→ 再考虑 `read`/`write`/`edit`。
+
+### 3.2 打包裁剪（#2）
+
+- 桌面只跑 `--mode rpc`，TUI（50+ 组件）、shiki 高亮、主题、剪贴板、图片缩放这些从不执行。
+- 这是"删"不是"重写"：在打包阶段对 bundle 做一次 tree-shake 或按入口分包，
+  比任何 Rust 改写都便宜，且零行为风险（RPC 路径不变）。
+- 前置：确认 `cli.js`/`rpc-entry.js` 两个入口的依赖闭包，只保留 rpc 闭包。
+
+### 3.3 写类工具 + 变更串行队列（#3）
+
+- 现在 `withFileMutationQueue` 在 JS 里按路径串行；桌面端自己有写入路径时两边不互斥。
+- 把队列与原子写（临时文件 + rename）移到 Rust，可以和桌面共享同一把锁。
+- 风险在 `edit` 的精确文本替换语义（唯一匹配、重叠检测），必须逐条用例对齐。
+
+## 4. 建议节奏
+
+1. 先做 #2（几天，零风险，立刻见效）。
+2. 再做 #1 的第一刀：`ls` + `glob`（只读），验证 `--exclude-tools` + 扩展注册这条通路。
+3. 通路验证通过后再做 `grep`，然后 `read`，最后才是 `write`/`edit`。
+4. #5 之后的项目在 #1 跑稳之前不要动。
