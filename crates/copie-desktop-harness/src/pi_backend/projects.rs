@@ -89,7 +89,7 @@ pub fn canonical_root(path: &Path) -> String {
     } else {
         absolute.clone()
     };
-    if let Ok(output) = std::process::Command::new("git")
+    if let Ok(output) = crate::platform::no_console_window(&mut std::process::Command::new("git"))
         .arg("-C")
         .arg(&directory)
         .args(["rev-parse", "--show-toplevel"])
