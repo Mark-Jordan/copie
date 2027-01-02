@@ -1060,6 +1060,78 @@ fn scenario_main_chain() -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// Scenario 1b: the Rust `ls` backend answers a real model tool call
+// ---------------------------------------------------------------------------
+
+fn scenario_rust_ls_tool() -> Result<(), String> {
+    let behavior = |request: &MockRequest| -> MockReply {
+        let role = request.last_role();
+        let text = request.last_text();
+        if role == "user" && text.contains("E2E_LS_CHAIN") {
+            return MockReply::ToolCalls {
+                calls: vec![MockToolCall {
+                    name: "ls".into(),
+                    arguments: json!({ "path": "." }),
+                }],
+                text: None,
+            };
+        }
+        if role == "tool" {
+            return MockReply::Text("LS_CHAIN_DONE".into());
+        }
+        MockReply::Text("LS_CHAIN_FALLBACK".into())
+    };
+    let server = MockServer::start(behavior);
+    let env = scenario_env(server.port(), false, false);
+    let config = std::env::var("COPIE_CONFIG").map_err(|error| error.to_string())?;
+    let mut config_text = std::fs::read_to_string(&config).map_err(|error| error.to_string())?;
+    config_text.push_str("rust_tools = true\n");
+    std::fs::write(&config, config_text).map_err(|error| error.to_string())?;
+    std::fs::write(env.workdir.join("alpha.txt"), "a").map_err(|error| error.to_string())?;
+    std::fs::create_dir(env.workdir.join("Beta")).map_err(|error| error.to_string())?;
+    std::fs::create_dir(env.workdir.join("gamma")).map_err(|error| error.to_string())?;
+
+    let bridge = spawn_bridge();
+    let mut updates = Vec::new();
+    let session = create_parent_session(&bridge, &env.workdir, &mut updates);
+    send_prompt(&bridge, &session, "E2E_LS_CHAIN");
+
+    let tool_request = wait_mock_request(&server, E2E_TIMEOUT, |request| {
+        request.last_role() == "tool" && request.last_text().contains("alpha.txt")
+    })
+    .ok_or_else(|| {
+        format!(
+            "ls tool call never returned: {:?}",
+            tool_result_texts(&server)
+        )
+    })?;
+    let output = tool_request.last_text();
+    if !output.contains("alpha.txt\nBeta/\ngamma/") {
+        return Err(format!("unexpected ls output: {output:?}"));
+    }
+    let ls_tools = tool_request
+        .body
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|tools| {
+            tools
+                .iter()
+                .filter(|tool| {
+                    tool.pointer("/function/name").and_then(Value::as_str) == Some("ls")
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    if ls_tools != 1 {
+        return Err(format!("expected exactly one ls tool, found {ls_tools}"));
+    }
+    if !wait_update_text(&bridge, &mut updates, "LS_CHAIN_DONE", E2E_TIMEOUT) {
+        return Err(format!("final answer missing: {updates:?}"));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Scenario 2: parent -> child steer/followUp and echo suppression
 // ---------------------------------------------------------------------------
 
@@ -3462,6 +3534,14 @@ fn scenario_model_usage() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires a local pi install; spawns real pi against a local mock provider"]
+fn live_rust_ls_tool_e2e() {
+    if let Err(error) = scenario_rust_ls_tool() {
+        panic!("rust ls tool e2e failed: {error}");
+    }
+}
+
+#[test]
+#[ignore = "requires a local pi install; spawns real pi against a local mock provider"]
 fn live_model_usage_e2e() {
     if let Err(error) = scenario_model_usage() {
         panic!("model usage e2e failed: {error}");
@@ -3497,6 +3577,7 @@ fn live_subagent_safety_e2e() {
         ("skills_toggle_reload", scenario_skills_reload),
         ("memory_save_and_recall", scenario_memory_save_and_recall),
         ("agent_shell_selection", scenario_agent_shell_selection),
+        ("rust_ls_tool", scenario_rust_ls_tool),
         ("bash_background_handoff", scenario_bash_background_handoff),
         ("bash_session_ownership", scenario_bash_session_ownership),
         ("idle_worker_resumes_on_send", scenario_idle_worker_resumes_on_send),
