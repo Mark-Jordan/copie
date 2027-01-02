@@ -122,38 +122,51 @@ impl VoiceModel {
     /// `--flag=path` pairs for the files this model loads. The warm streaming
     /// server and the one-shot CLI accept the same names, so keeping them in
     /// one place stops the two paths from drifting apart.
+    /// The `(flag, filename)` pairs this kind loads. Kept separate from
+    /// `file_args` so a test can check every referenced file is one the
+    /// download actually ships.
+    fn file_specs(&self) -> Vec<(&'static str, &'static str)> {
+        match self.kind {
+            Kind::StreamingCtc => vec![
+                ("--tokens", "tokens.txt"),
+                ("--zipformer2-ctc-model", "model.int8.onnx"),
+            ],
+            Kind::StreamingTransducer => vec![
+                ("--tokens", "tokens.txt"),
+                ("--encoder", "encoder.int8.onnx"),
+                ("--decoder", "decoder.onnx"),
+                ("--joiner", "joiner.int8.onnx"),
+            ],
+            Kind::Paraformer => vec![
+                ("--tokens", "tokens.txt"),
+                ("--paraformer", "model.int8.onnx"),
+            ],
+            Kind::SenseVoice => vec![
+                ("--tokens", "tokens.txt"),
+                ("--sense-voice-model", "model.int8.onnx"),
+            ],
+            Kind::Whisper => vec![
+                ("--tokens", "tiny-tokens.txt"),
+                ("--whisper-encoder", "tiny-encoder.onnx"),
+                ("--whisper-decoder", "tiny-decoder.onnx"),
+            ],
+        }
+    }
+
     fn file_args(&self) -> Result<Vec<String>, String> {
         let file = |name: &str| -> Result<String, String> {
             find_file(&model_dir(self), name)
                 .map(|path| path.to_string_lossy().into_owned())
                 .ok_or_else(|| crate::i18n::tr_fmt("Model file missing: {}", &[name]))
         };
-        Ok(match self.kind {
-            Kind::StreamingCtc => vec![
-                format!("--tokens={}", file("tokens.txt")?),
-                format!("--zipformer2-ctc-model={}", file("model.int8.onnx")?),
-            ],
-            Kind::StreamingTransducer => vec![
-                format!("--tokens={}", file("tokens.txt")?),
-                format!("--encoder={}", file("encoder.int8.onnx")?),
-                format!("--decoder={}", file("decoder.int8.onnx")?),
-                format!("--joiner={}", file("joiner.int8.onnx")?),
-            ],
-            Kind::Paraformer => vec![
-                format!("--tokens={}", file("tokens.txt")?),
-                format!("--paraformer={}", file("model.int8.onnx")?),
-            ],
-            Kind::SenseVoice => vec![
-                format!("--tokens={}", file("tokens.txt")?),
-                format!("--sense-voice-model={}", file("model.int8.onnx")?),
-                "--sense-voice-use-itn=1".to_string(),
-            ],
-            Kind::Whisper => vec![
-                format!("--tokens={}", file("tiny-tokens.txt")?),
-                format!("--whisper-encoder={}", file("tiny-encoder.onnx")?),
-                format!("--whisper-decoder={}", file("tiny-decoder.onnx")?),
-            ],
-        })
+        let mut args = Vec::new();
+        for (flag, name) in self.file_specs() {
+            args.push(format!("{flag}={}", file(name)?));
+        }
+        if self.kind == Kind::SenseVoice {
+            args.push("--sense-voice-use-itn=1".to_string());
+        }
+        Ok(args)
     }
 
     /// The streaming server needs the architecture named, or it loads the
@@ -558,7 +571,9 @@ pub(crate) fn warm_engine() {
         return;
     }
     std::thread::spawn(|| {
-        let _ = ensure_server(selected_model());
+        if let Err(error) = ensure_server(selected_model()) {
+            eprintln!("voice: engine warm-up failed: {error}");
+        }
     });
 }
 
@@ -1002,9 +1017,19 @@ fn run_worker(
     // The streaming model talks to the warm engine server; the other models
     // still transcribe the finished recording in one shot.
     let mut socket = if model.kind.streams() && model_ready(model) {
-        ensure_server(model)
-            .ok()
-            .and_then(|port| LocalSocket::connect(port).ok())
+        match ensure_server(model) {
+            Ok(port) => match LocalSocket::connect(port) {
+                Ok(socket) => Some(socket),
+                Err(error) => {
+                    eprintln!("voice: streaming engine connect failed: {error}");
+                    None
+                }
+            },
+            Err(error) => {
+                eprintln!("voice: streaming engine unavailable: {error}");
+                None
+            }
+        }
     } else {
         None
     };
@@ -1099,8 +1124,9 @@ fn run_worker(
     }
     let wav = wav_from_samples(&samples);
     let result = ensure_installed(model).and_then(|_| transcribe_wav(&wav, model));
-    if let Ok(text) = &result {
-        publish(&events, NariEvent::Transcript(text.clone()));
+    match &result {
+        Ok(text) => publish(&events, NariEvent::Transcript(text.clone())),
+        Err(error) => eprintln!("voice: transcription failed: {error}"),
     }
     publish(
         &events,
@@ -1235,5 +1261,40 @@ mod tests {
         let wav = super::wav_from_samples(&samples);
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(super::wav_samples(&wav), samples);
+    }
+
+    /// The low-latency transducer's decoder is not int8-named; its flags must
+    /// load the shipped files through the streaming server as well.
+    #[test]
+    #[ignore = "requires the downloaded low-latency model"]
+    fn transducer_model_starts_streaming_engine() {
+        let model = super::MODELS
+            .iter()
+            .find(|model| model.id == "zipformer-160ms-zh-en")
+            .expect("transducer model");
+        super::ensure_installed(model).expect("engine and model install");
+        let port = super::ensure_server(model).expect("engine server");
+        let _socket = super::LocalSocket::connect(port).expect("socket");
+        let wav = super::find_file(&super::model_dir(model), "0.wav").expect("test wav");
+        let text = super::transcribe_wav(&std::fs::read(&wav).expect("read wav"), model)
+            .expect("transcribe");
+        eprintln!("transcript: {text}");
+        assert!(!text.trim().is_empty());
+        super::shutdown_engine();
+    }
+
+    /// Every engine flag must load a file the model's download declares; a
+    /// renamed decoder made the 160 ms transducer fail before it started.
+    #[test]
+    fn file_args_only_reference_declared_model_files() {
+        for model in super::MODELS {
+            for (flag, name) in model.file_specs() {
+                assert!(
+                    model.files.contains(&name),
+                    "{} passes {flag}={name}, which is not in its files list",
+                    model.id
+                );
+            }
+        }
     }
 }
