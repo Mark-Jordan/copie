@@ -16,6 +16,7 @@ mod questions;
 mod rpc;
 mod sessions;
 pub(crate) mod subagents;
+mod tools;
 mod usage;
 #[cfg(test)]
 mod e2e_tests;

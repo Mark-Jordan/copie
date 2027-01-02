@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 pub(super) const EXTENSION_SOURCE: &str = include_str!("../../assets/copie-subagents.js");
 const BASH_EXTENSION_SOURCE: &str = include_str!("../../assets/copie-bash.js");
+const TOOLS_EXTENSION_SOURCE: &str = include_str!("../../assets/copie-tools.js");
 static EXTENSION_LOCK: Mutex<()> = Mutex::new(());
 
 const CHILD_SYSTEM_PROMPT: &str = "You are a subagent launched by another pi session in copie. \
@@ -84,6 +85,9 @@ pub struct AgentsConfig {
     pub compact_strategy: String,
     /// Advisory file-touch notices across sessions sharing a project root.
     pub coordination: bool,
+    /// Serve the read-only search tools (ls/find/grep) from Rust instead of
+    /// pi's built-ins. Off by default while the output parity is verified.
+    pub rust_tools: bool,
     /// Inject a small per-turn automatic recall section for the current prompt.
     pub memory_auto_recall: bool,
     /// Optional model route (`provider/id`) bound to the Personal Assistant.
@@ -111,6 +115,7 @@ impl Default for AgentsConfig {
             task_token_budget: 0,
             compact_strategy: "summary".into(),
             coordination: true,
+            rust_tools: false,
             memory_auto_recall: true,
             personal_model: String::new(),
             project_model: String::new(),
@@ -229,6 +234,11 @@ fn config_at(path: &Path) -> AgentsConfig {
         } else {
             default.coordination
         },
+        rust_tools: if has("rust_tools") {
+            flag("rust_tools")
+        } else {
+            default.rust_tools
+        },
         memory_auto_recall: if has("memory_auto_recall") {
             flag("memory_auto_recall")
         } else {
@@ -306,6 +316,7 @@ pub(super) fn ensure_extensions() -> Result<Vec<PathBuf>, String> {
     for (name, source) in [
         ("copie-subagents.js", EXTENSION_SOURCE),
         ("copie-bash.js", BASH_EXTENSION_SOURCE),
+        ("copie-tools.js", TOOLS_EXTENSION_SOURCE),
     ] {
         let path = directory.join(name);
         let current = fs::read_to_string(&path).ok();
@@ -1577,6 +1588,11 @@ pub(super) fn base_options(
             session_token.to_string(),
         ));
     }
+    if config().rust_tools {
+        options
+            .env
+            .push(("COPIE_RUST_TOOLS".into(), "1".to_string()));
+    }
     if !env.role.is_empty() {
         options
             .env
@@ -1819,12 +1835,14 @@ pub(super) fn handle_rpc(
                 "task_token_budget": config.task_token_budget,
                 "compact_strategy": config.compact_strategy,
                 "coordination": config.coordination,
+                "rust_tools": config.rust_tools,
                 "memory_auto_recall": config.memory_auto_recall,
                 "personal_model": config.personal_model,
                 "project_model": config.project_model,
                 "worker_model": config.worker_model,
             }))
         }
+        "tool_ls" => super::tools::ls_rpc(params),
         "spawn" => spawn_child(ctx, caller_session_id, params),
         "task_dispatch" => task_dispatch_rpc(ctx, caller_session_id, params),
         "swarm" => swarm_spawn(ctx, caller_session_id, params),
