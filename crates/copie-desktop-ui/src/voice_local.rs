@@ -16,8 +16,33 @@ use std::time::{Duration, Instant};
 use jcode_voice::{NariEvent, VoiceError};
 
 pub(crate) const ENGINE_VERSION: &str = "1.12.14";
-const ENGINE_ASSET: &str = "sherpa-onnx-v1.12.14-win-x64-shared.tar.bz2";
 const MODEL_BASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
+
+/// The upstream engine archive for this build's platform, named from
+/// `ENGINE_VERSION` so a version bump cannot leave a stale asset behind.
+fn engine_asset() -> Result<String, String> {
+    let platform = if cfg!(target_os = "windows") {
+        "win-x64-shared"
+    } else if cfg!(target_os = "macos") {
+        "osx-universal2-shared"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux-aarch64-shared-cpu"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "linux-x64-shared"
+    } else {
+        return Err(crate::i18n::tr("Local voice input is not available on this platform").to_string());
+    };
+    Ok(format!("sherpa-onnx-v{ENGINE_VERSION}-{platform}.tar.bz2"))
+}
+
+/// Engine tools are `.exe` only on Windows.
+fn engine_binary(name: &str) -> String {
+    if cfg!(target_os = "windows") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -119,9 +144,6 @@ pub(crate) fn default_model() -> &'static VoiceModel {
 }
 
 impl VoiceModel {
-    /// `--flag=path` pairs for the files this model loads. The warm streaming
-    /// server and the one-shot CLI accept the same names, so keeping them in
-    /// one place stops the two paths from drifting apart.
     /// The `(flag, filename)` pairs this kind loads. Kept separate from
     /// `file_args` so a test can check every referenced file is one the
     /// download actually ships.
@@ -153,6 +175,22 @@ impl VoiceModel {
         }
     }
 
+    /// Every file the engine may load: the declared download files plus any
+    /// name a flag references, so `model_installed` and `file_args` cannot
+    /// disagree about whether a model is usable.
+    fn required_files(&self) -> Vec<&'static str> {
+        let mut files = self.files.to_vec();
+        for (_, name) in self.file_specs() {
+            if !files.contains(&name) {
+                files.push(name);
+            }
+        }
+        files
+    }
+
+    /// `--flag=path` pairs for the files this model loads. The warm streaming
+    /// server and the one-shot CLI accept the same names, so keeping them in
+    /// one place stops the two paths from drifting apart.
     fn file_args(&self) -> Result<Vec<String>, String> {
         let file = |name: &str| -> Result<String, String> {
             find_file(&model_dir(self), name)
@@ -170,14 +208,15 @@ impl VoiceModel {
     }
 
     /// The streaming server needs the architecture named, or it loads the
-    /// model twice before it starts listening.
+    /// model twice before it starts listening. Every kind is listed so adding
+    /// one cannot silently pass an empty model type.
     fn server_model_type(&self) -> &'static str {
         match self.kind {
             // Both streaming kinds use the zipformer2 loader. A 2026 transducer
             // stores its attention layout in metadata that only that loader
             // reads; the older loader rejects it outright.
             Kind::StreamingCtc | Kind::StreamingTransducer => "zipformer2",
-            _ => "",
+            Kind::Paraformer | Kind::SenseVoice | Kind::Whisper => "",
         }
     }
 }
@@ -223,14 +262,14 @@ fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
-/// `sherpa-onnx.exe` (streaming) or `sherpa-onnx-offline.exe`, once installed.
+/// `sherpa-onnx` (streaming) or `sherpa-onnx-offline`, once installed.
 fn engine_exe(streaming: bool) -> Option<PathBuf> {
     let name = if streaming {
-        "sherpa-onnx.exe"
+        engine_binary("sherpa-onnx")
     } else {
-        "sherpa-onnx-offline.exe"
+        engine_binary("sherpa-onnx-offline")
     };
-    find_file(&engine_dir(), name)
+    find_file(&engine_dir(), &name)
 }
 
 pub(crate) fn engine_installed() -> bool {
@@ -239,7 +278,10 @@ pub(crate) fn engine_installed() -> bool {
 
 pub(crate) fn model_installed(model: &VoiceModel) -> bool {
     let dir = model_dir(model);
-    model.files.iter().all(|file| find_file(&dir, file).is_some())
+    model
+        .required_files()
+        .iter()
+        .all(|file| find_file(&dir, file).is_some())
 }
 
 fn download(url: &str, target: &Path) -> Result<(), String> {
@@ -289,7 +331,8 @@ pub(crate) fn ensure_installed(model: &VoiceModel) -> Result<(), String> {
     if !engine_installed() {
         let archive = root_dir().join("engine.tar.bz2");
         let url = format!(
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v{ENGINE_VERSION}/{ENGINE_ASSET}"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v{ENGINE_VERSION}/{}",
+            engine_asset()?
         );
         download(&url, &archive)?;
         extract(&archive, &engine_dir())?;
@@ -481,7 +524,59 @@ pub(crate) fn shutdown_engine() {
     if let Some(mut server) = slot.take() {
         let _ = server.child.kill();
         let _ = server.child.wait();
+        clear_server_pid(server.child.id());
     }
+}
+
+/// A hot reload drops the old UI generation without running its quit hook, so
+/// the engine server's pid is recorded on disk and the next generation stops
+/// it before starting its own. Without this every reload leaves another
+/// ~400 MB model process running.
+fn server_pid_path() -> PathBuf {
+    engine_dir().join("server.pid")
+}
+
+fn record_server_pid(pid: u32, port: u16) {
+    let path = server_pid_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, format!("{pid} {port}"));
+}
+
+fn clear_server_pid(pid: u32) {
+    let path = server_pid_path();
+    let recorded = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse::<u32>().ok());
+    if recorded == Some(pid) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn stop_previous_server() {
+    let Ok(text) = std::fs::read_to_string(server_pid_path()) else {
+        return;
+    };
+    let mut parts = text.split_whitespace();
+    let pid = parts.next().and_then(|value| value.parse::<u32>().ok());
+    let port = parts.next().and_then(|value| value.parse::<u16>().ok());
+    let (Some(pid), Some(port)) = (pid, port) else {
+        return;
+    };
+    if pid == std::process::id() {
+        return;
+    }
+    // Only stop a process that still answers on the engine port recorded with
+    // it; a recycled pid must never be touched.
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
+        return;
+    }
+    #[cfg(windows)]
+    let _ = copie_desktop_sys::windows::terminate_process(pid, 0);
+    #[cfg(unix)]
+    let _ = copie_desktop_sys::kill(pid as i32, libc::SIGTERM);
 }
 
 fn free_port() -> u16 {
@@ -504,9 +599,14 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
     if let Some(mut old) = slot.take() {
         let _ = old.child.kill();
         let _ = old.child.wait();
+        clear_server_pid(old.child.id());
     }
+    stop_previous_server();
     ensure_installed(model)?;
-    let exe = find_file(&engine_dir(), "sherpa-onnx-online-websocket-server.exe")
+    let exe = find_file(
+        &engine_dir(),
+        &engine_binary("sherpa-onnx-online-websocket-server"),
+    )
         .ok_or_else(|| crate::i18n::tr("Speech engine is not installed").to_string())?;
     let port = free_port();
     // Measured on this 6-core class of CPU: one thread already runs the model
@@ -552,6 +652,7 @@ fn ensure_server(model: &'static VoiceModel) -> Result<u16, String> {
         let _ = child.wait();
         return Err(crate::i18n::tr("The speech engine did not start").into());
     }
+    record_server_pid(child.id(), port);
     *slot = Some(EngineServer {
         child,
         port,
@@ -1295,6 +1396,42 @@ mod tests {
                     model.id
                 );
             }
+        }
+    }
+
+    /// The engine archive is built from `ENGINE_VERSION`, never a copied
+    /// literal, and names the platform this build actually runs on.
+    #[test]
+    fn engine_asset_matches_version_and_platform() {
+        let asset = super::engine_asset().expect("supported platform");
+        assert!(asset.starts_with(&format!("sherpa-onnx-v{}-", super::ENGINE_VERSION)));
+        assert!(asset.ends_with(".tar.bz2"));
+        assert_eq!(asset.matches(super::ENGINE_VERSION).count(), 1);
+    }
+
+    /// `model_installed` must cover every file a flag can ask for, so a
+    /// mismatch fails at install time with a clear message rather than
+    /// mid-recording as a generic capture error.
+    #[test]
+    fn required_files_cover_every_flag() {
+        for model in super::MODELS {
+            for (flag, name) in model.file_specs() {
+                assert!(
+                    model.required_files().contains(&name),
+                    "{} needs {name} for {flag} but does not require it",
+                    model.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn engine_binaries_use_the_platform_extension() {
+        let name = super::engine_binary("sherpa-onnx");
+        if cfg!(target_os = "windows") {
+            assert_eq!(name, "sherpa-onnx.exe");
+        } else {
+            assert_eq!(name, "sherpa-onnx");
         }
     }
 }
