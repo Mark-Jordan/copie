@@ -57,9 +57,24 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 - 实测：带/不带 `--exclude-tools grep` 都能用扩展注册名为 `grep` 的工具，不报冲突。
 - copie 已有 `COPIE_CONTROL_PORT` 控制面与 token 鉴权，扩展里 `fetch("http://127.0.0.1:PORT/rpc")`
   的写法已经在 `copie-subagents.js:311` 用了。
-- 待办（实施前必须处理）：`COPIE_CONTROL_PORT` 目前只在子代理 spawn 路径注入（`subagents.rs:1572`），
-  主会话（`rpc.rs`）没有注入 → 需要给主会话也注入控制端口，或另开一条专用通道。
-- 工具描述与输出格式必须与 pi 逐字对齐（主 chunk 里有 278 处大模板字符串，措辞即行为）。
+- 待办（已核实）：`COPIE_CONTROL_PORT` / `COPIE_SESSION_TOKEN` 对主会话**已经可用**：
+  主会话在 `mod.rs:537` `issue_token()`、`mod.rs:542` 走 `base_options`、`mod.rs:559` `bind_token`，
+  而 `base_options` 在 `ctx.control.port != 0` 时注入这两个环境变量（`subagents.rs:1572`）。
+- 覆盖机制在本仓已有**生产先例**：`assets/copie-bash.js` 用
+  `import { createBashToolDefinition } from "@earendil-works/pi-coding-agent"` + `pi.registerTool({...normal, name, …})`
+  覆盖内置 `bash`/`powershell`，并用 `pi.getAllTools()/getActiveTools()/setActiveTools()` 保持激活列表不变。
+- pi 导出 `createGrepToolDefinition` / `createFindToolDefinition` / `createLsToolDefinition`（`bundle/index.js`）。
+  因此**不需要抄写提示词**：`{...def, execute: rustExecute}` 只替换执行体，
+  description / promptSnippet / parameters / promptGuidelines / exposure 原样保留 → 提示词漂移风险基本清零。
+- 名字不变 → 下游不用动：UI 按名字取图标（`tool_icon.rs:189-192`），
+  角色工具矩阵按名字 allow/deny（`copie-subagents.js:197,868-871`）。
+- 剩余风险只在输出/错误/取消三处对齐：`ls` 的格式已提取（目录 `/` 后缀、`(empty directory)`、
+  `[N entries limit reached. Use limit=2N for more]`、51200 字节截断、`toLowerCase().localeCompare` 排序）；
+  `grep`/`find` 的 `rg`/`fd` 文本输出与截断规则、错误文案（`Path not found: …`、`Not a directory: …`、
+  `Cannot read directory: …`）、`Operation aborted`、`details` 字段。排序语义（JS localeCompare vs Rust）
+  是最容易出细微偏差的地方。
+- 实施隔离手段：新扩展单独成文件（不动 `copie-bash.js`/`copie-subagents.js`）、默认关闭开关、
+  同参数新旧输出逐字对拍（空目录/超限/长行截断/dotfile/gitignore/Windows 路径/非 UTF-8 文件名）。
 - 风险控制：工具描述与输出格式逐字对齐（主 chunk 里有 278 处大模板字符串，措辞即行为），
   用对拍脚本比对新旧输出；默认关闭，开关走设置项。
 - 落地顺序：`ls` → `glob` → `grep`（只读、无副作用）→ 再考虑 `read`/`write`/`edit`。
@@ -83,6 +98,8 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 ## 4. 建议节奏
 
 1. #2 已否决，不做。
-2. 第一刀：给主会话注入控制端口 + 扩展注册同名只读工具 `ls`/`glob`/`grep`，默认开关关闭。
-3. 对拍：同参数下新工具与 pi 内置输出逐字比对；通过后再 `read`，最后才是 `write`/`edit`。
+2. 第一刀：新扩展 `copie-tools.js`（默认关闭开关）复用 `create*ToolDefinition` 只替换 `execute`，
+   经现有控制面 `/rpc` 调到 Rust 实现的只读 `ls`/`find`/`grep`；同名覆盖内置，激活列表保持原样。
+3. 对拍：同参数下新工具与 pi 内置输出逐字比对（含边界用例）；通过后再考虑 `read`，
+   最后才是 `write`/`edit`。`bash` 已有 `copie-bash.js` 在管，不动。
 4. #5 之后的项目在 #1 跑稳之前不要动。
