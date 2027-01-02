@@ -731,3 +731,104 @@ mod tests {
         assert_eq!(vcx.debug_bounds("workspace-canvas").unwrap(), canvas_before);
     }
 }
+
+#[cfg(test)]
+mod resize_reflow_tests {
+    use super::*;
+
+    fn four_half_panels(cx: &mut gpui::TestAppContext) -> (Entity<Workspace>, &mut gpui::VisualTestContext) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            for i in 0..4 {
+                w.push_test_panel(&format!("p{i}"), cx);
+                w.slots[i].width_fraction = 0.5;
+                w.slots[i].animated_width = AnimatedValue::new(0.5, Duration::ZERO);
+            }
+            w.active = 2;
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1400.), px(900.)));
+        vcx.run_until_parked();
+        (workspace, vcx)
+    }
+
+    fn panel_bounds(vcx: &mut gpui::VisualTestContext, index: usize) -> Option<gpui::Bounds<gpui::Pixels>> {
+        vcx.debug_bounds(Box::leak(format!("panel-{index}").into_boxed_str()))
+    }
+
+    #[gpui::test]
+    fn dragging_the_sidebar_never_clips_a_neighbour_beside_it(cx: &mut gpui::TestAppContext) {
+        let (workspace, vcx) = four_half_panels(cx);
+        // Drag the sidebar border in both directions, including across the
+        // single-panel breakpoint, and check the strip reflows instead of
+        // keeping a scroll offset from the previous canvas width.
+        for width in [224.0f32, 180.0, 260.0, 300.0, 420.0, 480.0, 224.0, 300.0, 180.0] {
+            // Drag the real resize border, like the user does.
+            let edge = vcx.debug_bounds("sidebar-resize-handle").unwrap();
+            let start = gpui::point(edge.left() + px(1.), edge.center().y);
+            let end = gpui::point(px(width), start.y);
+            vcx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+            vcx.run_until_parked();
+            vcx.simulate_mouse_move(end, gpui::MouseButton::Left, Default::default());
+            vcx.run_until_parked();
+            vcx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+            vcx.run_until_parked();
+            assert_eq!(vcx.debug_bounds("sidebar").unwrap().size.width, px(width));
+            let canvas = vcx.debug_bounds("workspace-canvas").unwrap();
+            let active = panel_bounds(vcx, 2).unwrap();
+            assert!(
+                active.left() >= canvas.left() - px(0.5)
+                    && active.right() <= canvas.right() + px(0.5),
+                "sidebar={width} canvas={canvas:?} active={active:?}"
+            );
+            for index in 0..4 {
+                if let Some(bounds) = panel_bounds(vcx, index)
+                    && bounds.left() < canvas.right()
+                    && bounds.right() > canvas.left()
+                {
+                    assert!(
+                        bounds.left() >= canvas.left() - px(0.5),
+                        "panel {index} is clipped beside the sidebar at width {width}: {bounds:?} in {canvas:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn quarter_and_three_quarter_panels_fit_the_canvas_without_overflow(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workspace, vcx) = cx.add_window_view(|_, cx| {
+            let mut w = Workspace::for_test(learning::Coach::new(), cx);
+            w.push_test_panel("quarter", cx);
+            w.push_test_panel("three-quarter", cx);
+            w.slots[0].width_fraction = 0.25;
+            w.slots[0].animated_width = AnimatedValue::new(0.25, Duration::ZERO);
+            w.slots[1].width_fraction = 0.75;
+            w.slots[1].animated_width = AnimatedValue::new(0.75, Duration::ZERO);
+            w.active = 1;
+            w
+        });
+        let handle = vcx.update(|window, _| window.window_handle());
+        vcx.simulate_window_resize(handle, gpui::size(px(1440.), px(900.)));
+        vcx.run_until_parked();
+        // A canvas just above the single-panel breakpoint used to clamp the
+        // 25% panel to 320px, overflow the strip and clip its left edge.
+        workspace.update(vcx, |w, cx| {
+            w.sidebar_custom_width = 340.0;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let canvas = vcx.debug_bounds("workspace-canvas").unwrap();
+        let quarter = panel_bounds(vcx, 0).unwrap();
+        let three_quarter = panel_bounds(vcx, 1).unwrap();
+        assert_eq!(canvas.size.width, px(1100.0));
+        assert!(
+            quarter.left() >= canvas.left() - px(0.01),
+            "quarter panel must not slide under the sidebar: {quarter:?} in {canvas:?}"
+        );
+        assert!(three_quarter.right() <= canvas.right() + px(0.5));
+    }
+}
