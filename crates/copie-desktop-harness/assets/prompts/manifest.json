@@ -151,11 +151,11 @@
     }
   },
   "budgets": {
-    "personal_total_tokens": 5100,
+    "personal_total_tokens": 5200,
     "personal_dynamic_tokens": 3500,
-    "project_total_tokens": 4200,
+    "project_total_tokens": 4300,
     "project_dynamic_tokens": 1800,
-    "worker_dev_total_tokens": 2200,
+    "worker_dev_total_tokens": 2250,
     "worker_verify_total_tokens": 2100,
     "worker_review_total_tokens": 2100,
     "worker_research_total_tokens": 2000,

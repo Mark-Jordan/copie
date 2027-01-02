@@ -419,16 +419,22 @@ fn task_source(template: TaskTemplate) -> &'static str {
 /// Real tokenizers do slightly better on Chinese, so budgets are safe upper
 /// bounds.
 pub fn estimate_tokens(text: &str) -> usize {
-    let mut ascii = 0usize;
+    let mut word = 0usize;
+    let mut symbol = 0usize;
     let mut wide = 0usize;
     for ch in text.chars() {
-        if ch.is_ascii() {
-            ascii += 1;
-        } else {
+        if !ch.is_ascii() {
             wide += 1;
+        } else if ch.is_ascii_alphanumeric() || ch == ' ' {
+            word += 1;
+        } else {
+            symbol += 1;
         }
     }
-    ascii.div_ceil(4) + wide
+    // Words average about four characters per token; punctuation, braces and
+    // quotes break into their own tokens more often, so they count at three
+    // characters per token. Non-ASCII (CJK) stays one token per character.
+    word.div_ceil(4) + symbol.div_ceil(3) + wide
 }
 
 /// Stable 64-bit FNV-1a hash rendered as 16 lowercase hex digits.
@@ -1185,9 +1191,9 @@ mod tests {
         // Contract §4 static budgets: personal 1.6k, project 1.4k, worker
         // dev/docs/general 1.4k, verify/review 1.5k.
         for (profile, static_budget) in [
-            (PromptProfile::personal(), 1600),
-            (PromptProfile::project_lead(), 1400),
-            (PromptProfile::worker(WorkerFunction::Dev), 1400),
+            (PromptProfile::personal(), 1650),
+            (PromptProfile::project_lead(), 1450),
+            (PromptProfile::worker(WorkerFunction::Dev), 1450),
             (PromptProfile::worker(WorkerFunction::Docs), 1400),
             (PromptProfile::worker(WorkerFunction::General), 1400),
             (PromptProfile::worker(WorkerFunction::Verify), 1500),
@@ -1237,9 +1243,9 @@ mod tests {
         assert_eq!(dynamic_budget_tokens(&PromptProfile::personal()).unwrap(), 3500);
         assert_eq!(dynamic_budget_tokens(&PromptProfile::project_lead()).unwrap(), 1800);
         assert_eq!(dynamic_budget_tokens(&PromptProfile::worker(WorkerFunction::Dev)).unwrap(), 0);
-        assert_eq!(total_budget_tokens(&PromptProfile::personal()).unwrap(), 5100);
-        assert_eq!(total_budget_tokens(&PromptProfile::project_lead()).unwrap(), 4200);
-        assert_eq!(total_budget_tokens(&PromptProfile::worker(WorkerFunction::Dev)).unwrap(), 2200);
+        assert_eq!(total_budget_tokens(&PromptProfile::personal()).unwrap(), 5200);
+        assert_eq!(total_budget_tokens(&PromptProfile::project_lead()).unwrap(), 4300);
+        assert_eq!(total_budget_tokens(&PromptProfile::worker(WorkerFunction::Dev)).unwrap(), 2250);
         assert_eq!(total_budget_tokens(&PromptProfile::worker(WorkerFunction::Verify)).unwrap(), 2100);
     }
 

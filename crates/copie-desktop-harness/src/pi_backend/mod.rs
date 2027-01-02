@@ -48,6 +48,9 @@ const EVENT_POLL: Duration = Duration::from_millis(15);
 /// Retry a prompt pi held for compaction after this long even without a
 /// `compaction_end` event, so a missed event can never strand the prompt.
 const DEFERRED_PROMPT_RETRY: Duration = Duration::from_secs(5);
+/// Upper bound on prompts held while pi compacts; beyond this the send is
+/// refused instead of growing the queue without limit.
+const MAX_DEFERRED_PROMPTS: usize = 64;
 const STATE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long to wait for a `copie-rewind` command to shrink the context.
 const REWIND_POLL_ATTEMPTS: usize = 60;
@@ -1057,6 +1060,28 @@ impl WorkerState {
         // The transcript says why the echo is still pending, and further
         // prompts queue behind it instead of racing compaction again.
         self.emit_status("compacting");
+        if self.deferred_prompts.len() >= MAX_DEFERRED_PROMPTS {
+            let reason = tr_fmt(
+                "compaction is still running; the queue already holds {} messages",
+                &[&MAX_DEFERRED_PROMPTS.to_string()],
+            );
+            match command {
+                PiSessionCommand::Send { client_id, .. } => {
+                    let _ = self.updates.send(Update::SendFailed {
+                        session_id: self.session_id.clone(),
+                        client_id,
+                        reason,
+                    });
+                }
+                PiSessionCommand::Inject { reply, .. } => {
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(reason));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         self.deferred_prompts.push(DeferredPrompt {
             command,
             deferred_at: Instant::now(),

@@ -108,7 +108,7 @@ impl Default for AgentsConfig {
             project_workers: DEFAULT_PROJECT_WORKERS as u32,
             task_leads_per_personal: 0,
             direct_workers_per_personal: DEFAULT_DIRECT_WORKERS_PER_PERSONAL,
-            compact_percent: 80,
+            compact_percent: 70,
             clarify_rounds: questions::CLARIFY_ROUND_MAX,
             clarify_timeout_min: 30,
             project_daily_budget: 0,
@@ -5139,7 +5139,7 @@ mod tests {
         assert_eq!(config.project_workers, 3);
         assert_eq!(config.task_leads_per_personal, 0);
         assert_eq!(config.direct_workers_per_personal, 4);
-        assert_eq!(config.compact_percent, 80);
+        assert_eq!(config.compact_percent, 70);
         assert_eq!(config.clarify_rounds, 3);
         assert_eq!(config.clarify_timeout_min, 30);
         assert_eq!(config.project_daily_budget, 0);

@@ -152,7 +152,7 @@ pub const TASK_LEADS_PER_PERSONAL_CHOICES: [u32; 5] = [0, 4, 8, 16, 32];
 pub const DIRECT_WORKERS_PER_PERSONAL_DEFAULT: u32 = 4;
 pub const DIRECT_WORKERS_PER_PERSONAL_MIN: u32 = 1;
 pub const DIRECT_WORKERS_PER_PERSONAL_MAX: u32 = 4;
-pub const COMPACT_PERCENT_DEFAULT: u32 = 80;
+pub const COMPACT_PERCENT_DEFAULT: u32 = 70;
 pub const CLARIFY_ROUNDS_DEFAULT: u32 = 3;
 pub const CLARIFY_TIMEOUT_MIN_DEFAULT: u32 = 30;
 /// Per-project daily token budget; 0 disables the budget guard.
@@ -1667,7 +1667,7 @@ mod tests {
         assert_eq!(defaults.agents.project_workers, 3);
         assert_eq!(defaults.agents.task_leads_per_personal, 0);
         assert_eq!(defaults.agents.direct_workers_per_personal, 4);
-        assert_eq!(defaults.agents.compact_percent, 80);
+        assert_eq!(defaults.agents.compact_percent, 70);
         assert_eq!(defaults.agents.clarify_rounds, 3);
         assert_eq!(defaults.agents.clarify_timeout_min, 30);
         assert_eq!(defaults.agents.project_daily_budget, 0);

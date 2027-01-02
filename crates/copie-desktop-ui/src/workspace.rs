@@ -930,6 +930,10 @@ pub struct Workspace {
     camera_dirty: [bool; STRIP_COUNT],
     /// Newly created local editors must be fully visible on their first frame.
     camera_snap_pending: [bool; STRIP_COUNT],
+    /// Canvas width each strip's camera target was last resolved against, so a
+    /// width change (sidebar or window resize) can re-anchor the focused panel
+    /// instead of reusing an offset computed for the old width.
+    camera_viewport: [Option<f32>; STRIP_COUNT],
     overview: bool,
     overview_progress: AnimatedValue,
     map_gesture: map_gesture::MapGesture,
@@ -1305,6 +1309,7 @@ impl Workspace {
             camera_touch_pan: [false; STRIP_COUNT],
             camera_dirty: [true; STRIP_COUNT],
             camera_snap_pending: [false; STRIP_COUNT],
+            camera_viewport: [None; STRIP_COUNT],
             overview: false,
             map_gesture: Default::default(),
             overview_progress: AnimatedValue::new(
@@ -1772,6 +1777,7 @@ impl Workspace {
             camera_touch_pan: [false; STRIP_COUNT],
             camera_dirty: [true; STRIP_COUNT],
             camera_snap_pending: [false; STRIP_COUNT],
+            camera_viewport: [None; STRIP_COUNT],
             overview: false,
             map_gesture: Default::default(),
             overview_progress: AnimatedValue::new(
@@ -2216,6 +2222,7 @@ impl Workspace {
         self.camera_touch_pan = [false; STRIP_COUNT];
         self.camera_dirty = [true; STRIP_COUNT];
         self.camera_snap_pending = [false; STRIP_COUNT];
+        self.camera_viewport = [None; STRIP_COUNT];
         self.overview = snapshot.overview;
         self.overview_progress = AnimatedValue::new(
             if snapshot.overview { 1.0 } else { 0.0 },
@@ -3210,8 +3217,10 @@ impl Workspace {
         } else {
             fraction
         };
-        ((viewport - STRUT * 2.0) * fraction - GAP)
-            .max(320.0_f32.min((viewport - STRUT * 2.0).max(1.0)))
+        // Widths stay proportional to the presets so a row whose fractions
+        // sum to one always fits the canvas exactly. A fixed minimum here used
+        // to push narrow presets past the viewport and clip the neighbour.
+        ((viewport - STRUT * 2.0) * fraction - GAP).max(1.0)
     }
 
     fn slot_left(&self, index: usize, viewport: f32) -> f32 {
@@ -3279,6 +3288,8 @@ impl Workspace {
     /// edge rather than centering it.
     fn resolve_camera_target(&mut self, viewport: f32) {
         self.camera_dirty[self.active_row] = false;
+        let row = self.active_row;
+        let previous_viewport = self.camera_viewport[row].replace(viewport);
         // Target the settled layout, not the fading slot's old width. Closing
         // the left panel should pull its successor into place, not pan right
         // toward it and then reverse once the closing slot is removed.
@@ -3296,12 +3307,15 @@ impl Workspace {
             .filter(|slot| slot.row == self.active_row && !slot.closing)
             .map(|_| self.active)
             .unwrap_or(surviving[0]);
-        let left = STRUT
-            + surviving
-                .iter()
-                .take_while(|&&index| index != active)
-                .map(|&index| self.slot_width(index, viewport) + GAP)
-                .sum::<f32>();
+        let left_at = |width: f32| {
+            STRUT
+                + surviving
+                    .iter()
+                    .take_while(|&&index| index != active)
+                    .map(|&index| self.slot_width(index, width) + GAP)
+                    .sum::<f32>()
+        };
+        let left = left_at(viewport);
         let width = self.slot_width(active, viewport);
         let total = surviving
             .iter()
@@ -3309,10 +3323,30 @@ impl Workspace {
             .sum::<f32>()
             + STRUT * 2.0;
         let current = self.camera_target[self.active_row];
-        let target = scroll_into_view(current, left, width, viewport);
+        // The canvas width changes whenever the sidebar border or the window is
+        // dragged. Panels resize around the focused one, so keeping the old
+        // scroll offset would slide a neighbour into the canvas beside the
+        // sidebar while the focused panel drifts off its edge. Re-anchor the
+        // focused panel to whichever edge it was pinned to, so the strip
+        // reflows without clipping a neighbour.
+        let resized = previous_viewport.filter(|old| (old - viewport).abs() > 0.01);
+        let target = if let Some(old_viewport) = resized {
+            let old_left = left_at(old_viewport);
+            let old_width = self.slot_width(active, old_viewport);
+            let old_start = old_left - current;
+            let old_end = old_start + old_width;
+            if old_start <= STRUT + 0.5 {
+                left - STRUT
+            } else if old_end >= old_viewport - STRUT - 0.5 {
+                left + width + STRUT - viewport
+            } else {
+                scroll_into_view(current, left, width, viewport)
+            }
+        } else {
+            scroll_into_view(current, left, width, viewport)
+        };
         let max_scroll = (total - viewport).max(-GAP);
         let target = target.clamp(-STRUT, max_scroll.max(-STRUT));
-        let row = self.active_row;
         if (target - self.camera_target[row]).abs() > 0.01 {
             self.camera_from[row] = self.camera_x[row];
             self.camera_started[row] = Some(Instant::now());
@@ -8884,10 +8918,11 @@ impl Workspace {
                 agents.compact_percent.to_string(),
                 |mut next| {
                     next.compact_percent = match next.compact_percent {
-                        ..=75 => 80,
+                        ..=70 => 75,
+                        71..=75 => 80,
                         76..=80 => 85,
                         81..=85 => 90,
-                        _ => 75,
+                        _ => 70,
                     };
                     next
                 },
