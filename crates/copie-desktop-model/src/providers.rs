@@ -1630,7 +1630,12 @@ pub fn merge_fetched_models_at(
             target.insert("reasoning".into(), Value::Bool(model.reasoning));
             entry_changed = true;
         }
-        if target.get("input").is_none() {
+        // Fill a missing capability, and repair text-only entries written by
+        // an older fetch that did not understand `modalities.input`. Never
+        // clear a user's explicitly enabled vision capability.
+        let input_missing = target.get("input").is_none();
+        let text_only = target.get("input") == Some(&json!(["text"]));
+        if input_missing || (model.vision && text_only) {
             target.insert("input".into(), input_value(model.vision));
             entry_changed = true;
         }
@@ -2128,6 +2133,15 @@ fn parse_models_response(api: &str, value: &Value) -> Vec<FetchedModel> {
                     .and_then(|value| value.get("input_modalities"))
                     .and_then(Value::as_array)
                     .map(|values| values.iter().any(|value| value.as_str() == Some("image")))
+            })
+            .or_else(|| {
+                object.get("modalities").and_then(|modalities| {
+                    modalities
+                        .get("input")
+                        .unwrap_or(modalities)
+                        .as_array()
+                        .map(|values| values.iter().any(|value| value.as_str() == Some("image")))
+                })
             })
             .or_else(|| {
                 object.get("input").and_then(Value::as_array).map(|values| {
@@ -2715,6 +2729,97 @@ mod tests {
         assert_eq!(models[0].id, "gemini-test");
         assert_eq!(models[0].name, "Gemini Test");
         assert_eq!(models[0].context_window, Some(1000000));
+    }
+
+    #[test]
+    fn models_response_parses_aggregator_modalities_input() {
+        let response = serde_json::json!({
+            "data": [
+                {
+                    "id": "auto/vision-model",
+                    "display_name": "Vision Model",
+                    "context_length": 360000,
+                    "max_output_tokens": 360000,
+                    "modalities": {"input": ["text", "image"], "output": ["text"]},
+                    "reasoning": true
+                },
+                {
+                    "id": "auto/text-model",
+                    "modalities": {"input": ["text"], "output": ["text"]}
+                }
+            ]
+        });
+        let models = parse_models_response("openai-completions", &response);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "auto/vision-model");
+        assert_eq!(models[0].name, "Vision Model");
+        assert_eq!(models[0].context_window, Some(360000));
+        assert_eq!(models[0].max_tokens, Some(360000));
+        assert!(models[0].reasoning && models[0].vision);
+        assert!(!models[1].vision);
+    }
+
+    #[test]
+    fn fetching_models_repairs_text_only_capability_but_keeps_explicit_vision() {
+        let dir = temp_dir();
+        let vision = FetchedModel {
+            id: "auto/vision-model".into(),
+            name: "Vision Model".into(),
+            context_window: Some(360000),
+            max_tokens: Some(360000),
+            reasoning: true,
+            vision: true,
+        };
+        merge_fetched_models_at(dir.path(), "deepseek", &[vision]).unwrap();
+        let models = read_json_object(&models_path_at(dir.path())).unwrap();
+        let entry = &models["providers"]["deepseek"]["models"][0];
+        assert_eq!(entry["input"], json!(["text", "image"]));
+
+        // Simulate an entry written by the old parser.
+        let mut models = read_json_object(&models_path_at(dir.path())).unwrap();
+        models["providers"]["deepseek"]["models"][0]["input"] = json!(["text"]);
+        write_json_object(&models_path_at(dir.path()), &models).unwrap();
+        merge_fetched_models_at(
+            dir.path(),
+            "deepseek",
+            &[FetchedModel {
+                id: "auto/vision-model".into(),
+                name: "Vision Model".into(),
+                context_window: Some(360000),
+                max_tokens: Some(360000),
+                reasoning: true,
+                vision: true,
+            }],
+        )
+        .unwrap();
+        let repaired = read_json_object(&models_path_at(dir.path())).unwrap();
+        assert_eq!(
+            repaired["providers"]["deepseek"]["models"][0]["input"],
+            json!(["text", "image"])
+        );
+
+        // A hand-enabled vision entry is never cleared by a text-only fetch.
+        let mut models = read_json_object(&models_path_at(dir.path())).unwrap();
+        models["providers"]["deepseek"]["models"][0]["input"] = json!(["text", "image"]);
+        write_json_object(&models_path_at(dir.path()), &models).unwrap();
+        merge_fetched_models_at(
+            dir.path(),
+            "deepseek",
+            &[FetchedModel {
+                id: "auto/vision-model".into(),
+                name: "Vision Model".into(),
+                context_window: Some(360000),
+                max_tokens: Some(360000),
+                reasoning: true,
+                vision: false,
+            }],
+        )
+        .unwrap();
+        let preserved = read_json_object(&models_path_at(dir.path())).unwrap();
+        assert_eq!(
+            preserved["providers"]["deepseek"]["models"][0]["input"],
+            json!(["text", "image"])
+        );
     }
 
     #[test]
