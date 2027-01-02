@@ -537,7 +537,7 @@ fn relocate_personal(ctx: &BridgeContext, working_dir: &str) -> Result<Value, St
     // fresh session in the new directory loses nothing.
     let old_session_file = personal_fork_source(&previous, |id| sessions::find_session(id));
     let launch = PiLaunch::resolve()?;
-    let extensions = subagents::ensure_extensions()?;
+    let extensions = subagents::active_extensions()?;
     let session_token = ctx.control.issue_token();
     let env = subagents::AgentEnv {
         role: "personal".into(),
@@ -708,7 +708,7 @@ fn ensure_personal_session(ctx: &BridgeContext) -> Option<sessions::SessionMeta>
         ..Default::default()
     };
     let mut options = subagents::base_options(ctx, None, &env, &session_token);
-    if let Ok(extensions) = subagents::ensure_extensions() {
+    if let Ok(extensions) = subagents::active_extensions() {
         options.extensions = extensions;
     }
     let rpc = match PiRpc::spawn_with(&launch, &cwd, None, &options) {
@@ -2799,6 +2799,34 @@ mod tests {
         });
         assert!(state.deferred_prompt_ready(Instant::now() + DEFERRED_PROMPT_RETRY));
         assert_eq!(state.deferred_prompts.len(), 1, "the prompt is kept, not dropped");
+    }
+
+    #[test]
+    fn a_full_deferred_queue_refuses_new_prompts_instead_of_growing() {
+        let (mut state, updates) = worker_for_test();
+        for _ in 0..MAX_DEFERRED_PROMPTS {
+            state.defer_prompt(PiSessionCommand::Send {
+                client_id: None,
+                content: "queued".into(),
+                images: Vec::new(),
+            });
+        }
+        let _ = updates.take_pending_for_test();
+        state.defer_prompt(PiSessionCommand::Send {
+            client_id: Some("overflow".into()),
+            content: "one too many".into(),
+            images: Vec::new(),
+        });
+        assert_eq!(state.deferred_prompts.len(), MAX_DEFERRED_PROMPTS);
+        let pending = updates.take_pending_for_test();
+        assert!(
+            pending.iter().any(|update| matches!(
+                update,
+                Update::SendFailed { client_id: Some(id), reason, .. }
+                    if id == "overflow" && reason.contains(&MAX_DEFERRED_PROMPTS.to_string())
+            )),
+            "the refused prompt is reported, not silently dropped"
+        );
     }
 
     fn subagent_test_context(directory: &std::path::Path) -> BridgeContext {

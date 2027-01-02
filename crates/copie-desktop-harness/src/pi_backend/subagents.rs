@@ -329,6 +329,19 @@ pub(super) fn ensure_extensions() -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+/// Extensions a pi process should load: everything `ensure_extensions`
+/// materializes, minus the Rust tool backend while `rust_tools` is off, so an
+/// ordinary session pays nothing for it.
+pub(super) fn active_extensions() -> Result<Vec<PathBuf>, String> {
+    let mut paths = ensure_extensions()?;
+    if !config().rust_tools {
+        paths.retain(|path| {
+            path.file_name() != Some(std::ffi::OsStr::new("copie-tools.js"))
+        });
+    }
+    Ok(paths)
+}
+
 pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1575,17 +1588,8 @@ pub(super) fn base_options(
         agent_shell.program.to_string_lossy().into_owned(),
     ));
     let agents_config = config();
-    match ensure_extensions() {
-        Ok(paths) => {
-            options.extensions = paths;
-            // The tool backend stays out of the process entirely while it is
-            // switched off, so an ordinary session pays nothing for it.
-            if !agents_config.rust_tools {
-                options.extensions.retain(|path| {
-                    path.file_name() != Some(std::ffi::OsStr::new("copie-tools.js"))
-                });
-            }
-        }
+    match active_extensions() {
+        Ok(paths) => options.extensions = paths,
         Err(error) => eprintln!("copie: {error}"),
     }
     if ctx.control.port != 0 {
@@ -2360,7 +2364,7 @@ fn spawn_child_inner(
         })
         .unwrap_or_else(default_cwd);
     let launch = PiLaunch::resolve()?;
-    let extensions = ensure_extensions()?;
+    let extensions = active_extensions()?;
     let session_token = ctx.control.issue_token();
     let env = AgentEnv {
         role: spec.role.to_string(),
