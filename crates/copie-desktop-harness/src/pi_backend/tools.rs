@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 const LS_DEFAULT_LIMIT: usize = 500;
 /// pi's `DEFAULT_MAX_BYTES`.
 const MAX_BYTES: usize = 51_200;
+/// pi's `Number.MAX_SAFE_INTEGER`, passed as `maxLines` for `ls`.
+const MAX_SAFE_INTEGER: usize = 9_007_199_254_740_991;
 
 /// `tool_ls` control method: `{"path", "limit", "cwd"}` -> pi tool result.
 pub(super) fn ls_rpc(params: &Value) -> Result<Value, String> {
@@ -27,15 +29,13 @@ pub(super) fn ls_rpc(params: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .unwrap_or(".");
-    let limit = params
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|value| value as usize);
+    let limit = params.get("limit").and_then(Value::as_i64);
     ls(Path::new(cwd), path, limit)
 }
 
 fn resolve_path(cwd: &Path, path: &str) -> PathBuf {
-    let candidate = Path::new(path);
+    let expanded = expand_tilde(path);
+    let candidate = Path::new(expanded.as_str());
     if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
@@ -43,7 +43,28 @@ fn resolve_path(cwd: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn ls(cwd: &Path, path: &str, limit: Option<usize>) -> Result<Value, String> {
+/// pi's `normalizePath` expands `~` and `~/` against the home directory before
+/// resolving against the working directory.
+fn expand_tilde(path: &str) -> String {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    if path == "~" {
+        return home
+            .map(|home| home.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
+    }
+    for prefix in ["~/", "~\\"] {
+        if let Some(rest) = path.strip_prefix(prefix)
+            && let Some(home) = &home
+        {
+            return home.join(rest).to_string_lossy().into_owned();
+        }
+    }
+    path.to_string()
+}
+
+fn ls(cwd: &Path, path: &str, limit: Option<i64>) -> Result<Value, String> {
     let dir_path = resolve_path(cwd, path);
     if !dir_path.exists() {
         return Err(format!("Path not found: {}", dir_path.display()));
@@ -62,7 +83,7 @@ fn ls(cwd: &Path, path: &str, limit: Option<usize>) -> Result<Value, String> {
     // ties keep the readdir order like a stable sort does.
     names.sort_by_key(|name| name.to_lowercase());
 
-    let effective_limit = limit.unwrap_or(LS_DEFAULT_LIMIT).max(1);
+    let effective_limit = limit.map(|value| value.max(1) as usize).unwrap_or(LS_DEFAULT_LIMIT);
     let mut results: Vec<String> = Vec::new();
     let mut entry_limit_reached = false;
     for name in &names {
@@ -86,7 +107,7 @@ fn ls(cwd: &Path, path: &str, limit: Option<usize>) -> Result<Value, String> {
     }
 
     let raw_output = results.join("\n");
-    let truncation = truncate_head(&raw_output, usize::MAX, MAX_BYTES);
+    let truncation = truncate_head(&raw_output, MAX_SAFE_INTEGER, MAX_BYTES);
     let mut output = truncation.content.clone();
     let mut details = serde_json::Map::new();
     let mut notices: Vec<String> = Vec::new();
@@ -269,6 +290,22 @@ mod tests {
         let result = ls(dir.path(), ".", Some(2)).unwrap();
         assert_eq!(text_of(&result), "a\nb\n\n[2 entries limit reached. Use limit=4 for more]");
         assert_eq!(result["details"]["entryLimitReached"], 2);
+        // pi clamps a non-positive limit to 1.
+        let zero = ls(dir.path(), ".", Some(0)).unwrap();
+        assert_eq!(text_of(&zero), "a\n\n[1 entries limit reached. Use limit=2 for more]");
+        let negative = ls(dir.path(), ".", Some(-3)).unwrap();
+        assert_eq!(text_of(&negative), "a\n\n[1 entries limit reached. Use limit=2 for more]");
+    }
+
+    #[test]
+    fn tilde_expands_against_home() {
+        let expanded = expand_tilde("~/inner.txt");
+        assert!(expanded.ends_with("inner.txt"));
+        assert!(
+            Path::new(&expanded).is_absolute(),
+            "expanded path should be absolute: {expanded}"
+        );
+        assert_eq!(expand_tilde("plain/path"), "plain/path");
     }
 
     #[test]

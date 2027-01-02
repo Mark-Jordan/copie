@@ -103,3 +103,24 @@ Provider 流式、agent loop/compaction、扩展宿主（jiti/MCP/packages）性
 3. 对拍：同参数下新工具与 pi 内置输出逐字比对（含边界用例）；通过后再考虑 `read`，
    最后才是 `write`/`edit`。`bash` 已有 `copie-bash.js` 在管，不动。
 4. #5 之后的项目在 #1 跑稳之前不要动。
+
+## 5. 实施记录：ls（第一刀）
+
+已落地（`[agents] rust_tools = true` 才启用，默认关）：
+
+- `crates/copie-desktop-harness/src/pi_backend/tools.rs`：`ls` + `truncateHead` + `formatSize`。
+- `crates/copie-desktop-harness/assets/copie-tools.js`：复用 `createLsToolDefinition`，只替换 `execute`，
+  在 `session_start` 注册并恢复 `getActiveTools()` 原列表。
+- `subagents.rs`：`tool_ls` 控制方法、`rust_tools` 开关、第三个扩展文件、`COPIE_RUST_TOOLS` 注入。
+
+已对齐（对拍 pi 内置 `createLsToolDefinition` 同 fixture 逐字一致）：
+目录 `/` 后缀、`(empty directory)`、`[N entries limit reached. Use limit=2N for more]` 与
+`details.entryLimitReached`、`Path not found: …`、`Not a directory: …`、`limit<=0` 钳到 1、
+`~` 展开、51200 字节截断（`maxLines` 用 `Number.MAX_SAFE_INTEGER`）。
+
+已知未对齐（记录在案，暂不影响常规路径）：
+- `file://` URL 路径未转换（pi 的 `normalizePath` 会 `fileURLToPath`）。
+- pi 的 `forms()` 会对路径做 Unicode NFD / 弯引号 / NBSP 变体尝试，Rust 侧只试原样路径。
+- 排序用 Rust 小写字典序，非 JS `localeCompare`（ASCII 文件名一致；带重音/标点/多语言名称可能不同）。
+- `read_dir` 失败时错误文案是 Rust io 错误，不是 Node 的 `EACCES: permission denied, scandir …`。
+- 空 `details` 序列化为 `null`，pi 是 `undefined`。
