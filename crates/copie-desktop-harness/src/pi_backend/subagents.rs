@@ -1574,8 +1574,18 @@ pub(super) fn base_options(
         "COPIE_AGENT_SHELL_PROGRAM".into(),
         agent_shell.program.to_string_lossy().into_owned(),
     ));
+    let agents_config = config();
     match ensure_extensions() {
-        Ok(paths) => options.extensions = paths,
+        Ok(paths) => {
+            options.extensions = paths;
+            // The tool backend stays out of the process entirely while it is
+            // switched off, so an ordinary session pays nothing for it.
+            if !agents_config.rust_tools {
+                options.extensions.retain(|path| {
+                    path.file_name() != Some(std::ffi::OsStr::new("copie-tools.js"))
+                });
+            }
+        }
         Err(error) => eprintln!("copie: {error}"),
     }
     if ctx.control.port != 0 {
@@ -1588,7 +1598,7 @@ pub(super) fn base_options(
             session_token.to_string(),
         ));
     }
-    if config().rust_tools {
+    if agents_config.rust_tools {
         options
             .env
             .push(("COPIE_RUST_TOOLS".into(), "1".to_string()));
