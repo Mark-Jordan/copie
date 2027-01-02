@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 // Built-in copie subagent bridge extension.
 //
@@ -974,6 +974,64 @@ export default function copieSubagents(pi) {
     }
   }
 
+  // pi appends "Additional tools may be available." to its <tools> section
+  // because upstream pi can declare more tools after the prompt is built (late
+  // MCP servers, tool_search/codemode). copie declares its whole tool set up
+  // front and never exposes tool_search, so that sentence is false here, and
+  // models primed on a tool-loading protocol (ToolSearch / DeferExecuteTool)
+  // read it as "edit/write are not loaded yet" — they keep waiting to load
+  // tools and spin in read-only loops (session 2027-01-02T10-07-49Z: 752 bash
+  // + 121 read, 0 edit/write in 4h50m, 172 turns saying "load tools first").
+  // Restate the section truthfully, and stop pointing at pi docs/examples
+  // paths that the packaged app does not ship.
+  const TOOLS_SECTION_SUFFIX =
+    "Every tool listed above is already loaded and callable now. There is no tool-search or tool-loading step.";
+  const DOCS_MISSING_NOTICE =
+    "pi documentation files are not bundled with this app. Answer questions about the harness from the pi bundle source instead of reading docs.";
+
+  function rewritePromptSections(event) {
+    const options = event?.systemPromptOptions;
+    if (!options || options.customPrompt) return;
+    if (!options.sections || typeof options.sections !== "object") options.sections = {};
+    const snippets = options.toolSnippets;
+    if (snippets && typeof snippets === "object") {
+      const hidden = new Set(Array.isArray(options.hiddenTools) ? options.hiddenTools : []);
+      const selected = Array.isArray(options.selectedTools) ? options.selectedTools : [];
+      const lines = [];
+      for (const name of selected) {
+        if (hidden.has(name)) continue;
+        const snippet = typeof snippets[name] === "string" ? snippets[name].trim() : "";
+        if (!snippet) continue;
+        lines.push(`- ${name}: ${snippet}`);
+      }
+      if (lines.length > 0) {
+        options.sections.tools = `${lines.join("\n")}\n\n${TOOLS_SECTION_SUFFIX}`;
+      }
+    }
+    if (!piDocsAvailable()) options.sections.docs = DOCS_MISSING_NOTICE;
+  }
+
+  // pi resolves its docs/examples from the package directory above the running
+  // bundle; the app ships only the bundle, so those paths dangle.
+  function piDocsAvailable() {
+    const entry = process.argv[1];
+    if (!entry) return true;
+    let dir = dirname(resolve(entry));
+    for (let depth = 0; depth < 4; depth += 1) {
+      if (
+        existsSync(join(dir, "package.json")) &&
+        existsSync(join(dir, "README.md")) &&
+        existsSync(join(dir, "docs"))
+      ) {
+        return true;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return false;
+  }
+
   pi.on("before_agent_start", async (event, ctx) => {
     selfWorkFiles = new Set();
     selfWorkWrites = 0;
@@ -989,6 +1047,7 @@ export default function copieSubagents(pi) {
     }
     await syncTools();
     await injectDynamicSections(event, ctx);
+    rewritePromptSections(event);
     // Task segment (L2): injected once as the first task context message when
     // the Bridge passes it through COPIE_TASK_SEGMENT(_FILE). The Bridge may
     // instead send the rendered brief as the first prompt (then leave these

@@ -509,6 +509,50 @@ async function scenarioDynamicSections() {
   await worker.close();
 }
 
+async function scenarioPromptSections() {
+  const { pi, close } = await loadExtension({
+    role: "personal",
+    handler: (method) => (method === "config" ? { result: configReply() } : { result: {} }),
+  });
+  const sections = {};
+  const options = {
+    sections,
+    selectedTools: ["read", "bash", "edit", "write"],
+    hiddenTools: ["bash_task"],
+    toolSnippets: {
+      read: "Read file contents",
+      bash: "Execute bash commands",
+      edit: "Make exact text replacements",
+      write: "Create or overwrite files",
+      bash_task: "List background shell commands",
+    },
+  };
+  await pi.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "fix it", systemPromptOptions: options },
+    testContext(),
+  );
+  const tools = String(sections.tools || "");
+  for (const name of ["read", "bash", "edit", "write"]) {
+    assert.ok(tools.includes(`- ${name}:`), `tool listed: ${name}`);
+  }
+  assert.ok(!tools.includes("bash_task"), `hidden tool dropped: ${tools}`);
+  assert.ok(
+    !tools.includes("Additional tools may be available"),
+    `must not tell the model more tools can load: ${tools}`,
+  );
+  assert.ok(
+    /already loaded and callable/.test(tools),
+    `states that every tool is callable now: ${tools}`,
+  );
+  // The packaged app ships no pi docs; the section must not point at them.
+  assert.ok(
+    /not bundled with this app/.test(String(sections.docs || "")),
+    `docs section stops pointing at missing files: ${sections.docs}`,
+  );
+  await close();
+}
+
 async function scenarioTaskSegment() {
   const { pi, close } = await loadExtension({
     role: "worker",
@@ -1412,6 +1456,7 @@ const SCENARIOS = {
   "worker-tools": scenarioWorkerTools,
   "legacy-tools": scenarioLegacyTools,
   "dynamic-sections": scenarioDynamicSections,
+  "prompt-sections": scenarioPromptSections,
   "task-segment": scenarioTaskSegment,
   "compaction-hooks": scenarioCompactionHooks,
   "compact-threshold": scenarioCompactThreshold,
